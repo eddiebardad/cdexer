@@ -1,0 +1,1652 @@
+[
+  {
+    "@context": {
+      "o": "http://omeka.org/s/vocabs/o#",
+      "schema": "https://schema.org/",
+      "dcterms": "http://purl.org/dc/terms/"
+    },
+    "@type": [
+      "o:Item",
+      "schema:Course"
+    ],
+    "o:is_public": false,
+    "schema:name": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "How do children learn language?",
+        "@language": "en"
+      }
+    ],
+    "schema:url": [
+      {
+        "type": "uri",
+        "property_id": "auto",
+        "@id": "https://www.open.edu/openlearn/education-development/how-do-children-learn-language"
+      }
+    ],
+    "schema:description": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "This course explores a remarkable human journey: in a few short years children progress from babbling and uttering single words to stringing sentences together and holding conversations. They begin...",
+        "@language": "en"
+      }
+    ],
+    "schema:provider": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "OpenLearn (The Open University)"
+      }
+    ],
+    "schema:about": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Educación y Pedagogía"
+      }
+    ],
+    "schema:keywords": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Education & Development"
+      }
+    ],
+    "schema:timeRequired": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "PT24H"
+      }
+    ],
+    "schema:educationalLevel": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Intermedio"
+      }
+    ],
+    "schema:inLanguage": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "en"
+      }
+    ],
+    "schema:isAccessibleForFree": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "true"
+      }
+    ],
+    "schema:educationalCredentialAwarded": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Certificado gratuito"
+      }
+    ],
+    "schema:image": [
+      {
+        "type": "uri",
+        "property_id": "auto",
+        "@id": "https://www.open.edu/openlearn/pluginfile.php/5321081/tool_ocwmanage/image/0/chll_1_OLHP_786x400.jpg"
+      }
+    ],
+    "schema:identifier": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "urn:cursodex:sha256:bb8556ab7ea930b114a7af02680f5c7a45269831f41754d76d97206467daf146",
+        "is_public": false
+      }
+    ],
+    "schema:dateModified": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "2026-11-28T21:13:11Z",
+        "is_public": false
+      }
+    ],
+    "dcterms:title": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "How do children learn language?"
+      }
+    ],
+    "dcterms:identifier": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "https://www.open.edu/openlearn/education-development/how-do-children-learn-language"
+      }
+    ],
+    "dcterms:description": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "This course explores a remarkable human journey: in a few short years children progress from babbling and uttering single words to stringing sentences together and holding conversations. They begin..."
+      }
+    ],
+    "dcterms:publisher": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "OpenLearn (The Open University)"
+      }
+    ],
+    "dcterms:language": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "en"
+      }
+    ],
+    "dcterms:subject": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Educación y Pedagogía"
+      }
+    ],
+    "_cursodex_meta": {
+      "canonical_url": "https://www.open.edu/openlearn/education-development/how-do-children-learn-language",
+      "content_hash": "bb8556ab7ea930b114a7af02680f5c7a45269831f41754d76d97206467daf146",
+      "category": "Educación y Pedagogía",
+      "access_type": "free_with_certificate",
+      "last_seen_at": "2026-11-28T21:13:11Z",
+      "needs_review": false,
+      "review_notes": []
+    }
+  },
+  {
+    "@context": {
+      "o": "http://omeka.org/s/vocabs/o#",
+      "schema": "https://schema.org/",
+      "dcterms": "http://purl.org/dc/terms/"
+    },
+    "@type": [
+      "o:Item",
+      "schema:Course"
+    ],
+    "o:is_public": false,
+    "schema:name": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Developing anti-racist coaching practice in sport",
+        "@language": "en"
+      }
+    ],
+    "schema:url": [
+      {
+        "type": "uri",
+        "property_id": "auto",
+        "@id": "https://www.open.edu/openlearn/health-sports-psychology/developing-anti-racist-coaching-practice-sport"
+      }
+    ],
+    "schema:description": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "This free course is designed to help empower coaches (either actively coaching or thinking of coaching in the future) and other people who hold supporting roles in sport settings to confidently and...",
+        "@language": "en"
+      }
+    ],
+    "schema:provider": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "OpenLearn (The Open University)"
+      }
+    ],
+    "schema:about": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Salud y Bienestar"
+      }
+    ],
+    "schema:keywords": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Health, Sports & Psychology"
+      }
+    ],
+    "schema:timeRequired": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "PT8H"
+      }
+    ],
+    "schema:educationalLevel": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Principiante"
+      }
+    ],
+    "schema:inLanguage": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "en"
+      }
+    ],
+    "schema:isAccessibleForFree": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "true"
+      }
+    ],
+    "schema:educationalCredentialAwarded": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Certificado gratuito"
+      }
+    ],
+    "schema:image": [
+      {
+        "type": "uri",
+        "property_id": "auto",
+        "@id": "https://www.open.edu/openlearn/pluginfile.php/5213709/tool_ocwmanage/image/0/arcps_1_OLHP_786x400.jpg"
+      }
+    ],
+    "schema:identifier": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "urn:cursodex:sha256:849f363d2ba9e791686b421cb168340162197fefa8a9edf962416162e14d0f13",
+        "is_public": false
+      }
+    ],
+    "schema:dateModified": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "2026-11-28T21:13:12Z",
+        "is_public": false
+      }
+    ],
+    "dcterms:title": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Developing anti-racist coaching practice in sport"
+      }
+    ],
+    "dcterms:identifier": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "https://www.open.edu/openlearn/health-sports-psychology/developing-anti-racist-coaching-practice-sport"
+      }
+    ],
+    "dcterms:description": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "This free course is designed to help empower coaches (either actively coaching or thinking of coaching in the future) and other people who hold supporting roles in sport settings to confidently and..."
+      }
+    ],
+    "dcterms:publisher": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "OpenLearn (The Open University)"
+      }
+    ],
+    "dcterms:language": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "en"
+      }
+    ],
+    "dcterms:subject": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Salud y Bienestar"
+      }
+    ],
+    "_cursodex_meta": {
+      "canonical_url": "https://www.open.edu/openlearn/health-sports-psychology/developing-anti-racist-coaching-practice-sport",
+      "content_hash": "849f363d2ba9e791686b421cb168340162197fefa8a9edf962416162e14d0f13",
+      "category": "Salud y Bienestar",
+      "access_type": "free_with_certificate",
+      "last_seen_at": "2026-11-28T21:13:12Z",
+      "needs_review": false,
+      "review_notes": []
+    }
+  },
+  {
+    "@context": {
+      "o": "http://omeka.org/s/vocabs/o#",
+      "schema": "https://schema.org/",
+      "dcterms": "http://purl.org/dc/terms/"
+    },
+    "@type": [
+      "o:Item",
+      "schema:Course"
+    ],
+    "o:is_public": false,
+    "schema:name": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Can tourism be both responsible and sustainable?",
+        "@language": "en"
+      }
+    ],
+    "schema:url": [
+      {
+        "type": "uri",
+        "property_id": "auto",
+        "@id": "https://www.open.edu/openlearn/nature-environment/can-tourism-be-both-responsible-and-sustainable"
+      }
+    ],
+    "schema:description": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "This free course invites you to explore the paradox of modern travel — whether tourism can be both responsible and sustainable. Through case studies, discussion, and reflection, you will start to ...",
+        "@language": "en"
+      }
+    ],
+    "schema:provider": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "OpenLearn (The Open University)"
+      }
+    ],
+    "schema:about": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Sostenibilidad, Medio Ambiente y Agroalimentación"
+      }
+    ],
+    "schema:keywords": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Nature & Environment"
+      }
+    ],
+    "schema:timeRequired": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "PT7H"
+      }
+    ],
+    "schema:educationalLevel": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Principiante"
+      }
+    ],
+    "schema:inLanguage": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "en"
+      }
+    ],
+    "schema:isAccessibleForFree": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "true"
+      }
+    ],
+    "schema:educationalCredentialAwarded": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Certificado gratuito"
+      }
+    ],
+    "schema:image": [
+      {
+        "type": "uri",
+        "property_id": "auto",
+        "@id": "https://www.open.edu/openlearn/pluginfile.php/5335810/tool_ocwmanage/image/0/tourism_1_OLHP_786x400 (1).jpg"
+      }
+    ],
+    "schema:identifier": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "urn:cursodex:sha256:f56c6e1d263584947eca8484b697ab2de2dd08797316f8641fa4fc52802b8e59",
+        "is_public": false
+      }
+    ],
+    "schema:dateModified": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "2026-11-28T21:13:12Z",
+        "is_public": false
+      }
+    ],
+    "dcterms:title": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Can tourism be both responsible and sustainable?"
+      }
+    ],
+    "dcterms:identifier": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "https://www.open.edu/openlearn/nature-environment/can-tourism-be-both-responsible-and-sustainable"
+      }
+    ],
+    "dcterms:description": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "This free course invites you to explore the paradox of modern travel — whether tourism can be both responsible and sustainable. Through case studies, discussion, and reflection, you will start to ..."
+      }
+    ],
+    "dcterms:publisher": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "OpenLearn (The Open University)"
+      }
+    ],
+    "dcterms:language": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "en"
+      }
+    ],
+    "dcterms:subject": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Sostenibilidad, Medio Ambiente y Agroalimentación"
+      }
+    ],
+    "_cursodex_meta": {
+      "canonical_url": "https://www.open.edu/openlearn/nature-environment/can-tourism-be-both-responsible-and-sustainable",
+      "content_hash": "f56c6e1d263584947eca8484b697ab2de2dd08797316f8641fa4fc52802b8e59",
+      "category": "Sostenibilidad, Medio Ambiente y Agroalimentación",
+      "access_type": "free_with_certificate",
+      "last_seen_at": "2026-11-28T21:13:12Z",
+      "needs_review": false,
+      "review_notes": []
+    }
+  },
+  {
+    "@context": {
+      "o": "http://omeka.org/s/vocabs/o#",
+      "schema": "https://schema.org/",
+      "dcterms": "http://purl.org/dc/terms/"
+    },
+    "@type": [
+      "o:Item",
+      "schema:Course"
+    ],
+    "o:is_public": false,
+    "schema:name": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Getting started with Jamovi",
+        "@language": "en"
+      }
+    ],
+    "schema:url": [
+      {
+        "type": "uri",
+        "property_id": "auto",
+        "@id": "https://www.open.edu/openlearn/health-sports-psychology/getting-started-jamovi"
+      }
+    ],
+    "schema:description": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Getting started with Jamovi is an introductory course for students, researchers, and professionals to develop essential skills in quantitative data analysis using Jamovi — a free, open-source, and ...",
+        "@language": "en"
+      }
+    ],
+    "schema:provider": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "OpenLearn (The Open University)"
+      }
+    ],
+    "schema:about": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Salud y Bienestar"
+      }
+    ],
+    "schema:keywords": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Health, Sports & Psychology"
+      }
+    ],
+    "schema:timeRequired": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "PT8H"
+      }
+    ],
+    "schema:educationalLevel": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Principiante"
+      }
+    ],
+    "schema:inLanguage": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "en"
+      }
+    ],
+    "schema:isAccessibleForFree": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "true"
+      }
+    ],
+    "schema:educationalCredentialAwarded": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Certificado gratuito"
+      }
+    ],
+    "schema:image": [
+      {
+        "type": "uri",
+        "property_id": "auto",
+        "@id": "https://www.open.edu/openlearn/pluginfile.php/5400045/tool_ocwmanage/image/0/jamovi_1_OLHP_786x400.jpg"
+      }
+    ],
+    "schema:identifier": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "urn:cursodex:sha256:44f410bb0e982d64e3ce30af8a5d8a80e0da54c9a3ba9dba973404ba9a1568b8",
+        "is_public": false
+      }
+    ],
+    "schema:dateModified": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "2026-11-28T21:13:14Z",
+        "is_public": false
+      }
+    ],
+    "dcterms:title": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Getting started with Jamovi"
+      }
+    ],
+    "dcterms:identifier": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "https://www.open.edu/openlearn/health-sports-psychology/getting-started-jamovi"
+      }
+    ],
+    "dcterms:description": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Getting started with Jamovi is an introductory course for students, researchers, and professionals to develop essential skills in quantitative data analysis using Jamovi — a free, open-source, and ..."
+      }
+    ],
+    "dcterms:publisher": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "OpenLearn (The Open University)"
+      }
+    ],
+    "dcterms:language": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "en"
+      }
+    ],
+    "dcterms:subject": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Salud y Bienestar"
+      }
+    ],
+    "_cursodex_meta": {
+      "canonical_url": "https://www.open.edu/openlearn/health-sports-psychology/getting-started-jamovi",
+      "content_hash": "44f410bb0e982d64e3ce30af8a5d8a80e0da54c9a3ba9dba973404ba9a1568b8",
+      "category": "Salud y Bienestar",
+      "access_type": "free_with_certificate",
+      "last_seen_at": "2026-11-28T21:13:14Z",
+      "needs_review": false,
+      "review_notes": []
+    }
+  },
+  {
+    "@context": {
+      "o": "http://omeka.org/s/vocabs/o#",
+      "schema": "https://schema.org/",
+      "dcterms": "http://purl.org/dc/terms/"
+    },
+    "@type": [
+      "o:Item",
+      "schema:Course"
+    ],
+    "o:is_public": false,
+    "schema:name": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Environment: treading lightly on the Earth",
+        "@language": "en"
+      }
+    ],
+    "schema:url": [
+      {
+        "type": "uri",
+        "property_id": "auto",
+        "@id": "https://www.open.edu/openlearn/nature-environment/environmental-studies/environment-treading-lightly-on-the-earth"
+      }
+    ],
+    "schema:description": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Environment: treading lightly on the Earth focuses on the problem of greenhouse gas emissions, especially carbon dioxide. This free course will give you an understanding of the nature and ...",
+        "@language": "en"
+      }
+    ],
+    "schema:provider": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "OpenLearn (The Open University)"
+      }
+    ],
+    "schema:about": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Sostenibilidad, Medio Ambiente y Agroalimentación"
+      }
+    ],
+    "schema:keywords": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Nature & Environment"
+      }
+    ],
+    "schema:timeRequired": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "PT15H"
+      }
+    ],
+    "schema:educationalLevel": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Principiante"
+      }
+    ],
+    "schema:inLanguage": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "en"
+      }
+    ],
+    "schema:isAccessibleForFree": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "true"
+      }
+    ],
+    "schema:educationalCredentialAwarded": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Certificado gratuito"
+      }
+    ],
+    "schema:image": [
+      {
+        "type": "uri",
+        "property_id": "auto",
+        "@id": "https://www.open.edu/openlearn/pluginfile.php/1307947/tool_ocwmanage/image/0/u116_1_cover_image_1.jpg"
+      }
+    ],
+    "schema:identifier": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "urn:cursodex:sha256:26399edf0beb26c66e01ea81aa9d53b835f9440f1e26584365f9b414239ef6ad",
+        "is_public": false
+      }
+    ],
+    "schema:dateModified": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "2026-11-28T21:13:15Z",
+        "is_public": false
+      }
+    ],
+    "dcterms:title": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Environment: treading lightly on the Earth"
+      }
+    ],
+    "dcterms:identifier": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "https://www.open.edu/openlearn/nature-environment/environmental-studies/environment-treading-lightly-on-the-earth"
+      }
+    ],
+    "dcterms:description": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Environment: treading lightly on the Earth focuses on the problem of greenhouse gas emissions, especially carbon dioxide. This free course will give you an understanding of the nature and ..."
+      }
+    ],
+    "dcterms:publisher": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "OpenLearn (The Open University)"
+      }
+    ],
+    "dcterms:language": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "en"
+      }
+    ],
+    "dcterms:subject": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Sostenibilidad, Medio Ambiente y Agroalimentación"
+      }
+    ],
+    "_cursodex_meta": {
+      "canonical_url": "https://www.open.edu/openlearn/nature-environment/environmental-studies/environment-treading-lightly-on-the-earth",
+      "content_hash": "26399edf0beb26c66e01ea81aa9d53b835f9440f1e26584365f9b414239ef6ad",
+      "category": "Sostenibilidad, Medio Ambiente y Agroalimentación",
+      "access_type": "free_with_certificate",
+      "last_seen_at": "2026-11-28T21:13:15Z",
+      "needs_review": false,
+      "review_notes": []
+    }
+  },
+  {
+    "@context": {
+      "o": "http://omeka.org/s/vocabs/o#",
+      "schema": "https://schema.org/",
+      "dcterms": "http://purl.org/dc/terms/"
+    },
+    "@type": [
+      "o:Item",
+      "schema:Course"
+    ],
+    "o:is_public": false,
+    "schema:name": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Do you trust forensic science in the criminal justice system?",
+        "@language": "en"
+      }
+    ],
+    "schema:url": [
+      {
+        "type": "uri",
+        "property_id": "auto",
+        "@id": "https://www.open.edu/openlearn/health-sports-psychology/do-you-trust-forensic-science-the-criminal-justice-system"
+      }
+    ],
+    "schema:description": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Do you trust how forensic science evidence is used in criminal investigations? Do you want to learn about how and in what circumstances police, crime scene investigators and the court would use DNA...",
+        "@language": "en"
+      }
+    ],
+    "schema:provider": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "OpenLearn (The Open University)"
+      }
+    ],
+    "schema:about": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Salud y Bienestar"
+      }
+    ],
+    "schema:keywords": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Health, Sports & Psychology"
+      }
+    ],
+    "schema:timeRequired": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "PT4H"
+      }
+    ],
+    "schema:educationalLevel": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Principiante"
+      }
+    ],
+    "schema:inLanguage": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "en"
+      }
+    ],
+    "schema:isAccessibleForFree": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "true"
+      }
+    ],
+    "schema:educationalCredentialAwarded": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Certificado gratuito"
+      }
+    ],
+    "schema:image": [
+      {
+        "type": "uri",
+        "property_id": "auto",
+        "@id": "https://www.open.edu/openlearn/pluginfile.php/5127078/tool_ocwmanage/image/0/Trust.jpg"
+      }
+    ],
+    "schema:identifier": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "urn:cursodex:sha256:3889fc7b3f2a6b2793a454d5beedc722fb9d11d3e04415b8975ebf9f532641fb",
+        "is_public": false
+      }
+    ],
+    "schema:dateModified": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "2026-11-28T21:13:16Z",
+        "is_public": false
+      }
+    ],
+    "dcterms:title": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Do you trust forensic science in the criminal justice system?"
+      }
+    ],
+    "dcterms:identifier": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "https://www.open.edu/openlearn/health-sports-psychology/do-you-trust-forensic-science-the-criminal-justice-system"
+      }
+    ],
+    "dcterms:description": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Do you trust how forensic science evidence is used in criminal investigations? Do you want to learn about how and in what circumstances police, crime scene investigators and the court would use DNA..."
+      }
+    ],
+    "dcterms:publisher": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "OpenLearn (The Open University)"
+      }
+    ],
+    "dcterms:language": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "en"
+      }
+    ],
+    "dcterms:subject": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Salud y Bienestar"
+      }
+    ],
+    "_cursodex_meta": {
+      "canonical_url": "https://www.open.edu/openlearn/health-sports-psychology/do-you-trust-forensic-science-the-criminal-justice-system",
+      "content_hash": "3889fc7b3f2a6b2793a454d5beedc722fb9d11d3e04415b8975ebf9f532641fb",
+      "category": "Salud y Bienestar",
+      "access_type": "free_with_certificate",
+      "last_seen_at": "2026-11-28T21:13:16Z",
+      "needs_review": false,
+      "review_notes": []
+    }
+  },
+  {
+    "@context": {
+      "o": "http://omeka.org/s/vocabs/o#",
+      "schema": "https://schema.org/",
+      "dcterms": "http://purl.org/dc/terms/"
+    },
+    "@type": [
+      "o:Item",
+      "schema:Course"
+    ],
+    "o:is_public": false,
+    "schema:name": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Business communication: writing a SWOT analysis",
+        "@language": "en"
+      }
+    ],
+    "schema:url": [
+      {
+        "type": "uri",
+        "property_id": "auto",
+        "@id": "https://www.open.edu/openlearn/money-business/business-communication-writing-swot-analysis"
+      }
+    ],
+    "schema:description": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "This free course, Business communication: writing a SWOT analysis, is designed to develop your writing skills for business. You will be taken step by step through the process of writing a SWOT ...",
+        "@language": "en"
+      }
+    ],
+    "schema:provider": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "OpenLearn (The Open University)"
+      }
+    ],
+    "schema:about": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Ciencias Sociales, Periodismo e Información"
+      }
+    ],
+    "schema:keywords": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Money & Business"
+      }
+    ],
+    "schema:timeRequired": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "PT8H"
+      }
+    ],
+    "schema:educationalLevel": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Principiante"
+      }
+    ],
+    "schema:inLanguage": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "en"
+      }
+    ],
+    "schema:isAccessibleForFree": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "true"
+      }
+    ],
+    "schema:educationalCredentialAwarded": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Certificado gratuito"
+      }
+    ],
+    "schema:image": [
+      {
+        "type": "uri",
+        "property_id": "auto",
+        "@id": "https://www.open.edu/openlearn/pluginfile.php/5281847/tool_ocwmanage/image/0/lb170_course_image_786x400_clone.jpg"
+      }
+    ],
+    "schema:identifier": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "urn:cursodex:sha256:cb3ca098c67d83fc810509325cc2e95c2b97dffea38b3c7e36db2c690e4e85a6",
+        "is_public": false
+      }
+    ],
+    "schema:dateModified": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "2026-11-28T21:13:17Z",
+        "is_public": false
+      }
+    ],
+    "dcterms:title": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Business communication: writing a SWOT analysis"
+      }
+    ],
+    "dcterms:identifier": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "https://www.open.edu/openlearn/money-business/business-communication-writing-swot-analysis"
+      }
+    ],
+    "dcterms:description": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "This free course, Business communication: writing a SWOT analysis, is designed to develop your writing skills for business. You will be taken step by step through the process of writing a SWOT ..."
+      }
+    ],
+    "dcterms:publisher": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "OpenLearn (The Open University)"
+      }
+    ],
+    "dcterms:language": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "en"
+      }
+    ],
+    "dcterms:subject": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Ciencias Sociales, Periodismo e Información"
+      }
+    ],
+    "_cursodex_meta": {
+      "canonical_url": "https://www.open.edu/openlearn/money-business/business-communication-writing-swot-analysis",
+      "content_hash": "cb3ca098c67d83fc810509325cc2e95c2b97dffea38b3c7e36db2c690e4e85a6",
+      "category": "Ciencias Sociales, Periodismo e Información",
+      "access_type": "free_with_certificate",
+      "last_seen_at": "2026-11-28T21:13:17Z",
+      "needs_review": false,
+      "review_notes": []
+    }
+  },
+  {
+    "@context": {
+      "o": "http://omeka.org/s/vocabs/o#",
+      "schema": "https://schema.org/",
+      "dcterms": "http://purl.org/dc/terms/"
+    },
+    "@type": [
+      "o:Item",
+      "schema:Course"
+    ],
+    "o:is_public": false,
+    "schema:name": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Studying mammals: Plant predators",
+        "@language": "en"
+      }
+    ],
+    "schema:url": [
+      {
+        "type": "uri",
+        "property_id": "auto",
+        "@id": "https://www.open.edu/openlearn/nature-environment/natural-history/studying-mammals-plant-predators"
+      }
+    ],
+    "schema:description": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "From the mouse-deer to the elephant, plant eaters come in all shapes and sizes. But how do they manage to flourish on a salad diet? In this free course, Studying mammals: Plant predators, we will ...",
+        "@language": "en"
+      }
+    ],
+    "schema:provider": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "OpenLearn (The Open University)"
+      }
+    ],
+    "schema:about": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Sostenibilidad, Medio Ambiente y Agroalimentación"
+      }
+    ],
+    "schema:keywords": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Nature & Environment"
+      }
+    ],
+    "schema:timeRequired": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "PT10H"
+      }
+    ],
+    "schema:educationalLevel": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Principiante"
+      }
+    ],
+    "schema:inLanguage": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "en"
+      }
+    ],
+    "schema:isAccessibleForFree": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "true"
+      }
+    ],
+    "schema:educationalCredentialAwarded": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Certificado gratuito"
+      }
+    ],
+    "schema:image": [
+      {
+        "type": "uri",
+        "property_id": "auto",
+        "@id": "https://www.open.edu/openlearn/pluginfile.php/779474/tool_ocwmanage/image/0/s182_4_cover_image_1.jpg"
+      }
+    ],
+    "schema:identifier": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "urn:cursodex:sha256:43cb97307d783203d83a2328bd66f24b774327967aac9240239668fce8c8f863",
+        "is_public": false
+      }
+    ],
+    "schema:dateModified": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "2026-11-28T21:13:18Z",
+        "is_public": false
+      }
+    ],
+    "dcterms:title": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Studying mammals: Plant predators"
+      }
+    ],
+    "dcterms:identifier": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "https://www.open.edu/openlearn/nature-environment/natural-history/studying-mammals-plant-predators"
+      }
+    ],
+    "dcterms:description": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "From the mouse-deer to the elephant, plant eaters come in all shapes and sizes. But how do they manage to flourish on a salad diet? In this free course, Studying mammals: Plant predators, we will ..."
+      }
+    ],
+    "dcterms:publisher": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "OpenLearn (The Open University)"
+      }
+    ],
+    "dcterms:language": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "en"
+      }
+    ],
+    "dcterms:subject": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Sostenibilidad, Medio Ambiente y Agroalimentación"
+      }
+    ],
+    "_cursodex_meta": {
+      "canonical_url": "https://www.open.edu/openlearn/nature-environment/natural-history/studying-mammals-plant-predators",
+      "content_hash": "43cb97307d783203d83a2328bd66f24b774327967aac9240239668fce8c8f863",
+      "category": "Sostenibilidad, Medio Ambiente y Agroalimentación",
+      "access_type": "free_with_certificate",
+      "last_seen_at": "2026-11-28T21:13:18Z",
+      "needs_review": false,
+      "review_notes": []
+    }
+  },
+  {
+    "@context": {
+      "o": "http://omeka.org/s/vocabs/o#",
+      "schema": "https://schema.org/",
+      "dcterms": "http://purl.org/dc/terms/"
+    },
+    "@type": [
+      "o:Item",
+      "schema:Course"
+    ],
+    "o:is_public": false,
+    "schema:name": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Children’s wellbeing and creativity",
+        "@language": "en"
+      }
+    ],
+    "schema:url": [
+      {
+        "type": "uri",
+        "property_id": "auto",
+        "@id": "https://www.open.edu/openlearn/health-sports-psychology/childrens-wellbeing-and-creativity"
+      }
+    ],
+    "schema:description": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "The course is based on selected content from the level 2 module KE207 Supporting children and young people’s wellbeing. The course will explain what wellbeing is and how creative activities may be ...",
+        "@language": "en"
+      }
+    ],
+    "schema:provider": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "OpenLearn (The Open University)"
+      }
+    ],
+    "schema:about": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Salud y Bienestar"
+      }
+    ],
+    "schema:keywords": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Health, Sports & Psychology"
+      }
+    ],
+    "schema:timeRequired": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "PT6H"
+      }
+    ],
+    "schema:educationalLevel": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Intermedio"
+      }
+    ],
+    "schema:inLanguage": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "en"
+      }
+    ],
+    "schema:isAccessibleForFree": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "true"
+      }
+    ],
+    "schema:educationalCredentialAwarded": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Certificado gratuito"
+      }
+    ],
+    "schema:image": [
+      {
+        "type": "uri",
+        "property_id": "auto",
+        "@id": "https://www.open.edu/openlearn/pluginfile.php/5089662/tool_ocwmanage/image/0/ke207_1_OLHP_786x400.jpg"
+      }
+    ],
+    "schema:identifier": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "urn:cursodex:sha256:42d8276f28dabbc90e8b6c345379e49d3ee21bd362fc423a5b7286a8f9c0ab86",
+        "is_public": false
+      }
+    ],
+    "schema:dateModified": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "2026-11-28T21:13:19Z",
+        "is_public": false
+      }
+    ],
+    "dcterms:title": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Children’s wellbeing and creativity"
+      }
+    ],
+    "dcterms:identifier": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "https://www.open.edu/openlearn/health-sports-psychology/childrens-wellbeing-and-creativity"
+      }
+    ],
+    "dcterms:description": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "The course is based on selected content from the level 2 module KE207 Supporting children and young people’s wellbeing. The course will explain what wellbeing is and how creative activities may be ..."
+      }
+    ],
+    "dcterms:publisher": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "OpenLearn (The Open University)"
+      }
+    ],
+    "dcterms:language": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "en"
+      }
+    ],
+    "dcterms:subject": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Salud y Bienestar"
+      }
+    ],
+    "_cursodex_meta": {
+      "canonical_url": "https://www.open.edu/openlearn/health-sports-psychology/childrens-wellbeing-and-creativity",
+      "content_hash": "42d8276f28dabbc90e8b6c345379e49d3ee21bd362fc423a5b7286a8f9c0ab86",
+      "category": "Salud y Bienestar",
+      "access_type": "free_with_certificate",
+      "last_seen_at": "2026-11-28T21:13:19Z",
+      "needs_review": false,
+      "review_notes": []
+    }
+  },
+  {
+    "@context": {
+      "o": "http://omeka.org/s/vocabs/o#",
+      "schema": "https://schema.org/",
+      "dcterms": "http://purl.org/dc/terms/"
+    },
+    "@type": [
+      "o:Item",
+      "schema:Course"
+    ],
+    "o:is_public": false,
+    "schema:name": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "The metagenomics revolution: an introduction",
+        "@language": "en"
+      }
+    ],
+    "schema:url": [
+      {
+        "type": "uri",
+        "property_id": "auto",
+        "@id": "https://www.open.edu/openlearn/science-maths-technology/the-metagenomics-revolution-introduction"
+      }
+    ],
+    "schema:description": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Metagenomics, the study of genetic material directly recovered from biological and environmental samples, is revolutionising biomedicine and environmental science. This free course will help you to...",
+        "@language": "en"
+      }
+    ],
+    "schema:provider": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "OpenLearn (The Open University)"
+      }
+    ],
+    "schema:about": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Tecnologías de la Información y la Comunicación (General)"
+      }
+    ],
+    "schema:keywords": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Science, Maths & Technology"
+      }
+    ],
+    "schema:timeRequired": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "PT6H"
+      }
+    ],
+    "schema:educationalLevel": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Principiante"
+      }
+    ],
+    "schema:inLanguage": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "en"
+      }
+    ],
+    "schema:isAccessibleForFree": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "true"
+      }
+    ],
+    "schema:educationalCredentialAwarded": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Certificado gratuito"
+      }
+    ],
+    "schema:image": [
+      {
+        "type": "uri",
+        "property_id": "auto",
+        "@id": "https://www.open.edu/openlearn/pluginfile.php/5244563/tool_ocwmanage/image/0/meta_cover_image.jpg"
+      }
+    ],
+    "schema:identifier": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "urn:cursodex:sha256:c8ec4ab0f68821eb98dc290228f4f628a3727e29bd9ad86ecf1f51bfaf833aeb",
+        "is_public": false
+      }
+    ],
+    "schema:dateModified": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "2026-11-28T21:13:20Z",
+        "is_public": false
+      }
+    ],
+    "dcterms:title": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "The metagenomics revolution: an introduction"
+      }
+    ],
+    "dcterms:identifier": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "https://www.open.edu/openlearn/science-maths-technology/the-metagenomics-revolution-introduction"
+      }
+    ],
+    "dcterms:description": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Metagenomics, the study of genetic material directly recovered from biological and environmental samples, is revolutionising biomedicine and environmental science. This free course will help you to..."
+      }
+    ],
+    "dcterms:publisher": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "OpenLearn (The Open University)"
+      }
+    ],
+    "dcterms:language": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "en"
+      }
+    ],
+    "dcterms:subject": [
+      {
+        "type": "literal",
+        "property_id": "auto",
+        "@value": "Tecnologías de la Información y la Comunicación (General)"
+      }
+    ],
+    "_cursodex_meta": {
+      "canonical_url": "https://www.open.edu/openlearn/science-maths-technology/the-metagenomics-revolution-introduction",
+      "content_hash": "c8ec4ab0f68821eb98dc290228f4f628a3727e29bd9ad86ecf1f51bfaf833aeb",
+      "category": "Tecnologías de la Información y la Comunicación (General)",
+      "access_type": "free_with_certificate",
+      "last_seen_at": "2026-11-28T21:13:20Z",
+      "needs_review": false,
+      "review_notes": []
+    }
+  }
+]
