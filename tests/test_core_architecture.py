@@ -24,7 +24,7 @@ from core.exceptions import (
     WAFChallengeError,
 )
 from core.manifest import ProviderDefinition, StrategyDefinition, load_provider_manifest
-from core.quality import BatchQualityGate
+from core.quality import BatchQualityGate, is_placeholder_course_title
 from core.strategy import StrategyRunner
 from schemas.models import Course
 
@@ -93,6 +93,49 @@ def test_cli_lists_declarative_providers(output_format: str) -> None:
     if output_format == "json":
         records = json.loads(result.stdout)
         assert records[1]["strategies"] == ["openlearn_sitemap", "openlearn_catalogue"]
+        netacad = next(record for record in records if record["id"] == "netacad")
+        assert netacad["name"] == "Cisco Networking Academy"
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Dummy",
+        "Dummy2.0",
+        "Dummy 1",
+        "Capacitate Assets",
+        "Test",
+        "Testing",
+        "Prueba",
+        "Curso de prueba 2",
+        "Sample Course",
+        "Sandbox",
+        "Lorem Ipsum",
+        "Sin título",
+        "Untitled",
+    ],
+)
+def test_placeholder_title_filter_matches_staging_titles(title: str) -> None:
+    assert is_placeholder_course_title(title)
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Unit Testing en Python",
+        "Pruebas automatizadas y QA",
+        "Test-Driven Development",
+        "Gestión de Digital Assets y Multimedia",
+        "Gestión de Digital Assets",
+    ],
+)
+def test_placeholder_title_filter_preserves_real_course_titles(title: str) -> None:
+    assert not is_placeholder_course_title(title)
+
+
+def test_batch_quality_gate_rejects_placeholder_as_a_safety_net() -> None:
+    with pytest.raises(QualityGateError, match="placeholder or test title"):
+        BatchQualityGate.validate([_course("Dummy 1")], _PROVIDER)
 
 
 def test_cli_all_provider_flag_skips_waf_sensitive_sources(
@@ -357,6 +400,55 @@ def test_generic_sitemap_driver_extracts_jsonld_course_from_graph(
     assert len(courses) == 1
     assert courses[0].name == "Python Basics"
     assert courses[0].provider == _PROVIDER.name
+
+
+def test_generic_sitemap_driver_skips_placeholder_before_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(config, "COURTESY_DELAY", 0.0)
+    sitemap_url = "https://courses.example/catalog.xml"
+    placeholder_url = "https://courses.example/courses/dummy"
+    real_course_url = "https://courses.example/courses/real"
+    sitemap = (
+        "<urlset><url><loc>"
+        + placeholder_url
+        + "</loc></url><url><loc>"
+        + real_course_url
+        + "</loc></url></urlset>"
+    )
+    def page(url: str, title: str) -> str:
+        return (
+            '<script type="application/ld+json">'
+            + json.dumps(
+                {
+                    "@type": "Course",
+                    "name": title,
+                    "url": url,
+                    "description": "A complete course description for this test.",
+                    "inLanguage": "en",
+                    "isAccessibleForFree": True,
+                }
+            )
+            + "</script>"
+        )
+
+    with respx.mock:
+        respx.get(sitemap_url).mock(return_value=httpx.Response(200, text=sitemap))
+        respx.get(placeholder_url).mock(
+            return_value=httpx.Response(200, text=page(placeholder_url, "Dummy2.0"))
+        )
+        respx.get(real_course_url).mock(
+            return_value=httpx.Response(200, text=page(real_course_url, "Real Course"))
+        )
+        with Crawler() as crawler:
+            courses = SitemapJsonLdDriver(
+                crawler,
+                _PROVIDER,
+                {"sitemap_url": sitemap_url},
+                limit=1,
+            ).scrape()
+
+    assert [course.name for course in courses] == ["Real Course"]
 
 
 def test_generic_sitemap_driver_reads_gzip_sitemap_indexes(

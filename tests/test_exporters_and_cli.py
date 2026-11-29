@@ -333,8 +333,12 @@ def test_provider_name_lookup_ignores_case_spaces_and_separators() -> None:
     assert aprende is not None
     assert aprende.provider_name == "Aprende"
     assert netacad is not None
-    assert netacad.provider_name == "Netacad"
+    assert netacad.provider_name == "Cisco Networking Academy"
     assert get_provider_by_name("NETACAD") is not None
+    result = runner.invoke(app, ["providers", "--format", "json"])
+    providers = json.loads(result.stdout)
+    netacad_record = next(record for record in providers if record["id"] == "netacad")
+    assert netacad_record["name"] == "Cisco Networking Academy"
 
 
 def test_cli_no_args_exits_code_1():
@@ -466,6 +470,21 @@ def test_cli_subprocess_help():
     )
     assert res.returncode == 0
     assert "Cursodex" in res.stdout
+    assert res.stderr == ""
+
+
+@pytest.mark.parametrize("version_flag", ["--version", "-V"])
+def test_cli_subprocess_version_is_clean(version_flag: str) -> None:
+    res = subprocess.run(
+        [sys.executable, "cli.py", version_flag],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    assert res.returncode == 0
+    assert res.stdout == "cursodex-extractor 0.5.1\n"
+    assert res.stderr == ""
+    assert "run_summary" not in res.stderr
 
 
 def test_installed_console_script_help_commands_and_no_arguments() -> None:
@@ -495,10 +514,25 @@ def test_installed_console_script_help_commands_and_no_arguments() -> None:
         encoding="utf-8",
         check=False,
     )
+    versions = [
+        subprocess.run(
+            [str(console_script), flag],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+        )
+        for flag in ("--version", "-V")
+    ]
 
     assert top_level_help.returncode == 0
     assert "Cursodex" in top_level_help.stdout
     assert "extracción" in top_level_help.stdout
+    assert top_level_help.stderr == ""
+    for version in versions:
+        assert version.returncode == 0
+        assert version.stdout == "cursodex-extractor 0.5.1\n"
+        assert version.stderr == ""
     assert run_help.returncode == 0
     assert "run" in run_help.stdout
     assert no_arguments.returncode == 1

@@ -16,6 +16,7 @@ from core.crawler import MAX_RESPONSE_BYTES, Crawler
 from core.exceptions import NetworkError, UpstreamFormatError
 from core.extractor import extract_course_candidates
 from core.manifest import ProviderDefinition
+from core.quality import is_placeholder_course_title
 from schemas.models import Course
 from utils.logger import get_logger
 
@@ -204,6 +205,14 @@ class SitemapJsonLdDriver:
             )
             for candidate in extract_course_candidates(html, course_url):
                 values = dict(candidate)
+                title = values.get("name")
+                if isinstance(title, str) and is_placeholder_course_title(title):
+                    logger.debug(
+                        "sitemap_jsonld skipped placeholder course title=%r url=%s",
+                        title,
+                        course_url,
+                    )
+                    continue
                 values.setdefault("provider", self.provider.name)
                 values.setdefault("in_language", self.provider.default_language)
                 try:

@@ -39,7 +39,7 @@ providers:
       - driver: aprende_api
 
   - id: netacad
-    name: Netacad
+    name: Cisco Networking Academy
     base_url: https://www.netacad.com/courses/all-courses
     allowed_hosts:
       - www.netacad.com

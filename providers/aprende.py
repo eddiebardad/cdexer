@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import urllib.parse
 from collections.abc import Iterator
 from typing import Any, ClassVar
@@ -11,6 +12,7 @@ from pydantic import ValidationError
 
 from core.crawler import Crawler
 from core.exceptions import NetworkError, ParsingError
+from core.quality import is_placeholder_course_title
 from schemas.models import AccessType, Course, clean_text_field
 from utils.logger import get_logger
 
@@ -28,6 +30,44 @@ _API_HEADERS = {
     "x-isApp": "false",
     "X-API-KEY": "",
 }
+_GREETING_PREFIXES = (
+    "¡Bienvenido a tu capacitación!",
+    "¡Bienvenido a este curso!",
+    "¡Bienvenido(a)!",
+    "¡Bienvenida!",
+    "¡Bienvenidos!",
+    "Bienvenido(a).",
+    "¡Bienvenido!",
+)
+_PROMOTIONAL_SUFFIXES = (
+    "¡Te deseamos éxito en tu capacitación!",
+    "¡Mucho éxito en tu capacitación!",
+    "¡Mucho éxito en tu aprendizaje!",
+    "¡Éxito en tu capacitación!",
+    "¡Te deseamos mucho éxito!",
+    "¡Mucho éxito!",
+)
+_GREETING_PREFIX = re.compile(
+    r"^(?:"
+    + "|".join(re.escape(value) for value in _GREETING_PREFIXES)
+    + r")(?=\s|$)\s*",
+    re.IGNORECASE,
+)
+_PROMOTIONAL_SUFFIX = re.compile(
+    r"(?:^|\s+)(?:"
+    + "|".join(re.escape(value) for value in _PROMOTIONAL_SUFFIXES)
+    + r")\s*$",
+    re.IGNORECASE,
+)
+
+
+def _clean_aprende_description(value: str | None) -> str | None:
+    description = clean_text_field(value)
+    if description is None:
+        return None
+    description = _GREETING_PREFIX.sub("", description, count=1).strip()
+    description = _PROMOTIONAL_SUFFIX.sub("", description, count=1).strip()
+    return description or None
 
 
 class AprendeProvider(ProviderBase):
@@ -135,7 +175,7 @@ class AprendeProvider(ProviderBase):
 
         description_value = item.get("description")
         description = (
-            clean_text_field(description_value)
+            _clean_aprende_description(description_value)
             if isinstance(description_value, str)
             else None
         )
@@ -200,6 +240,10 @@ class AprendeProvider(ProviderBase):
             seen_ids: set[str] = set()
             emitted = 0
             for record in self._catalog_records(data):
+                raw_name = record.get("name")
+                if isinstance(raw_name, str) and is_placeholder_course_title(raw_name):
+                    logger.debug("Skipping Aprende placeholder title=%r", raw_name)
+                    continue
                 course_id = record.get("id")
                 if course_id is not None:
                     id_key = str(course_id)
@@ -237,6 +281,12 @@ class AprendeProvider(ProviderBase):
                         }
                         course = self._map_to_course(merged) or course
 
+                if is_placeholder_course_title(course.name):
+                    logger.debug(
+                        "Skipping Aprende placeholder course title=%r",
+                        course.name,
+                    )
+                    continue
                 yield course
                 emitted += 1
                 if limit > 0 and emitted >= limit:

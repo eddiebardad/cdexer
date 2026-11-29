@@ -1,6 +1,6 @@
 # Guía de usuario y operación
 
-Guía práctica para ejecutar Cursodex Extractor v0.5.0, revisar sus resultados y prepararlos para la curaduría en Omeka S. El extractor solo indexa metadatos y enlaza al proveedor: no descarga ni aloja el contenido del curso.
+Guía práctica para ejecutar Cursodex Extractor v0.5.1, revisar sus resultados y prepararlos para la curaduría en Omeka S. El extractor solo indexa metadatos y enlaza al proveedor: no descarga ni aloja el contenido del curso.
 
 ## 1. Instalación desde cero
 
@@ -8,7 +8,7 @@ Guía práctica para ejecutar Cursodex Extractor v0.5.0, revisar sus resultados 
 
 - Python 3.11 o superior.
 - [`uv`](https://docs.astral.sh/uv/) instalado y disponible en `PATH`.
-- Chromium de Playwright para NetAcad, proveedor cuyo catálogo se renderiza como SPA.
+- Chromium de Playwright para Cisco Networking Academy (NetAcad), cuyo catálogo se renderiza como SPA.
 - Acceso de red a los catálogos públicos. El cliente aplica un User-Agent identificable y pausas de cortesía.
 
 ### Windows PowerShell
@@ -20,6 +20,7 @@ uv sync --frozen --link-mode=copy
 uv run playwright install chromium
 uv run cursodex --help
 uv run cursodex run --help
+uv run cursodex --version
 uv run pytest -v
 ```
 
@@ -32,6 +33,7 @@ uv sync --frozen --link-mode=copy
 uv run playwright install chromium
 uv run cursodex --help
 uv run cursodex run --help
+uv run cursodex -V
 uv run pytest -v
 ```
 
@@ -85,7 +87,7 @@ uv run cursodex run -p netacad --limit 5 --output -
 uv run cursodex run --provider all --skip-waf-sensitive --limit 20 --output -
 ```
 
-Las órdenes imprimen un array JSON-LD por `stdout`; los mensajes y `run_summary` permanecen en `stderr`. NetAcad usa Playwright por defecto; no requiere `--render`.
+Las órdenes imprimen un array JSON-LD por `stdout`; los mensajes y `run_summary` permanecen en `stderr`. Cisco Networking Academy usa Playwright por defecto; no requiere `--render`.
 
 ### CSV para Omeka S: CSV Import / Bulk Import
 
@@ -113,6 +115,10 @@ Para consumirlo como entrada de Omeka S mediante el flujo de n8n, valida primero
 ### Tuberías Unix y separación de canales
 
 `--output -` selecciona JSON-LD si no se especifica otro formato. `stdout` se reserva para los datos; `stderr` lleva logs y el resumen estructurado.
+
+El comando raíz `uv run cursodex --version` o `uv run cursodex -V` imprime exactamente `cursodex-extractor 0.5.1` y termina con código `0`, sin logs ni `run_summary`. `uv run cursodex --help` también termina con código `0`.
+
+Los conectores descartan títulos exactos de registros de prueba o contenedores de staging antes de consumir `--limit`; no filtran cursos reales que mencionan pruebas de software o activos digitales. Aprende.org retira únicamente las frases de bienvenida al comienzo y las muletillas promocionales al final de las descripciones. El texto intermedio permanece intacto y, si el recorte deja una descripción vacía, el curso se conserva con `description=None`.
 
 **Bash: guardar datos y logs por separado**
 

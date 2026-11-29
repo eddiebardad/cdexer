@@ -14,6 +14,7 @@ from pydantic import ValidationError
 from core.crawler import Crawler
 from core.extractor import extract_course_candidates
 from core.parser import parse_course_page
+from core.quality import is_placeholder_course_title
 from schemas.models import AccessType, Course, resolve_category
 from utils.logger import get_logger
 
@@ -30,7 +31,7 @@ _COURSE_LINK_WAIT = """() => [...document.querySelectorAll('a[href]')].some(anch
 
 
 class NetacadProvider(ProviderBase):
-    provider_name = "Netacad"
+    provider_name = "Cisco Networking Academy"
     provider_aliases: ClassVar[tuple[str, ...]] = ("netacad", "cisco", "cisco netacad")
     allowed_hosts: ClassVar[tuple[str, ...]] = ("netacad.com", "www.netacad.com")
     default_url = "https://www.netacad.com/courses/all-courses"
@@ -132,6 +133,9 @@ class NetacadProvider(ProviderBase):
             name = str(aria_label).split(".", maxsplit=1)[0].strip() if aria_label else ""
         if not name:
             return None
+        if is_placeholder_course_title(name):
+            logger.debug("Cisco Networking Academy skipped placeholder title=%r url=%s", name, url)
+            return None
 
         description = cls._card_description(card, name)
         duration_match = re.search(
@@ -157,7 +161,7 @@ class NetacadProvider(ProviderBase):
                 name=name,
                 url=url,
                 description=description,
-                provider="Netacad",
+                provider=cls.provider_name,
                 category=category,
                 keywords=[section] if section else None,
                 time_required=duration_match.group(1) if duration_match else None,
@@ -211,11 +215,19 @@ class NetacadProvider(ProviderBase):
             return None
 
         defaults = {
-            "provider": "Netacad",
+            "provider": cls.provider_name,
             "access_type": cls._access_type(page_text),
             "is_accessible_for_free": True,
         }
         for candidate in candidates:
+            title = candidate.get("name")
+            if isinstance(title, str) and is_placeholder_course_title(title):
+                logger.debug(
+                    "Cisco Networking Academy skipped placeholder title=%r url=%s",
+                    title,
+                    url,
+                )
+                continue
             values = {**candidate, **defaults}
             try:
                 return Course(**values)
@@ -223,7 +235,15 @@ class NetacadProvider(ProviderBase):
                 logger.info("NetAcad structured Course rejected for %s: %s", url, exc)
         if candidates:
             return None
-        return parse_course_page(html, url, defaults=defaults)
+        course = parse_course_page(html, url, defaults=defaults)
+        if course is not None and is_placeholder_course_title(course.name):
+            logger.debug(
+                "Cisco Networking Academy skipped placeholder title=%r url=%s",
+                course.name,
+                url,
+            )
+            return None
+        return course
 
     def scrape(
         self,

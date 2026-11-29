@@ -10,6 +10,7 @@ from typing import Any, ClassVar
 
 from core.crawler import Crawler
 from core.exceptions import UpstreamFormatError
+from core.quality import is_placeholder_course_title
 from schemas.models import AccessType, Course, resolve_category
 from utils.logger import get_logger
 
@@ -70,6 +71,10 @@ class MicrosoftLearnProvider(ProviderBase):
 
         emitted = 0
         for item in items:
+            title = item.get("title")
+            if isinstance(title, str) and is_placeholder_course_title(title):
+                logger.debug("Skipping Microsoft Learn placeholder title=%r", title)
+                continue
             course = self._map_to_course(item, request_locale)
             if course is None:
                 continue

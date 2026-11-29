@@ -1,6 +1,6 @@
 # ARCHITECTURE.md — Cursodex Extractor
 
-> **Versión:** 0.5.0 · **Drivers modulares y ejecución declarativa**
+> **Versión:** 0.5.1 · **Drivers modulares y ejecución declarativa**
 > Documento de referencia permanente para el repositorio `cursos`.  
 > Cualquier cambio arquitectónico debe reflejarse aquí antes de implementarse.
 
@@ -80,7 +80,7 @@ cursos/
 │   ├── ms_learn.py          # Microsoft Learn (API REST - learningPaths)
 │   ├── openlearn.py         # OpenLearn (sitemap XML comprimido + extruct/DOM)
 │   ├── aprende.py           # Aprende.org / Capacítate (API privada JSON)
-│   ├── netacad.py           # Cisco NetAcad (Playwright + extruct)
+│   ├── netacad.py           # Cisco Networking Academy (Playwright + extruct)
 │   └── __init__.py          # Auto-discovery + get_provider_for_url()
 │
 ├── schemas/
@@ -396,7 +396,7 @@ MAX_RESULTS      = 0           # variable declarada; el CLI limita ejecuciones c
 | 1 | **Microsoft Learn** | `ms_learn.py` | API REST JSON (`learningPaths`; módulos opt-in) | `https://learn.microsoft.com/api/catalog/?locale=es-es` | `free_with_certificate` |
 | 2 | **OpenLearn (The Open University)** | `openlearn.py` | Sitemap `.xml.gz`, `extruct` y fallback OpenGraph/DOM | `https://www.open.edu/openlearn/free-courses/full-catalogue` | Evidencia HTML de credencial; si no, `free_no_certificate` |
 | 3 | **Aprende.org** | `aprende.py` | API JSON pública con detalle perezoso | `https://aprende.org/cursos` | `free_with_certificate` |
-| 4 | **Cisco NetAcad** | `netacad.py` | Playwright SPA; tarjetas filtradas por precio explícito | `https://www.netacad.com/courses/all-courses` | Insignia/certificado explícito; en otro caso `free_no_certificate` |
+| 4 | **Cisco Networking Academy** | `netacad.py` | Playwright SPA; tarjetas filtradas por precio explícito | `https://www.netacad.com/courses/all-courses` | Insignia/certificado explícito; en otro caso `free_no_certificate` |
 
 ### 8.1 Manifiesto, drivers y ejecución de estrategias
 
@@ -405,6 +405,10 @@ MAX_RESULTS      = 0           # variable declarada; el CLI limita ejecuciones c
 `core/drivers.py` registra los drivers activos y el driver genérico `sitemap_jsonld`. Este último acepta sitemaps XML/XML.GZ, índices y filtros de URL, y extrae `schema:Course` desde JSON-LD, incluso dentro de `@graph`. `core/strategy.py::StrategyRunner` ejecuta las estrategias secuencialmente, conserva el código de salida `2` para resultados vacíos limpios y evita repetir peticiones al host que devolvió un 403/desafío. `--skip-waf-sensitive` omite proveedores marcados como sensibles al ejecutar todos.
 
 `core/crawler.py::ResponseGuard` falla rápido ante estados definitivos y desafíos, aplica reintentos limitados a fallos transitorios y rechaza HTML cuando se esperaba JSON/XML. `core/quality.py::BatchQualityGate` valida título, URL/host, proveedor, gratuidad e idioma; descripción, categoría, nivel y duración son datos descriptivos opcionales y no eliminan cursos válidos.
+
+`is_placeholder_course_title()` descarta títulos internos exactos como `Dummy`, `Capacitate Assets` y placeholders de staging. Los adaptadores aplican el filtro antes de contar `--limit`, y `BatchQualityGate` lo conserva como red de seguridad. Las expresiones no coinciden con nombres legítimos como `Unit Testing en Python` o `Gestión de Digital Assets`. Aprende.org limpia solo saludos al inicio y frases promocionales al cierre de la descripción; si solo queda la muletilla, conserva `description=None`.
+
+El CLI raíz ofrece `--version` y `-V`: emite `cursodex-extractor 0.5.1` en `stdout`, termina con código `0` y no genera `run_summary`.
 
 El crawler acepta solo HTTPS, rechaza credenciales, destinos locales o direcciones IP no públicas, valida cada salto de redirección y limita respuestas a 25 MiB. Los sitemaps usan `defusedxml`; gzip se lee con límite descomprimido y los índices tienen límites de profundidad y cantidad. Las fichas duplicadas por `canonical_url` se eliminan antes de exportar; CSV elimina controles y saltos de línea rotos.
 
@@ -428,7 +432,7 @@ La resolución categórica conserva primero las señales nativas del proveedor. 
 **Aprende.org (`aprende.py`):**
 - Usa `Crawler` y acepta la lista raíz vigente o contenedores `courses`, `data` e `items`; consulta detalles solo para cursos que se van a emitir con descripción ausente o menor de 20 caracteres. Un detalle sin descripción suficiente se conserva honestamente y queda sujeto a revisión.
 
-**Cisco NetAcad (`netacad.py`):**
+**Cisco Networking Academy (NetAcad; `netacad.py`):**
 - Renderiza por defecto el catálogo SPA, descarta tarjetas sin precio gratuito explícito y no consulta endpoints bloqueados de detalle.
 
 **Proveedor retirado — HubSpot Academy:**

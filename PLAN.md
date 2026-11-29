@@ -18,7 +18,7 @@ Cursodex es un catálogo académico abierto, semántico e interoperable que agre
 
 ```
 +---------------------------------------------------------------------------------------+
-| FUENTES EXTERNAS (Microsoft Learn, OpenLearn, Aprende.org, Cisco NetAcad)              |
+| FUENTES EXTERNAS (Microsoft Learn, OpenLearn, Aprende.org, Cisco Networking Academy)  |
 +---------------------------------------------------------------------------------------+
                                            |
                                            v
@@ -58,7 +58,7 @@ Cursodex es un catálogo académico abierto, semántico e interoperable que agre
 El repositorio ha superado los **Pasos 1, 2, 3 y 4A–4C**, con validación de pruebas de sistema operativo, lint y tipado:
 
 * **Gestión de Entorno y Gobernanza (`pyproject.toml`, `uv.lock`):**
-  * Entorno totalmente gestionado por `uv` (`link-mode = "copy"`), con paquete instalable y versión de release `0.5.0`.
+  * Entorno totalmente gestionado por `uv` (`link-mode = "copy"`), con paquete instalable y versión de release `0.5.1`.
   * Dependencias fijadas y reproducibles para HTTP (`httpx`, `playwright`), extracción (`extruct`, `beautifulsoup4`, `lxml`, `lxml-html-clean`, `html5lib`), modelo (`pydantic`, `pyyaml`) y CLI (`typer`, `click`, `typing-extensions`).
   * Dependencias de desarrollo completas (`pytest`, `pytest-httpx`, `respx`, `ruff`, `mypy`).
 
@@ -100,11 +100,11 @@ El repositorio ha superado los **Pasos 1, 2, 3 y 4A–4C**, con validación de p
 |---|---|---|
 | **4A** | Infraestructura `extruct`, parser semántico y ciclo de vida HTTP/Playwright | **Completado** |
 | **4B** | Adaptador Microsoft Learn, base de proveedor y prueba de HubSpot | **Completado**; Microsoft Learn permanece activo |
-| **4C** | OpenLearn, saneamiento de Aprende.org y NetAcad, cobertura offline y documentación | **Completado** |
+| **4C** | OpenLearn, saneamiento de Aprende.org y Cisco Networking Academy, cobertura offline y documentación | **Completado** |
 
 El catálogo v1 queda limitado a cuatro proveedores operativos: `ms_learn`, `openlearn`, `aprende` y `netacad`. HubSpot Academy se movió a `legacy/` y está excluido del tracking: su sitemap ya no publicaba rutas `/courses/` y la shell SPA española no ofrecía metadatos de curso utilizables en estático.
 
-### 2.3 Arquitectura modular de `0.5.0`
+### 2.3 Arquitectura modular de `0.5.1`
 
 `mappings/providers.yml` declara la identidad, los hosts válidos, el idioma predeterminado y las estrategias de cada fuente. `core/manifest.py` valida el contrato con Pydantic; `core/drivers.py` registra drivers por nombre e incluye `sitemap_jsonld` para futuros proveedores con sitemaps XML/XML.GZ y Schema.org JSON-LD.
 
@@ -156,15 +156,17 @@ El Paso 4 completa los adaptadores de proveedores reales y la infraestructura se
 | **Microsoft Learn** (`ms_learn.py`) | API REST de catálogo | `learningPaths` por defecto; `modules` solo con `--enable-modules`. La categoría se prioriza por `subjects`, `products`, `roles` y, finalmente, título; los slugs pasan a etiquetas limpias. |
 | **OpenLearn** (`openlearn.py`) | Estrategias declaradas de sitemap `.xml.gz` e índice XML, con catálogo paginado de respaldo | Una ficha individual se procesa directamente. Las fichas pasan por `extruct` y fallback OpenGraph/DOM; los bloqueos 403/desafíos WAF se reportan sin intentar eludirlos. |
 | **Aprende.org** (`aprende.py`) | API JSON pública con `Crawler` | Acepta listas raíz y contenedores `courses`, `data` e `items`; consulta detalle si falta descripción o la categoría del listado queda pendiente. Si el detalle falla, conserva la ficha del catálogo. |
-| **Cisco NetAcad** (`netacad.py`) | Playwright sobre catálogo SPA | Espera los enlaces renderizados y emite solo tarjetas con `Price: Free` o `Gratis`; no consulta `cperf.netacad.com`. |
+| **Cisco Networking Academy** (`netacad.py`) | Playwright sobre catálogo SPA | Espera los enlaces renderizados y emite solo tarjetas con `Price: Free` o `Gratis`; no consulta `cperf.netacad.com`. |
 
 HubSpot Academy se retiró a `legacy/` después de que el sondeo confirmara que su sitemap ya no publicaba rutas `/courses/` y la shell HTML española carecía de datos estáticos de curso.
 
-### 3.4 Evolución modular `0.5.0`
+### 3.4 Evolución modular `0.5.1`
 
 El catálogo `providers.yml` también alimenta `cursodex providers [--format table|json]`, `--provider all` y `--skip-waf-sensitive`. Los cuatro drivers específicos delegan en sus adaptadores existentes; el driver genérico `sitemap_jsonld` soporta `urlset`, `sitemapindex`, compresión gzip, filtro opcional de URL y nodos `Course` dentro de `@graph`.
 
 El `BatchQualityGate` solo exige título no bloqueado, URL HTTPS de un host autorizado y fuera de login, proveedor, gratuidad explícita e idioma ISO válido. La proporción de poda determina si se devuelve el resto del lote o se levanta `QualityGateError`; los campos descriptivos siguen siendo opcionales y se notifican como warnings cuando proceda.
+
+La revisión editorial de `0.5.1` incorpora `--version`/`-V`, normaliza el nombre público de `netacad` a `Cisco Networking Academy`, limpia muletillas solo en los extremos de descripciones de Aprende.org y filtra títulos de prueba en los adaptadores antes de consumir el límite de resultados.
 
 ### 3.5 Suite offline y criterios de aceptación
 

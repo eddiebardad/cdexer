@@ -18,7 +18,7 @@ flowchart LR
 
 En n8n, `canonical_url` identifica el curso y `content_hash` permite detectar cambios descriptivos. Las actualizaciones siguen **Read-Merge-PUT**: leer el recurso, combinar los campos y enviar el recurso completo mediante `PUT`. Los datos nunca se escriben directamente en Omeka S desde este CLI.
 
-## Proveedores activos en v0.5.0
+## Proveedores activos en v0.5.1
 
 | Identificador | Fuente y motor | Idioma predominante | Política de acceso |
 |---|---|---|---|
@@ -33,9 +33,11 @@ OpenLearn usa HTTP directo para sitemaps y páginas. Si el proveedor devuelve 40
 
 El catálogo y sus estrategias se declaran en [`mappings/providers.yml`](mappings/providers.yml) y se validan con Pydantic. `StrategyRunner` aplica las estrategias en orden, corta reintentos sobre hosts bloqueados por WAF y utiliza `BatchQualityGate` para descartar únicamente fichas sin metadatos nucleares. La descripción puede faltar sin invalidar un curso. El driver genérico `sitemap_jsonld` permite incorporar fuentes estándar con una entrada YAML.
 
+La raíz del CLI admite `cursodex --version` y `cursodex -V`, que imprimen únicamente la versión. Los conectores omiten títulos de prueba conocidos antes de aplicar `--limit`; Aprende.org elimina únicamente los saludos de plantilla iniciales y cierres promocionales finales, sin recortar texto intermedio ni invalidar descripciones vacías.
+
 ## Inicio rápido
 
-Requisitos: Python 3.11+, [`uv`](https://docs.astral.sh/uv/) y Chromium de Playwright para NetAcad. Usa `uv` para instalar y ejecutar el proyecto.
+Requisitos: Python 3.11+, [`uv`](https://docs.astral.sh/uv/) y Chromium de Playwright para Cisco Networking Academy. Usa `uv` para instalar y ejecutar el proyecto.
 
 ### Windows PowerShell
 
@@ -65,12 +67,13 @@ Ayuda verificada con `uv run cursodex run --help`:
 
 | Opción | Descripción | Valor por defecto |
 |---|---|---|
+| `--version`, `-V` | Muestra `cursodex-extractor 0.5.1` y sale con código `0` | — |
 | `--url`, `-u` | URL de catálogo o curso; el dominio detecta el proveedor | — |
 | `--provider`, `-p` | Identificador del manifiesto o `all` | — |
 | `--output`, `-o` | Archivo CSV/JSON-LD o `-` para `stdout` (JSON-LD por defecto) | `results.csv` |
 | `--format`, `-f` | `csv` o `jsonld`; si se omite, se infiere y `-` usa JSON-LD por defecto | inferido |
 | `--limit`, `-l` | Máximo de cursos válidos; `0` no limita | `0` |
-| `--render` | Renderizado JavaScript con Playwright; NetAcad siempre lo usa | desactivado |
+| `--render` | Renderizado JavaScript con Playwright; Cisco Networking Academy siempre lo usa | desactivado |
 | `--enable-bfs` | Activa BFS para sitios sin proveedor; apagado por defecto | desactivado |
 | `--enable-modules` | Incluye módulos de Microsoft Learn además de learning paths | desactivado |
 | `--max-pages` | Máximo de páginas para el rastreador BFS genérico | `100` |

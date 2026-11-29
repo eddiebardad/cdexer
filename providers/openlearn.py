@@ -17,6 +17,7 @@ from pydantic import ValidationError
 from core.crawler import MAX_RESPONSE_BYTES, Crawler
 from core.exceptions import HTTPStatusError, NetworkError, ParsingError
 from core.extractor import extract_course_candidates, extract_open_graph_metadata
+from core.quality import is_placeholder_course_title
 from schemas.models import AccessType, Course
 from utils.logger import get_logger
 
@@ -303,6 +304,14 @@ class OpenLearnProvider(ProviderBase):
         if candidates:
             for candidate in candidates:
                 course_values = dict(candidate)
+                title = course_values.get("name")
+                if isinstance(title, str) and is_placeholder_course_title(title):
+                    logger.debug(
+                        "OpenLearn skipped placeholder course title=%r url=%s",
+                        title,
+                        page_url,
+                    )
+                    continue
                 course_values["provider"] = "OpenLearn (The Open University)"
                 course_values["access_type"] = access_type
                 course_values.setdefault("is_accessible_for_free", True)
@@ -324,6 +333,13 @@ class OpenLearnProvider(ProviderBase):
 
         open_graph = extract_open_graph_metadata(html, page_url)
         title = open_graph.get("og:title") or heading_text
+        if is_placeholder_course_title(str(title)):
+            logger.debug(
+                "OpenLearn skipped placeholder course title=%r url=%s",
+                title,
+                page_url,
+            )
+            return None
         description = (
             open_graph.get("og:description")
             or cls._text_from_meta(soup, "og:description")

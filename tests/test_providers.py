@@ -345,6 +345,11 @@ def test_ms_learn_limit_counts_only_valid_courses_and_stops_yielding(
     payload = {
         "learningPaths": [
             _course_item("", "https://learn.microsoft.com/es-es/training/paths/invalid"),
+            _course_item("Dummy 1", "https://learn.microsoft.com/es-es/training/paths/dummy"),
+            _course_item(
+                "Capacitate Assets",
+                "https://learn.microsoft.com/es-es/training/paths/assets",
+            ),
             _course_item("First Path", "https://learn.microsoft.com/es-es/training/paths/first"),
             _course_item("Second Path", "https://learn.microsoft.com/es-es/training/paths/second"),
             _course_item("Third Path", "https://learn.microsoft.com/es-es/training/paths/third"),
@@ -522,6 +527,40 @@ def test_openlearn_falls_back_to_paginated_catalog_and_stops_at_limit(
     assert unused_page_route.call_count == 0
     assert first_route.call_count == 1
     assert second_route.call_count == 0
+
+
+def test_openlearn_skips_placeholder_before_applying_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(config, "COURTESY_DELAY", 0.0)
+    catalog_url = OpenLearnProvider.default_url
+    placeholder_url = "https://www.open.edu/openlearn/health-sports-psychology/dummy"
+    course_url = "https://www.open.edu/openlearn/science-maths-technology/real-course"
+    catalog_page = (
+        '<a href="/openlearn/health-sports-psychology/dummy">Dummy</a>'
+        '<a href="/openlearn/science-maths-technology/real-course">Real</a>'
+    )
+    page_url = OpenLearnProvider._catalog_page_url(catalog_url, 0)
+
+    with respx.mock:
+        respx.get(page_url).mock(return_value=httpx.Response(200, text=catalog_page))
+        placeholder_route = respx.get(placeholder_url).mock(
+            return_value=httpx.Response(200, text=_openlearn_course_html("Dummy 1"))
+        )
+        course_route = respx.get(course_url).mock(
+            return_value=httpx.Response(200, text=_openlearn_course_html("Real Course"))
+        )
+        courses = list(
+            OpenLearnProvider().scrape_strategy(
+                catalog_url,
+                strategy="catalogue",
+                limit=1,
+            )
+        )
+
+    assert [course.name for course in courses] == ["Real Course"]
+    assert placeholder_route.call_count == 1
+    assert course_route.call_count == 1
 
 
 def test_openlearn_individual_course_does_not_fetch_sitemaps(
@@ -724,6 +763,135 @@ def test_aprende_detail_failure_keeps_catalog_course(
     assert courses[0].category == "Pendiente_Categoria"
 
 
+@pytest.mark.parametrize(
+    ("raw_description", "expected"),
+    [
+        (
+            "¡Bienvenido! Aprende a cultivar hortalizas. ¡Éxito en tu capacitación!",
+            "Aprende a cultivar hortalizas.",
+        ),
+        (
+            "¡Bienvenida! Finanzas básicas. ¡Te deseamos mucho éxito!",
+            "Finanzas básicas.",
+        ),
+        ("¡Bienvenido! ¡Mucho éxito!", None),
+    ],
+)
+def test_aprende_removes_template_greeting_and_closing(
+    raw_description: str,
+    expected: str | None,
+) -> None:
+    item = _aprende_item(950, description=raw_description)
+    course = AprendeProvider()._map_to_course(item)
+
+    assert course is not None
+    assert course.description == expected
+
+
+@pytest.mark.parametrize(
+    "greeting",
+    [
+        "¡Bienvenido!",
+        "¡Bienvenida!",
+        "¡Bienvenidos!",
+        "Bienvenido(a).",
+        "¡Bienvenido(a)!",
+        "¡Bienvenido a este curso!",
+        "¡Bienvenido a tu capacitación!",
+    ],
+)
+def test_aprende_removes_each_supported_leading_greeting(greeting: str) -> None:
+    course = AprendeProvider()._map_to_course(
+        _aprende_item(952, description=f"{greeting} Texto legítimo de la descripción.")
+    )
+
+    assert course is not None
+    assert course.description == "Texto legítimo de la descripción."
+
+
+@pytest.mark.parametrize(
+    "closing",
+    [
+        "¡Éxito en tu capacitación!",
+        "¡Te deseamos mucho éxito!",
+        "¡Te deseamos éxito en tu capacitación!",
+        "¡Mucho éxito en tu capacitación!",
+        "¡Mucho éxito en tu aprendizaje!",
+        "¡Mucho éxito!",
+    ],
+)
+def test_aprende_removes_each_supported_trailing_closing(closing: str) -> None:
+    course = AprendeProvider()._map_to_course(
+        _aprende_item(953, description=f"Texto legítimo de la descripción. {closing}")
+    )
+
+    assert course is not None
+    assert course.description == "Texto legítimo de la descripción."
+
+
+def test_aprende_does_not_remove_template_phrases_from_the_middle() -> None:
+    raw_description = "El ejemplo muestra ¡Bienvenido! dentro de una lección."
+    course = AprendeProvider()._map_to_course(
+        _aprende_item(951, description=raw_description)
+    )
+
+    assert course is not None
+    assert course.description == raw_description
+
+
+def test_aprende_skips_placeholders_before_applying_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(config, "COURTESY_DELAY", 0.0)
+    records = []
+    for course_id, title in (
+        (960, "Dummy2.0"),
+        (961, "Capacitate Assets"),
+        (962, "Curso Real 1"),
+        (963, "Curso Real 2"),
+    ):
+        item = _aprende_item(course_id)
+        item["name"] = title
+        records.append(item)
+
+    with respx.mock:
+        respx.get(_APRENDE_CATALOG_URL).mock(
+            return_value=httpx.Response(200, json=records)
+        )
+        courses = list(
+            AprendeProvider().scrape(AprendeProvider.default_url, limit=2)
+        )
+
+    assert [course.name for course in courses] == ["Curso Real 1", "Curso Real 2"]
+
+
+def test_aprende_keeps_legitimate_titles_containing_test_or_assets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(config, "COURTESY_DELAY", 0.0)
+    records = []
+    for course_id, title in (
+        (970, "Unit Testing en Python"),
+        (971, "Gestión de Digital Assets"),
+    ):
+        item = _aprende_item(course_id)
+        item["name"] = title
+        records.append(item)
+
+    with respx.mock:
+        respx.get(_APRENDE_CATALOG_URL).mock(
+            return_value=httpx.Response(200, json=records)
+        )
+        courses = list(
+            AprendeProvider().scrape(AprendeProvider.default_url, limit=2)
+        )
+
+    assert [course.name for course in courses] == [
+        "Unit Testing en Python",
+        "Gestión de Digital Assets",
+    ]
+
+
 @pytest.mark.parametrize("status_code", [401, 403, 503])
 def test_aprende_http_errors_propagate_as_network_errors(
     monkeypatch: pytest.MonkeyPatch,
@@ -777,12 +945,34 @@ def test_netacad_uses_rendered_catalog_filters_paid_items_and_honors_limit(
     assert courses[0].educational_level == "Principiante"
     assert courses[0].in_language == "en"
     assert courses[0].category == "Redes, Cloud y Ciberseguridad"
+    assert courses[0].provider == "Cisco Networking Academy"
     assert courses[0].access_type is AccessType.free_with_certificate
     assert courses[1].time_required == "PT30M"
     assert courses[1].educational_level == "Intermedio"
     assert courses[1].access_type is AccessType.free_no_certificate
     assert opened_urls == [NetacadProvider.default_url]
     assert wait_timeouts == [15_000]
+
+
+def test_netacad_skips_placeholder_before_applying_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    html = f"""<!doctype html>
+    <html lang="en"><body>
+      {_netacad_card("dummy", "Dummy2.0", price="Free")}
+      {_netacad_card("real", "Real Course", price="Free")}
+    </body></html>"""
+    _mock_netacad_page(monkeypatch, html)
+
+    courses = list(
+        NetacadProvider().scrape(
+            NetacadProvider.default_url,
+            limit=1,
+        )
+    )
+
+    assert [course.name for course in courses] == ["Real Course"]
+    assert courses[0].provider == "Cisco Networking Academy"
 
 
 def test_netacad_individual_detail_uses_extruct_and_requires_free_evidence(
@@ -809,4 +999,5 @@ def test_netacad_individual_detail_uses_extruct_and_requires_free_evidence(
     assert [course.name for course in courses] == ["Python Essentials 1"]
     assert courses[0].access_type is AccessType.free_no_certificate
     assert courses[0].in_language == "en"
+    assert courses[0].provider == "Cisco Networking Academy"
     assert opened_urls == [url]

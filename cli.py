@@ -1,7 +1,7 @@
 """
 cli.py
 ==============================================================================
-Punto de entrada de línea de comandos para Cursodex (v0.5.0).
+Punto de entrada de línea de comandos para Cursodex (v0.5.1).
 
 Cumple estrictamente el contrato Unix:
 1. stdout: reservado para datos estructurados limpios (--output -).
@@ -22,6 +22,7 @@ from typing import Annotated
 import click
 import typer
 
+from config import VERSION
 from core.crawler import crawl_site
 from core.manifest import load_provider_manifest
 from core.strategy import StrategyRunner
@@ -91,7 +92,7 @@ def _scrape_all_providers(
     return courses
 
 app = typer.Typer(
-    help=f"Cursodex Extractor v0.5.0 — extracción sin estado de cursos gratuitos ({_provider_choices()}).",
+    help=f"Cursodex Extractor v{VERSION} — extracción sin estado de cursos gratuitos ({_provider_choices()}).",
     pretty_exceptions_enable=False,
     add_completion=False,
     rich_markup_mode=None,
@@ -118,6 +119,14 @@ def _resolve_exporter(output_path: str, format_param: str | None) -> BaseExporte
     if output_path.lower().endswith(".json") or output_path.lower().endswith(".jsonld"):
         return JSONLDExporter()
     return CSVExporter()
+
+
+def _show_version(value: bool) -> bool:
+    if value:
+        sys.stdout.write(f"cursodex-extractor {VERSION}\n")
+        sys.stdout.flush()
+        raise typer.Exit(code=0)
+    return value
 
 
 def _execute_scrape(
@@ -480,6 +489,16 @@ def providers_command(
 @app.callback(invoke_without_command=True)
 def main_callback(
     ctx: typer.Context,
+    version: Annotated[
+        bool,
+        typer.Option(
+            "--version",
+            "-V",
+            help="Mostrar la versión y salir.",
+            callback=_show_version,
+            is_eager=True,
+        ),
+    ] = False,
     url: Annotated[
         str | None,
         typer.Option("--url", "-u", help="URL de catálogo o curso; el dominio detecta el proveedor."),
@@ -524,7 +543,8 @@ def main_callback(
         ),
     ] = False,
 ) -> None:
-    """Punto de entrada general de Cursodex v0.5.0."""
+    """Punto de entrada general de Cursodex."""
+    del version
     if ctx.invoked_subcommand is None:
         if url or provider:
             _execute_scrape(
@@ -564,6 +584,8 @@ def main() -> None:
     try:
         rc = app(standalone_mode=False)
         sys.exit(rc if isinstance(rc, int) else 0)
+    except click.exceptions.Exit as exc:
+        sys.exit(exc.exit_code)
     except click.ClickException as exc:
         sys.stderr.write(f"Error de CLI: {exc.format_message()}\n")
         emit_run_summary(
@@ -575,8 +597,6 @@ def main() -> None:
             elapsed_seconds=0.0,
         )
         sys.exit(1)
-    except typer.Exit as exc:
-        sys.exit(exc.exit_code)
     except Exception as exc:
         logger.error(f"Error inesperado: {exc}", exc_info=True)
         emit_run_summary(

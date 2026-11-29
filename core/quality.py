@@ -28,6 +28,27 @@ _BLOCKED_TITLES = {
 }
 _LOGIN_SEGMENTS = {"login", "signin", "auth"}
 _LANGUAGE_CODE = re.compile(r"^[a-z]{2}$", re.IGNORECASE)
+_PLACEHOLDER_TITLE_PATTERNS = (
+    re.compile(
+        r"(?:(?:dummy|placeholder)(?:[\s._-]*\d+(?:\.\d+)*)?)+"
+        r"(?:[\s._-]+(?:(?:dummy|placeholder)(?:[\s._-]*\d+(?:\.\d+)*)?))*",
+        re.IGNORECASE,
+    ),
+    re.compile(r"capacitate\s+assets", re.IGNORECASE),
+    re.compile(
+        r"(?:test|testing|prueba|curso\s+de\s+prueba|sample\s+course|sandbox|"
+        r"lorem\s+ipsum|sin\s+t[ií]tulo|untitled)(?:[\s._#-]*\d+)?",
+        re.IGNORECASE,
+    ),
+)
+
+
+def is_placeholder_course_title(title: str) -> bool:
+    """Identify exact internal/test titles without matching legitimate course names."""
+    normalized = re.sub(r"\s+", " ", title).strip()
+    return bool(normalized) and any(
+        pattern.fullmatch(normalized) for pattern in _PLACEHOLDER_TITLE_PATTERNS
+    )
 
 
 class BatchQualityGate:
@@ -108,6 +129,8 @@ class BatchQualityGate:
         title = course.name.strip()
         if not title:
             return "missing title"
+        if is_placeholder_course_title(title):
+            return "placeholder or test title"
         if title.casefold() in _BLOCKED_TITLES:
             return "blocked/error title"
 

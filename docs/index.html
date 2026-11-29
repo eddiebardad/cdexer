@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Manual visual de Cursodex Extractor v0.5.0: arquitectura modular, proveedores, contratos semánticos y operación.">
-  <title>Cursodex Extractor · Manual visual v0.5.0</title>
+  <meta name="description" content="Manual visual de Cursodex Extractor v0.5.1: arquitectura modular, proveedores, contratos semánticos y operación.">
+  <title>Cursodex Extractor · Manual visual v0.5.1</title>
   <style>
     :root {
       color-scheme: light dark;
@@ -207,7 +207,7 @@
 <body>
   <div class="layout">
     <aside class="sidebar" aria-label="Navegación del manual">
-      <a class="brand" href="#inicio">CURSODEX<span>Manual visual · v0.5.0</span></a>
+      <a class="brand" href="#inicio">CURSODEX<span>Manual visual · v0.5.1</span></a>
       <nav>
         <a href="#arquitectura">Arquitectura</a>
         <a href="#proveedores">Proveedores</a>
@@ -223,7 +223,7 @@
 
     <main>
       <header class="hero" id="inicio">
-        <div class="eyebrow">Cursodex Extractor · versión estable 0.5.0</div>
+        <div class="eyebrow">Cursodex Extractor · versión estable 0.5.1</div>
         <h1>Un catálogo abierto.<br>Datos que se entienden.</h1>
         <p class="lead">
           Manual ilustrado del CLI stateless que extrae metadatos de cursos gratuitos,
@@ -253,7 +253,7 @@
             <text class="svg-small" x="120" y="120" text-anchor="middle">Microsoft Learn</text>
             <text class="svg-small" x="120" y="153" text-anchor="middle">OpenLearn · The OU</text>
             <text class="svg-small" x="120" y="186" text-anchor="middle">Aprende.org</text>
-            <text class="svg-small" x="120" y="219" text-anchor="middle">Cisco NetAcad</text>
+            <text class="svg-small" x="120" y="219" text-anchor="middle">Cisco Networking Academy</text>
             <text class="svg-small" x="120" y="254" text-anchor="middle">Públicos · gratuitos</text>
 
             <rect class="svg-box-primary" x="280" y="85" width="205" height="155" rx="18"/>
@@ -448,11 +448,12 @@ uv run cursodex run --url "https://example.org/catalog" --enable-bfs --max-pages
             <thead><tr><th>Opción</th><th>Propósito</th></tr></thead>
             <tbody>
               <tr><td><code>--url, -u</code></td><td>URL de catálogo o curso; el dominio detecta el proveedor.</td></tr>
+              <tr><td><code>--version, -V</code></td><td>Muestra <code>cursodex-extractor 0.5.1</code> y sale limpiamente.</td></tr>
               <tr><td><code>--provider, -p</code></td><td>Un ID del manifiesto o <code>all</code>.</td></tr>
               <tr><td><code>--output, -o</code></td><td>Archivo de destino o <code>-</code> para stdout (JSON-LD por defecto).</td></tr>
               <tr><td><code>--format, -f</code></td><td><code>csv</code> o <code>jsonld</code>; si se omite, se infiere y <code>-</code> usa JSON-LD por defecto.</td></tr>
               <tr><td><code>--limit, -l</code></td><td>Máximo de cursos válidos; 0 no limita.</td></tr>
-              <tr><td><code>--render</code></td><td>Playwright para JavaScript; NetAcad siempre lo usa.</td></tr>
+              <tr><td><code>--render</code></td><td>Playwright para JavaScript; Cisco Networking Academy siempre lo usa.</td></tr>
               <tr><td><code>--enable-bfs</code></td><td>Activa el rastreo BFS genérico.</td></tr>
               <tr><td><code>--enable-modules</code></td><td>Añade módulos de Microsoft Learn a learning paths.</td></tr>
               <tr><td><code>--max-pages</code></td><td>Máximo de páginas de BFS; por defecto 100.</td></tr>
@@ -590,7 +591,7 @@ uv run cursodex run --url "https://example.org/catalog" --enable-bfs --max-pages
       </section>
 
       <footer>
-        <p>Manual autocontenido de Cursodex Extractor v0.5.0. No necesita JavaScript ni recursos externos para navegar, imprimir o guardarse como PDF.</p>
+        <p>Manual autocontenido de Cursodex Extractor v0.5.1. No necesita JavaScript ni recursos externos para navegar, imprimir o guardarse como PDF.</p>
         <p><a href="../README.md">README</a> · <a href="../ARCHITECTURE.md">Arquitectura</a> · <a href="../PLAN.md">Plan técnico</a> · <a href="USER_GUIDE.md">Guía de usuario</a> · <a href="TAXONOMY.md">Taxonomía</a></p>
       </footer>
     </main>
