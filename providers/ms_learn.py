@@ -10,8 +10,10 @@ from typing import Any, ClassVar
 
 from core.crawler import Crawler
 from core.exceptions import UpstreamFormatError
+from core.extractor import detect_access_type
+from core.manifest import resolve_provider_access_type
 from core.quality import is_placeholder_course_title
-from schemas.models import AccessType, Course, resolve_category
+from schemas.models import Course, resolve_category
 from utils.logger import get_logger
 
 from .base import ProviderBase
@@ -191,7 +193,14 @@ class MicrosoftLearnProvider(ProviderBase):
                 keywords=keywords or None,
                 in_language=language,
                 image=image,
-                access_type=AccessType.free_with_certificate,
+                access_type=resolve_provider_access_type(
+                    "ms_learn",
+                    detect_access_type(
+                        item.get("educationalCredentialAwarded")
+                        or item.get("credential")
+                        or item.get("certificate")
+                    ),
+                ),
             )
         except ValueError as exc:
             logger.info("Skipping Microsoft Learn item %s: %s", course_url, exc)

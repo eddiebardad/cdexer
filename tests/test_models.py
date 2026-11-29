@@ -220,7 +220,7 @@ def test_access_type_enum_and_spanish_labels():
         access_type=AccessType.free_with_certificate,
     )
     assert c_cert.access_type == AccessType.free_with_certificate
-    assert c_cert.educational_credential_awarded == "Certificado gratuito"
+    assert c_cert.educational_credential_awarded == "Gratis con certificado"
 
     c_audit = Course(
         name="Curso con Certificado de Pago",
@@ -230,7 +230,7 @@ def test_access_type_enum_and_spanish_labels():
         access_type=AccessType.free_audit_paid_certificate,
     )
     assert c_audit.access_type == AccessType.free_audit_paid_certificate
-    assert c_audit.educational_credential_awarded == "Acceso gratuito (certificado de pago)"
+    assert c_audit.educational_credential_awarded == "Gratis con certificado de pago"
 
     c_none = Course(
         name="Curso sin Certificado",
@@ -240,7 +240,19 @@ def test_access_type_enum_and_spanish_labels():
         access_type=AccessType.free_no_certificate,
     )
     assert c_none.access_type == AccessType.free_no_certificate
-    assert c_none.educational_credential_awarded == "Curso gratuito (sin certificado)"
+    assert c_none.educational_credential_awarded == "Gratis sin certificado"
+
+
+@pytest.mark.parametrize(
+    ("label", "expected"),
+    [
+        ("Gratis con certificado", AccessType.free_with_certificate),
+        ("Gratis con certificado de pago", AccessType.free_audit_paid_certificate),
+        ("Gratis sin certificado", AccessType.free_no_certificate),
+    ],
+)
+def test_access_type_accepts_manifest_labels(label: str, expected: AccessType) -> None:
+    assert AccessType(label) is expected
 
 
 # ==============================================================================

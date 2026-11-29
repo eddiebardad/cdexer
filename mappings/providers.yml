@@ -5,6 +5,8 @@ providers:
     allowed_hosts:
       - learn.microsoft.com
     default_language: es
+    default_access_type: Gratis con certificado
+    access_type_mode: fixed
     recommended_limit: 100
     requires_browser: false
     datacenter_waf_sensitive: false
@@ -18,6 +20,8 @@ providers:
       - www.open.edu
       - open.edu
     default_language: en
+    default_access_type: Gratis con certificado
+    access_type_mode: fixed
     recommended_limit: 100
     requires_browser: false
     datacenter_waf_sensitive: true
@@ -32,6 +36,8 @@ providers:
       - aprende.org
       - www.aprende.org
     default_language: es
+    default_access_type: Gratis con certificado
+    access_type_mode: fixed
     recommended_limit: 100
     requires_browser: false
     datacenter_waf_sensitive: false
@@ -45,6 +51,8 @@ providers:
       - www.netacad.com
       - netacad.com
     default_language: en
+    default_access_type: Gratis con certificado
+    access_type_mode: fixed
     recommended_limit: 100
     requires_browser: true
     datacenter_waf_sensitive: false

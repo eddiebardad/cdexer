@@ -26,7 +26,7 @@ from core.exceptions import (
 from core.manifest import ProviderDefinition, StrategyDefinition, load_provider_manifest
 from core.quality import BatchQualityGate, is_placeholder_course_title
 from core.strategy import StrategyRunner
-from schemas.models import Course
+from schemas.models import AccessType, Course
 
 runner = CliRunner()
 _PROVIDER = ProviderDefinition(
@@ -65,6 +65,11 @@ def test_provider_manifest_is_valid_and_drivers_are_registered() -> None:
     assert set(manifest) == {"ms_learn", "openlearn", "aprende", "netacad"}
     assert manifest["openlearn"].datacenter_waf_sensitive is True
     assert manifest["netacad"].requires_browser is True
+    assert all(
+        definition.default_access_type is AccessType.free_with_certificate
+        and definition.access_type_mode == "fixed"
+        for definition in manifest.values()
+    )
     assert "sitemap_jsonld" in available_drivers()
     assert {
         "ms_learn_api",
@@ -79,6 +84,13 @@ def test_provider_manifest_is_valid_and_drivers_are_registered() -> None:
             {
                 **_PROVIDER.model_dump(),
                 "base_url": "http://courses.example/catalog",
+            }
+        )
+    with pytest.raises(ValueError):
+        ProviderDefinition.model_validate(
+            {
+                **_PROVIDER.model_dump(),
+                "access_type_mode": "infer",
             }
         )
 
@@ -320,6 +332,68 @@ def test_strategy_runner_can_fallback_to_a_different_host_after_waf_block(
 
     assert [course.name for course in courses] == ["Example course"]
     assert attempted == ["blocked_host", "fallback_host"]
+
+
+@pytest.mark.parametrize(
+    "provider_id",
+    ["ms_learn", "openlearn", "aprende", "netacad"],
+)
+def test_strategy_runner_applies_fixed_provider_access_type_and_rehashes(
+    monkeypatch: pytest.MonkeyPatch,
+    provider_id: str,
+) -> None:
+    provider = load_provider_manifest()[provider_id]
+    original = Course(
+        name="Course without explicit credential",
+        url=f"https://{provider.allowed_hosts[0]}/course/fixed",
+        provider=provider.name,
+        in_language=provider.default_language,
+        access_type=AccessType.free_no_certificate,
+    )
+
+    def fake_run_driver(
+        driver: str,
+        adapter: object,
+        url: str,
+        definition: ProviderDefinition,
+        params: dict[str, Any],
+        limit: int,
+        enable_modules: bool,
+    ) -> list[Course]:
+        del driver, adapter, url, definition, params, limit, enable_modules
+        return [original]
+
+    monkeypatch.setattr("core.strategy.run_driver", fake_run_driver)
+    course = StrategyRunner({provider_id: provider}).run(
+        provider_id,
+        object(),
+        provider.base_url,
+    )[0]
+
+    expected = Course(
+        **{
+            **original.model_dump(),
+            "access_type": provider.default_access_type,
+        }
+    )
+    assert course.access_type is AccessType.free_with_certificate
+    assert course.educational_credential_awarded == "Gratis con certificado"
+    assert course.content_hash == expected.content_hash
+    assert course.content_hash != original.content_hash
+
+
+@pytest.mark.parametrize("access_type", list(AccessType))
+def test_batch_quality_gate_accepts_every_free_access_type(
+    access_type: AccessType,
+) -> None:
+    course = Course(
+        **{
+            **_course().model_dump(),
+            "access_type": access_type,
+        }
+    )
+
+    assert BatchQualityGate.validate([course], _PROVIDER) == [course]
 
 
 def test_strategy_runner_keeps_valid_batch_if_enrichment_strategy_fails(

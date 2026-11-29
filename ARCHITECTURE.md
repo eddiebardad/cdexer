@@ -1,6 +1,6 @@
 # ARCHITECTURE.md — Cursodex Extractor
 
-> **Versión:** 0.5.1 · **Drivers modulares y ejecución declarativa**
+> **Versión:** 0.5.2 · **Drivers modulares y acceso declarativo**
 > Documento de referencia permanente para el repositorio `cursos`.  
 > Cualquier cambio arquitectónico debe reflejarse aquí antes de implementarse.
 
@@ -184,9 +184,9 @@ cursos/
 
 | Valor Enum Python | Etiqueta oficial (`schema:educationalCredentialAwarded`) | Significado |
 |---|---|---|
-| `free_with_certificate` | `"Certificado gratuito"` | Curso gratuito con certificado o insignia verificable |
-| `free_audit_paid_certificate` | `"Acceso gratuito (certificado de pago)"` | Acceso a contenidos gratuito; examen/certificado opcional de pago |
-| `free_no_certificate` | `"Curso gratuito (sin certificado)"` | Acceso completamente gratuito sin credencial formal |
+| `free_with_certificate` | `"Gratis con certificado"` | Curso gratuito con certificado o insignia verificable |
+| `free_audit_paid_certificate` | `"Gratis con certificado de pago"` | Acceso a contenidos gratuito; examen/certificado opcional de pago |
+| `free_no_certificate` | `"Gratis sin certificado"` | Acceso completamente gratuito sin credencial formal |
 
 > [!CAUTION]
 > Cualquier curso con coste de acceso obligatorio o bajo modalidad de prueba temporal ("7 días de prueba") debe descartarse con `ValueError` durante la validación del modelo.
@@ -312,7 +312,7 @@ En la API REST de Omeka S v4+:
       {"type": "literal", "property_id": "auto", "@value": "true"}
     ],
     "schema:educationalCredentialAwarded": [
-      {"type": "literal", "property_id": "auto", "@value": "Certificado gratuito"}
+      {"type": "literal", "property_id": "auto", "@value": "Gratis con certificado"}
     ],
     "schema:coursePrerequisites": [
       {"type": "literal", "property_id": "auto", "@value": "Conocimientos básicos de computación"}
@@ -393,22 +393,28 @@ MAX_RESULTS      = 0           # variable declarada; el CLI limita ejecuciones c
 
 | # | Provider | Módulo | Estrategia | URL de entrada | `access_type` por defecto |
 |---|---|---|---|---|---|
-| 1 | **Microsoft Learn** | `ms_learn.py` | API REST JSON (`learningPaths`; módulos opt-in) | `https://learn.microsoft.com/api/catalog/?locale=es-es` | `free_with_certificate` |
-| 2 | **OpenLearn (The Open University)** | `openlearn.py` | Sitemap `.xml.gz`, `extruct` y fallback OpenGraph/DOM | `https://www.open.edu/openlearn/free-courses/full-catalogue` | Evidencia HTML de credencial; si no, `free_no_certificate` |
-| 3 | **Aprende.org** | `aprende.py` | API JSON pública con detalle perezoso | `https://aprende.org/cursos` | `free_with_certificate` |
-| 4 | **Cisco Networking Academy** | `netacad.py` | Playwright SPA; tarjetas filtradas por precio explícito | `https://www.netacad.com/courses/all-courses` | Insignia/certificado explícito; en otro caso `free_no_certificate` |
+| 1 | **Microsoft Learn** | `ms_learn.py` | API REST JSON (`learningPaths`; módulos opt-in) | `https://learn.microsoft.com/api/catalog/?locale=es-es` | `Gratis con certificado` (`fixed`) |
+| 2 | **OpenLearn (The Open University)** | `openlearn.py` | Sitemap `.xml.gz`, `extruct` y fallback OpenGraph/DOM | `https://www.open.edu/openlearn/free-courses/full-catalogue` | `Gratis con certificado` (`fixed`) |
+| 3 | **Aprende.org** | `aprende.py` | API JSON pública con detalle perezoso | `https://aprende.org/cursos` | `Gratis con certificado` (`fixed`) |
+| 4 | **Cisco Networking Academy** | `netacad.py` | Playwright SPA; tarjetas filtradas por precio explícito | `https://www.netacad.com/courses/all-courses` | `Gratis con certificado` (`fixed`) |
 
 ### 8.1 Manifiesto, drivers y ejecución de estrategias
 
-`mappings/providers.yml` es la fuente de verdad para IDs, nombres canónicos, URLs base, hosts permitidos, idioma predeterminado, límites recomendados, requisitos de navegador, sensibilidad WAF y estrategias ordenadas. `core/manifest.py` valida cada entrada con Pydantic v2; el CLI deriva de este manifiesto `cursodex providers`, los nombres admitidos y la ejecución de `--provider all`.
+`mappings/providers.yml` es la fuente de verdad para IDs, nombres canónicos, URLs base, hosts permitidos, idioma predeterminado, tipo de acceso predeterminado y modo de resolución, límites recomendados, requisitos de navegador, sensibilidad WAF y estrategias ordenadas. `core/manifest.py` valida cada entrada con Pydantic v2; el CLI deriva de este manifiesto `cursodex providers`, los nombres admitidos y la ejecución de `--provider all`.
+
+La política declarativa de credenciales tiene dos modos:
+- **`access_type_mode: fixed`:** todos los cursos gratuitos del proveedor heredan `default_access_type`. Cursos de pago (`price > 0` o `isAccessibleForFree: false`) siguen omitiéndose antes de consumir `--limit`.
+- **`access_type_mode: detect`:** el driver/conector infiere curso por curso el tipo desde metadatos o HTML y conserva `Gratis con certificado`, `Gratis sin certificado` o `Gratis con certificado de pago`. `default_access_type` solo se usa si la ficha no contiene señales explícitas.
+
+Los cuatro proveedores activos declaran `default_access_type: Gratis con certificado` y `access_type_mode: fixed`. `BatchQualityGate` no filtra por credencial: acepta cualquiera de los tres `AccessType` si `is_accessible_for_free` es `true`; únicamente descarta cursos cuyo acceso no sea gratuito.
 
 `core/drivers.py` registra los drivers activos y el driver genérico `sitemap_jsonld`. Este último acepta sitemaps XML/XML.GZ, índices y filtros de URL, y extrae `schema:Course` desde JSON-LD, incluso dentro de `@graph`. `core/strategy.py::StrategyRunner` ejecuta las estrategias secuencialmente, conserva el código de salida `2` para resultados vacíos limpios y evita repetir peticiones al host que devolvió un 403/desafío. `--skip-waf-sensitive` omite proveedores marcados como sensibles al ejecutar todos.
 
-`core/crawler.py::ResponseGuard` falla rápido ante estados definitivos y desafíos, aplica reintentos limitados a fallos transitorios y rechaza HTML cuando se esperaba JSON/XML. `core/quality.py::BatchQualityGate` valida título, URL/host, proveedor, gratuidad e idioma; descripción, categoría, nivel y duración son datos descriptivos opcionales y no eliminan cursos válidos.
+`core/crawler.py::ResponseGuard` falla rápido ante estados definitivos y desafíos, aplica reintentos limitados a fallos transitorios y rechaza HTML cuando se esperaba JSON/XML. `core/quality.py::BatchQualityGate` valida título, URL/host, proveedor, acceso gratuito e idioma; no rechaza ningún tipo válido de `AccessType`. Descripción, categoría, nivel y duración son datos descriptivos opcionales y no eliminan cursos válidos.
 
 `is_placeholder_course_title()` descarta títulos internos exactos como `Dummy`, `Capacitate Assets` y placeholders de staging. Los adaptadores aplican el filtro antes de contar `--limit`, y `BatchQualityGate` lo conserva como red de seguridad. Las expresiones no coinciden con nombres legítimos como `Unit Testing en Python` o `Gestión de Digital Assets`. Aprende.org limpia solo saludos al inicio y frases promocionales al cierre de la descripción; si solo queda la muletilla, conserva `description=None`.
 
-El CLI raíz ofrece `--version` y `-V`: emite `cursodex-extractor 0.5.1` en `stdout`, termina con código `0` y no genera `run_summary`.
+El CLI raíz ofrece `--version` y `-V`: emite `cursodex-extractor 0.5.2` en `stdout`, termina con código `0` y no genera `run_summary`.
 
 El crawler acepta solo HTTPS, rechaza credenciales, destinos locales o direcciones IP no públicas, valida cada salto de redirección y limita respuestas a 25 MiB. Los sitemaps usan `defusedxml`; gzip se lee con límite descomprimido y los índices tienen límites de profundidad y cantidad. Las fichas duplicadas por `canonical_url` se eliminan antes de exportar; CSV elimina controles y saltos de línea rotos.
 
@@ -426,14 +432,14 @@ La resolución categórica conserva primero las señales nativas del proveedor. 
 **OpenLearn (`openlearn.py`):**
 - Intenta el sitemap de cursos comprimido y usa la paginación del catálogo como respaldo.
 - Las fichas probadas no exponen necesariamente `schema:Course`; se combina OpenGraph con DOM para nivel, duración, tema e idioma.
-- Solo se declara credencial gratuita cuando la ficha menciona explícitamente una *Free statement of participation* o *free digital badge*.
+- Las fichas pueden señalar certificados o insignias explícitamente; el modo fijo del manifiesto asigna `Gratis con certificado` también cuando falta texto de credencial.
 - Si HTTP devuelve 403 o el sitemap contiene un desafío Cloudflare, se detiene y reporta el bloqueo; no automatiza la evasión del WAF. Un 503 permite probar las alternativas HTTP documentadas.
 
 **Aprende.org (`aprende.py`):**
 - Usa `Crawler` y acepta la lista raíz vigente o contenedores `courses`, `data` e `items`; consulta detalles solo para cursos que se van a emitir con descripción ausente o menor de 20 caracteres. Un detalle sin descripción suficiente se conserva honestamente y queda sujeto a revisión.
 
 **Cisco Networking Academy (NetAcad; `netacad.py`):**
-- Renderiza por defecto el catálogo SPA, descarta tarjetas sin precio gratuito explícito y no consulta endpoints bloqueados de detalle.
+- Renderiza por defecto el catálogo SPA, descarta tarjetas sin precio gratuito explícito y no consulta endpoints bloqueados de detalle. En el modo fijo configurado, las fichas gratuitas heredan `Gratis con certificado`, incluso si la tarjeta no lo menciona.
 
 **Proveedor retirado — HubSpot Academy:**
 - `providers/hubspot.py` se trasladó a `legacy/` y queda fuera de Git. El sondeo confirmó que el sitemap ya no publica rutas `/courses/` y que la página española servía una shell SPA sin datos de curso aprovechables en estático.

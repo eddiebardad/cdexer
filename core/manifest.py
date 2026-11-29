@@ -5,11 +5,13 @@ from __future__ import annotations
 import functools
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from schemas.models import AccessType
 
 
 class StrategyDefinition(BaseModel):
@@ -30,6 +32,8 @@ class ProviderDefinition(BaseModel):
     recommended_limit: int
     requires_browser: bool
     datacenter_waf_sensitive: bool
+    default_access_type: AccessType = AccessType.free_with_certificate
+    access_type_mode: Literal["fixed", "detect"] = "detect"
     strategies: list[StrategyDefinition]
 
     @field_validator("id")
@@ -113,3 +117,14 @@ def load_provider_manifest() -> dict[str, ProviderDefinition]:
             raise ValueError(f"Duplicate provider id: {definition.id}")
         definitions[definition.id] = definition
     return definitions
+
+
+def resolve_provider_access_type(
+    provider_id: str,
+    detected: AccessType | None = None,
+) -> AccessType:
+    """Apply a provider's fixed access type or use its default when detection is absent."""
+    provider = load_provider_manifest()[provider_id]
+    if provider.access_type_mode == "fixed" or detected is None:
+        return provider.default_access_type
+    return detected

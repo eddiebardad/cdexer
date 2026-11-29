@@ -16,7 +16,12 @@ from pydantic import ValidationError
 
 from core.crawler import MAX_RESPONSE_BYTES, Crawler
 from core.exceptions import HTTPStatusError, NetworkError, ParsingError
-from core.extractor import extract_course_candidates, extract_open_graph_metadata
+from core.extractor import (
+    detect_access_type,
+    extract_course_candidates,
+    extract_open_graph_metadata,
+)
+from core.manifest import resolve_provider_access_type
 from core.quality import is_placeholder_course_title
 from schemas.models import AccessType, Course
 from utils.logger import get_logger
@@ -285,21 +290,15 @@ class OpenLearnProvider(ProviderBase):
         return match.group(1).title() if match else None
 
     @staticmethod
-    def _access_type(text: str) -> AccessType:
-        if re.search(
-            r"free statement of participation|free digital badge",
-            text,
-            flags=re.IGNORECASE,
-        ):
-            return AccessType.free_with_certificate
-        return AccessType.free_no_certificate
+    def _access_type(text: str) -> AccessType | None:
+        return detect_access_type(text)
 
     @classmethod
     def _course_from_page(cls, html: str, page_url: str) -> Course | None:
         candidates = extract_course_candidates(html, page_url)
         soup = BeautifulSoup(html, "html.parser")
         page_text = soup.get_text(" ", strip=True)
-        access_type = cls._access_type(page_text)
+        detected_access_type = cls._access_type(page_text)
 
         if candidates:
             for candidate in candidates:
@@ -313,7 +312,10 @@ class OpenLearnProvider(ProviderBase):
                     )
                     continue
                 course_values["provider"] = "OpenLearn (The Open University)"
-                course_values["access_type"] = access_type
+                course_values["access_type"] = resolve_provider_access_type(
+                    "openlearn",
+                    course_values.get("access_type", detected_access_type),
+                )
                 course_values.setdefault("is_accessible_for_free", True)
                 try:
                     return Course(**course_values)
@@ -372,7 +374,10 @@ class OpenLearnProvider(ProviderBase):
             "educational_level": cls._educational_level(page_text),
             "category": subject,
             "keywords": [subject] if subject else None,
-            "access_type": access_type,
+            "access_type": resolve_provider_access_type(
+                "openlearn",
+                detected_access_type,
+            ),
             "is_accessible_for_free": True,
             "image": image,
         }

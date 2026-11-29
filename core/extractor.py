@@ -174,17 +174,55 @@ def _offer_prices(value: Any) -> list[float]:
 
 
 def _access_type(data: dict[str, Any]) -> AccessType | None:
-    credential_text = " ".join(
-        _text_values(data.get("educationalCredentialAwarded"))
-    ).casefold()
-    indicates_free_credential = (
-        any(word in credential_text for word in ("free", "gratuit"))
-        and any(
-            word in credential_text
-            for word in ("certificate", "certificado", "badge", "insignia", "credential")
-        )
+    for key in (
+        "educationalCredentialAwarded",
+        "credential",
+        "certificate",
+        "certification",
+    ):
+        detected = detect_access_type(data.get(key))
+        if detected is not None:
+            return detected
+    return None
+
+
+def detect_access_type(value: Any) -> AccessType | None:
+    """Infer a credential type only when the supplied text contains explicit evidence."""
+    if value is False:
+        return AccessType.free_no_certificate
+    text = " ".join(_text_values(value)).casefold()
+    if not text:
+        return None
+
+    credential = (
+        r"(?:certificate|certificates|certificado|certificados|badge|insignia|"
+        r"statement of participation|constancia de participaci[oó]n|"
+        r"credential\s+(?:is\s+)?(?:awarded|provided|included|available))"
     )
-    return AccessType.free_with_certificate if indicates_free_credential else None
+    if re.search(
+        r"\b(?:paid|for a fee|requires? payment|payment required|chargeable)\b"
+        r"|(?:certificate|certificado).{0,40}\b(?:fee|payment|pago|cost)\b",
+        text,
+    ) and re.search(rf"\b{credential}\b", text):
+        return AccessType.free_audit_paid_certificate
+    if re.search(
+        r"(?:\bno\b|\bwithout\b|\bsin\b|\bnot\s+(?:included|provided|awarded|available)\b)"
+        r".{0,40}\b(?:certificate|certificates|certificado|certificados|badge|insignia)\b"
+        r"|\b(?:certificate|certificates|certificado|certificados|badge|insignia)\b"
+        r".{0,40}\b(?:not\s+(?:included|provided|awarded|available)|unavailable|"
+        r"no\s+(?:incluido|proporcionado|otorgado|disponible)|"
+        r"no\s+se\s+(?:incluye|proporciona|otorga|emite))\b",
+        text,
+    ):
+        return AccessType.free_no_certificate
+    if not re.search(rf"\b{credential}\b", text):
+        return None
+    return AccessType.free_with_certificate
+
+
+def detect_access_type_from_html(html: str) -> AccessType | None:
+    """Inspect visible page text for explicit credential evidence."""
+    return detect_access_type(BeautifulSoup(html, "html.parser").get_text(" ", strip=True))
 
 
 def _candidate_to_course_data(candidate: dict[str, Any], base_url: str) -> dict[str, Any]:

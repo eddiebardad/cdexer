@@ -1,6 +1,6 @@
 # Guía de usuario y operación
 
-Guía práctica para ejecutar Cursodex Extractor v0.5.1, revisar sus resultados y prepararlos para la curaduría en Omeka S. El extractor solo indexa metadatos y enlaza al proveedor: no descarga ni aloja el contenido del curso.
+Guía práctica para ejecutar Cursodex Extractor v0.5.2, revisar sus resultados y prepararlos para la curaduría en Omeka S. El extractor solo indexa metadatos y enlaza al proveedor: no descarga ni aloja el contenido del curso.
 
 ## 1. Instalación desde cero
 
@@ -75,6 +75,8 @@ uv run cursodex providers
 uv run cursodex providers --format json
 ```
 
+El manifiesto también define `default_access_type` y `access_type_mode`. En modo `fixed`, cada curso gratuito hereda el tipo por defecto del proveedor; los cursos de pago siguen descartándose antes de aplicar el límite. En modo `detect`, el conector conserva la credencial que encuentre en metadatos o HTML y aplica el valor por defecto únicamente cuando no hay señal explícita. Los cuatro proveedores actuales usan `Gratis con certificado` en modo `fixed`. El quality gate acepta los tres tipos de acceso siempre que `is_accessible_for_free` sea `true`.
+
 Para recorrer todas las fuentes en el orden declarado, usa `--provider all`. Si el worker de origen es sensible a bloqueos, `--skip-waf-sensitive` omite los proveedores marcados para WAF, actualmente OpenLearn. Un fallo técnico agotadas las estrategias termina con código `1`; si todas terminan limpiamente sin cursos, el código sigue siendo `2`.
 
 ### Prueba rápida por proveedor
@@ -116,7 +118,7 @@ Para consumirlo como entrada de Omeka S mediante el flujo de n8n, valida primero
 
 `--output -` selecciona JSON-LD si no se especifica otro formato. `stdout` se reserva para los datos; `stderr` lleva logs y el resumen estructurado.
 
-El comando raíz `uv run cursodex --version` o `uv run cursodex -V` imprime exactamente `cursodex-extractor 0.5.1` y termina con código `0`, sin logs ni `run_summary`. `uv run cursodex --help` también termina con código `0`.
+El comando raíz `uv run cursodex --version` o `uv run cursodex -V` imprime exactamente `cursodex-extractor 0.5.2` y termina con código `0`, sin logs ni `run_summary`. `uv run cursodex --help` también termina con código `0`.
 
 Los conectores descartan títulos exactos de registros de prueba o contenedores de staging antes de consumir `--limit`; no filtran cursos reales que mencionan pruebas de software o activos digitales. Aprende.org retira únicamente las frases de bienvenida al comienzo y las muletillas promocionales al final de las descripciones. El texto intermedio permanece intacto y, si el recorte deja una descripción vacía, el curso se conserva con `description=None`.
 
@@ -202,7 +204,7 @@ flowchart LR
 - **URLs**: fuerza HTTPS, normaliza el host, elimina fragmentos y parámetros de tracking, conservando parámetros funcionales. Se rechazan URLs sin una ruta de recurso.
 - **Textos**: decodifica entidades HTML, elimina etiquetas y colapsa espacios. La descripción se trunca limpiamente a un máximo de 350 caracteres.
 - **Duraciones**: se normalizan a ISO 8601, por ejemplo `3 horas` → `PT3H`, `90 min` → `PT1H30M` y `2 semanas` → `P2W`.
-- **Acceso**: `free_with_certificate`, `free_audit_paid_certificate` o `free_no_certificate`. Un curso de pago obligatorio o de prueba temporal se rechaza; no se considera gratuito por el mero hecho de ofrecer una prueba.
+- **Acceso**: `Gratis con certificado`, `Gratis con certificado de pago` o `Gratis sin certificado`. Un curso de pago obligatorio o de prueba temporal se rechaza; no se considera gratuito por el mero hecho de ofrecer una prueba.
 - **Identidad**: `content_hash` es SHA-256 determinista de campos descriptivos y pedagógicos. No incluye timestamps ni notas de revisión.
 
 ### Qué significa `needs_review`

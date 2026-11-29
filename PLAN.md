@@ -58,7 +58,7 @@ Cursodex es un catálogo académico abierto, semántico e interoperable que agre
 El repositorio ha superado los **Pasos 1, 2, 3 y 4A–4C**, con validación de pruebas de sistema operativo, lint y tipado:
 
 * **Gestión de Entorno y Gobernanza (`pyproject.toml`, `uv.lock`):**
-  * Entorno totalmente gestionado por `uv` (`link-mode = "copy"`), con paquete instalable y versión de release `0.5.1`.
+  * Entorno totalmente gestionado por `uv` (`link-mode = "copy"`), con paquete instalable y versión de release `0.5.2`.
   * Dependencias fijadas y reproducibles para HTTP (`httpx`, `playwright`), extracción (`extruct`, `beautifulsoup4`, `lxml`, `lxml-html-clean`, `html5lib`), modelo (`pydantic`, `pyyaml`) y CLI (`typer`, `click`, `typing-extensions`).
   * Dependencias de desarrollo completas (`pytest`, `pytest-httpx`, `respx`, `ruff`, `mypy`).
 
@@ -104,13 +104,15 @@ El repositorio ha superado los **Pasos 1, 2, 3 y 4A–4C**, con validación de p
 
 El catálogo v1 queda limitado a cuatro proveedores operativos: `ms_learn`, `openlearn`, `aprende` y `netacad`. HubSpot Academy se movió a `legacy/` y está excluido del tracking: su sitemap ya no publicaba rutas `/courses/` y la shell SPA española no ofrecía metadatos de curso utilizables en estático.
 
-### 2.3 Arquitectura modular de `0.5.1`
+### 2.3 Arquitectura modular de `0.5.2`
 
-`mappings/providers.yml` declara la identidad, los hosts válidos, el idioma predeterminado y las estrategias de cada fuente. `core/manifest.py` valida el contrato con Pydantic; `core/drivers.py` registra drivers por nombre e incluye `sitemap_jsonld` para futuros proveedores con sitemaps XML/XML.GZ y Schema.org JSON-LD.
+`mappings/providers.yml` declara la identidad, los hosts válidos, el idioma y la política de credencial de cada fuente, además de sus estrategias. `core/manifest.py` valida el contrato con Pydantic; `core/drivers.py` registra drivers por nombre e incluye `sitemap_jsonld` para futuros proveedores con sitemaps XML/XML.GZ y Schema.org JSON-LD.
 
 `StrategyRunner` ejecuta las estrategias en orden, aplica fallback ante errores de formato, transporte, calidad o lotes vacíos y nunca repite una estrategia que apunte al mismo host bloqueado con 403/desafío. `BatchQualityGate` valida el núcleo obligatorio y poda registros inválidos individualmente cuando el lote conserva calidad suficiente. La falta de descripción, categoría, nivel o duración no invalida una ficha. `ResponseGuard` aplica fail-fast a estados definitivos/desafíos, valida HTML inesperado en endpoints JSON/XML y limita reintentos a fallos transitorios.
 
 La clasificación trabaja primero con las señales del proveedor; Aprende consulta su propio endpoint de detalle cuando falte descripción o la clasificación del listado siga pendiente. Como último paso, `Course` puede inferir localmente a partir de título, keywords, slug y descripción con pesos y fronteras léxicas, sin peticiones HTTP ni asignaciones ante empates ambiguos.
+
+La política `access_type_mode: fixed` asigna `default_access_type` a todos los cursos gratuitos; `detect` infiere cada curso desde metadatos/HTML y usa el default solo cuando faltan señales explícitas. Los cuatro proveedores activos usan `Gratis con certificado` en modo `fixed`. Cursos de pago continúan omitiéndose antes de consumir `--limit`; `BatchQualityGate` acepta cualquier `AccessType` válido si el acceso al curso es gratuito.
 
 ---
 
@@ -160,13 +162,15 @@ El Paso 4 completa los adaptadores de proveedores reales y la infraestructura se
 
 HubSpot Academy se retiró a `legacy/` después de que el sondeo confirmara que su sitemap ya no publicaba rutas `/courses/` y la shell HTML española carecía de datos estáticos de curso.
 
-### 3.4 Evolución modular `0.5.1`
+### 3.4 Evolución modular `0.5.2`
 
 El catálogo `providers.yml` también alimenta `cursodex providers [--format table|json]`, `--provider all` y `--skip-waf-sensitive`. Los cuatro drivers específicos delegan en sus adaptadores existentes; el driver genérico `sitemap_jsonld` soporta `urlset`, `sitemapindex`, compresión gzip, filtro opcional de URL y nodos `Course` dentro de `@graph`.
 
 El `BatchQualityGate` solo exige título no bloqueado, URL HTTPS de un host autorizado y fuera de login, proveedor, gratuidad explícita e idioma ISO válido. La proporción de poda determina si se devuelve el resto del lote o se levanta `QualityGateError`; los campos descriptivos siguen siendo opcionales y se notifican como warnings cuando proceda.
 
-La revisión editorial de `0.5.1` incorpora `--version`/`-V`, normaliza el nombre público de `netacad` a `Cisco Networking Academy`, limpia muletillas solo en los extremos de descripciones de Aprende.org y filtra títulos de prueba en los adaptadores antes de consumir el límite de resultados.
+La revisión editorial de `0.5.1` incorporó `--version`/`-V`, normalizó el nombre público de `netacad` a `Cisco Networking Academy`, limpió muletillas solo en los extremos de descripciones de Aprende.org y filtró títulos de prueba antes del límite.
+
+La versión `0.5.2` añade configuración declarativa de `default_access_type` y `access_type_mode` (`fixed`/`detect`) al manifiesto. `StrategyRunner` aplica el tipo fijo y reconstruye `Course` para recalcular `content_hash`; el modo `detect` conserva los tipos explícitos y permite el valor fallback. `BatchQualityGate` no bloquea credenciales: su exigencia de acceso se limita a `is_accessible_for_free is True`.
 
 ### 3.5 Suite offline y criterios de aceptación
 

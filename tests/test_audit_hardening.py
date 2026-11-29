@@ -26,11 +26,12 @@ from core.exceptions import (
     UpstreamFormatError,
 )
 from core.manifest import ProviderDefinition, StrategyDefinition
+from core.parser import parse_course_page
 from core.quality import BatchQualityGate
 from core.strategy import StrategyRunner
 from exporters.csv_exporter import CSVExporter, course_to_csv_row
 from exporters.jsonld_exporter import JSONLDExporter, course_to_omeka_jsonld
-from schemas.models import Course, get_vocab_map
+from schemas.models import AccessType, Course, get_vocab_map
 
 _RUNNER = CliRunner()
 _PROVIDER = ProviderDefinition(
@@ -66,6 +67,7 @@ def _course(
     url: str = "https://learn.microsoft.com/training/courses/audit",
     description: str | None = "A sufficiently detailed course description for testing.",
     category: str | None = None,
+    access_type: AccessType = AccessType.free_no_certificate,
 ) -> Course:
     return Course(
         name=name,
@@ -74,6 +76,7 @@ def _course(
         provider=_PROVIDER.name,
         in_language="en",
         category=category,
+        access_type=access_type,
     )
 
 
@@ -153,6 +156,149 @@ def test_jsonld_export_contract_and_category_visibility() -> None:
     assert "schema:about" not in unresolved_item
     assert "dcterms:subject" not in unresolved_item
     assert unresolved_item["_cursodex_meta"]["category"] == "Pendiente_Categoria"
+
+
+def test_detect_access_type_keeps_mixed_credentials_through_quality_gate_and_export(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provider = ProviderDefinition(
+        **{
+            **_PROVIDER.model_dump(),
+            "access_type_mode": "detect",
+            "default_access_type": AccessType.free_no_certificate,
+            "strategies": [{"driver": "detect_access"}],
+        }
+    )
+    certified = _course(
+        "Certified course",
+        url="https://learn.microsoft.com/training/courses/certified",
+        access_type=AccessType.free_with_certificate,
+    )
+    no_certificate = _course(
+        "Open course",
+        url="https://learn.microsoft.com/training/courses/open",
+        access_type=AccessType.free_no_certificate,
+    )
+    monkeypatch.setattr(
+        "core.strategy.run_driver",
+        lambda *args, **kwargs: [certified, no_certificate],
+    )
+
+    courses = StrategyRunner({"audit": provider}).run(
+        "audit",
+        object(),
+        provider.base_url,
+    )
+
+    assert BatchQualityGate.validate(courses, provider) == courses
+    labels = [
+        course_to_omeka_jsonld(course)["schema:educationalCredentialAwarded"][0]["@value"]
+        for course in courses
+    ]
+    assert labels == ["Gratis con certificado", "Gratis sin certificado"]
+
+
+def test_parser_uses_detected_credential_or_provider_default() -> None:
+    fallback_url = "https://courses.example/courses/fallback"
+    fallback = parse_course_page(
+        _jsonld_page(url=fallback_url, name="Course without credential metadata")
+        + "<p>No credential information is available for this course.</p>",
+        fallback_url,
+        defaults={"access_type": AccessType.free_audit_paid_certificate},
+    )
+    detected_url = "https://courses.example/courses/detected"
+    detected = parse_course_page(
+        _jsonld_page(
+            url=detected_url,
+            name="Course with credential evidence",
+        )
+        + "<p>Certificate provided on completion.</p>",
+        detected_url,
+        defaults={"access_type": AccessType.free_no_certificate},
+    )
+
+    assert fallback is not None
+    assert fallback.access_type is AccessType.free_audit_paid_certificate
+    assert detected is not None
+    assert detected.access_type is AccessType.free_with_certificate
+
+
+@pytest.mark.parametrize(
+    ("evidence", "default", "expected"),
+    [
+        (
+            "No certificate is provided.",
+            AccessType.free_with_certificate,
+            AccessType.free_no_certificate,
+        ),
+        (
+            "Sin certificado.",
+            AccessType.free_with_certificate,
+            AccessType.free_no_certificate,
+        ),
+        (
+            "The certificate is available for a fee.",
+            AccessType.free_no_certificate,
+            AccessType.free_audit_paid_certificate,
+        ),
+    ],
+)
+def test_parser_detects_no_certificate_and_paid_certificate_from_html(
+    evidence: str,
+    default: AccessType,
+    expected: AccessType,
+) -> None:
+    url = "https://courses.example/courses/access-evidence"
+    course = parse_course_page(
+        _jsonld_page(url=url, name="Course with access details")
+        + f"<p>{evidence}</p>",
+        url,
+        defaults={"access_type": default},
+    )
+
+    assert course is not None
+    assert course.access_type is expected
+
+
+def test_sitemap_driver_detects_explicit_credential_and_uses_manifest_fallback() -> None:
+    provider = _SITEMAP_PROVIDER.model_copy(
+        update={
+            "access_type_mode": "detect",
+            "default_access_type": AccessType.free_no_certificate,
+        }
+    )
+    sitemap_url = "https://courses.example/catalog.xml"
+    certified_url = "https://courses.example/courses/certified"
+    fallback_url = "https://courses.example/courses/fallback"
+    sitemap = (
+        "<urlset><url><loc>"
+        + certified_url
+        + "</loc></url><url><loc>"
+        + fallback_url
+        + "</loc></url></urlset>"
+    ).encode("utf-8")
+    crawler = _FakeCrawler(
+        {sitemap_url: sitemap},
+        {
+            certified_url: _jsonld_page(
+                url=certified_url,
+                name="Certified course",
+                extra={"educationalCredentialAwarded": "Certificate"},
+            ),
+            fallback_url: _jsonld_page(url=fallback_url, name="Course without signal"),
+        },
+    )
+
+    courses = SitemapJsonLdDriver(
+        crawler,  # type: ignore[arg-type]
+        provider,
+        {"sitemap_url": sitemap_url},
+    ).scrape()
+
+    assert [course.access_type for course in courses] == [
+        AccessType.free_with_certificate,
+        AccessType.free_no_certificate,
+    ]
 
 
 def test_jsonld_export_is_byte_deterministic_and_deduplicates(

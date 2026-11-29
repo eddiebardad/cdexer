@@ -585,7 +585,7 @@ def test_openlearn_individual_course_does_not_fetch_sitemaps(
         courses = list(OpenLearnProvider().scrape(url))
 
     assert [course.name for course in courses] == ["Single Course"]
-    assert courses[0].access_type is AccessType.free_no_certificate
+    assert courses[0].access_type is AccessType.free_with_certificate
     assert course_route.call_count == 1
     assert sitemap_route.call_count == 0
 
@@ -949,7 +949,7 @@ def test_netacad_uses_rendered_catalog_filters_paid_items_and_honors_limit(
     assert courses[0].access_type is AccessType.free_with_certificate
     assert courses[1].time_required == "PT30M"
     assert courses[1].educational_level == "Intermedio"
-    assert courses[1].access_type is AccessType.free_no_certificate
+    assert courses[1].access_type is AccessType.free_with_certificate
     assert opened_urls == [NetacadProvider.default_url]
     assert wait_timeouts == [15_000]
 
@@ -997,7 +997,7 @@ def test_netacad_individual_detail_uses_extruct_and_requires_free_evidence(
     courses = list(NetacadProvider().scrape(url, limit=1))
 
     assert [course.name for course in courses] == ["Python Essentials 1"]
-    assert courses[0].access_type is AccessType.free_no_certificate
+    assert courses[0].access_type is AccessType.free_with_certificate
     assert courses[0].in_language == "en"
     assert courses[0].provider == "Cisco Networking Academy"
     assert opened_urls == [url]

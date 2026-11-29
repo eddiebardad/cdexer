@@ -18,20 +18,20 @@ flowchart LR
 
 En n8n, `canonical_url` identifica el curso y `content_hash` permite detectar cambios descriptivos. Las actualizaciones siguen **Read-Merge-PUT**: leer el recurso, combinar los campos y enviar el recurso completo mediante `PUT`. Los datos nunca se escriben directamente en Omeka S desde este CLI.
 
-## Proveedores activos en v0.5.1
+## Proveedores activos en v0.5.2
 
 | Identificador | Fuente y motor | Idioma predominante | Política de acceso |
 |---|---|---|---|
-| `ms_learn` | Microsoft Learn; API JSON, `learningPaths` por defecto | Inglés y español | Catálogo gratuito; marca credencial según los datos del proveedor |
-| `openlearn` | The Open University; sitemap `.xml.gz`, `extruct` y DOM de fichas | Inglés | Certificado/insignia solo si la ficha declara evidencia gratuita explícita |
-| `aprende` | Aprende.org; API JSON (lista raíz o contenedores) y detalle perezoso | Español | Cursos gratuitos con credencial según el proveedor |
-| `netacad` | Cisco Networking Academy; SPA con Playwright | Inglés y otros | Solo acepta tarjetas con precio gratuito explícito; credencial solo con evidencia explícita |
+| `ms_learn` | Microsoft Learn; API JSON, `learningPaths` por defecto | Inglés y español | Cursos gratuitos con `Gratis con certificado` por configuración fija |
+| `openlearn` | The Open University; sitemap `.xml.gz`, `extruct` y DOM de fichas | Inglés | Cursos gratuitos con `Gratis con certificado` por configuración fija |
+| `aprende` | Aprende.org; API JSON (lista raíz o contenedores) y detalle perezoso | Español | Cursos gratuitos con `Gratis con certificado` por configuración fija |
+| `netacad` | Cisco Networking Academy; SPA con Playwright | Inglés y otros | Requiere precio gratuito explícito; aplica `Gratis con certificado` por configuración fija, aunque la tarjeta no lo mencione |
 
 HubSpot Academy no forma parte del catálogo activo. Se retiró tras comprobar que su sitemap ya no publicaba rutas `/courses/` y que la página observada era una shell SPA sin datos de curso aprovechables en HTML estático.
 
 OpenLearn usa HTTP directo para sitemaps y páginas. Si el proveedor devuelve 403 o un desafío antibot, el extractor registra el bloqueo y no intenta sortearlo automáticamente; un 503 permite probar las alternativas HTTP documentadas.
 
-El catálogo y sus estrategias se declaran en [`mappings/providers.yml`](mappings/providers.yml) y se validan con Pydantic. `StrategyRunner` aplica las estrategias en orden, corta reintentos sobre hosts bloqueados por WAF y utiliza `BatchQualityGate` para descartar únicamente fichas sin metadatos nucleares. La descripción puede faltar sin invalidar un curso. El driver genérico `sitemap_jsonld` permite incorporar fuentes estándar con una entrada YAML.
+El catálogo, las credenciales por defecto y su modo de resolución se declaran en [`mappings/providers.yml`](mappings/providers.yml) y se validan con Pydantic. `access_type_mode: fixed` hace heredar `default_access_type` a todos los cursos gratuitos; `detect` conserva la credencial inferida de metadatos/HTML y usa el default solo si no hay señal explícita. Los cursos de pago se siguen omitiendo antes de consumir `--limit`. `BatchQualityGate` no rechaza por credencial y solo exige `is_accessible_for_free is true`. El driver genérico `sitemap_jsonld` permite incorporar fuentes estándar con una entrada YAML.
 
 La raíz del CLI admite `cursodex --version` y `cursodex -V`, que imprimen únicamente la versión. Los conectores omiten títulos de prueba conocidos antes de aplicar `--limit`; Aprende.org elimina únicamente los saludos de plantilla iniciales y cierres promocionales finales, sin recortar texto intermedio ni invalidar descripciones vacías.
 
@@ -67,7 +67,7 @@ Ayuda verificada con `uv run cursodex run --help`:
 
 | Opción | Descripción | Valor por defecto |
 |---|---|---|
-| `--version`, `-V` | Muestra `cursodex-extractor 0.5.1` y sale con código `0` | — |
+| `--version`, `-V` | Muestra `cursodex-extractor 0.5.2` y sale con código `0` | — |
 | `--url`, `-u` | URL de catálogo o curso; el dominio detecta el proveedor | — |
 | `--provider`, `-p` | Identificador del manifiesto o `all` | — |
 | `--output`, `-o` | Archivo CSV/JSON-LD o `-` para `stdout` (JSON-LD por defecto) | `results.csv` |

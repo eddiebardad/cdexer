@@ -1,4 +1,4 @@
-# Cursodex Extractor — Guardrails Permanentes del Agente (v0.5.1)
+# Cursodex Extractor — Guardrails Permanentes del Agente (v0.5.2)
 
 > Este archivo define las reglas inquebrantables para cualquier agente de IA
 > que trabaje sobre el repositorio `cursos` (cursodex-extractor).
@@ -119,9 +119,9 @@ Reglas que el `JSONLDExporter` debe cumplir siempre:
 ## G14 · Enum `AccessType` y rechazo de cursos de pago
 
 Tres valores válidos:
-- `free_with_certificate` -> `"Certificado gratuito"`
-- `free_audit_paid_certificate` -> `"Acceso gratuito (certificado de pago)"`
-- `free_no_certificate` -> `"Curso gratuito (sin certificado)"`
+- `free_with_certificate` -> `"Gratis con certificado"`
+- `free_audit_paid_certificate` -> `"Gratis con certificado de pago"`
+- `free_no_certificate` -> `"Gratis sin certificado"`
 
 Cursos de pago o pruebas temporales ("7 días gratis") deben **rechazarse con `ValueError`** en validación.
 
@@ -134,17 +134,18 @@ Cursos de pago o pruebas temporales ("7 días gratis") deben **rechazarse con `V
 
 ## Proveedores activos v1
 
-Los Pasos 1–4C están completados y el catálogo modular v0.5.1 está implementado. `mappings/providers.yml` es la fuente única de IDs, hosts, opciones y estrategias de los proveedores activos (`ms_learn`, `openlearn`, `aprende`, `netacad`). No duplicar esa configuración en el CLI ni reactivar proveedores retirados sin actualizar manifiesto, documentación y pruebas.
+Los Pasos 1–4C están completados y el catálogo modular v0.5.2 está implementado. `mappings/providers.yml` es la fuente única de IDs, hosts, opciones, políticas de credencial y estrategias de los proveedores activos (`ms_learn`, `openlearn`, `aprende`, `netacad`). No duplicar esa configuración en el CLI ni reactivar proveedores retirados sin actualizar manifiesto, documentación y pruebas.
 
-## Arquitectura modular v0.5.1
+## Arquitectura modular v0.5.2
 
 - Validar las entradas del manifiesto mediante Pydantic en `core/manifest.py`; registrar drivers reutilizables en `core/drivers.py`. Mantener disponible `sitemap_jsonld` para futuros proveedores que publiquen sitemaps XML/XML.GZ y Schema.org JSON-LD.
 - Ejecutar estrategias mediante `StrategyRunner`: continuar ante errores upstream, calidad fallida o listas limpias vacías; al recibir 403/desafío, no volver a golpear estrategias del mismo host ni usar navegador para sortear el WAF.
 - Aplicar `ResponseGuard` a respuestas HTTP. Los códigos definitivos y desafíos son fail-fast; páginas HTML no deben aceptarse como JSON/XML. Los reintentos se limitan a fallos de red y respuestas transitorias.
 - `BatchQualityGate` solo puede descartar por fallos del núcleo requerido (título, URL HTTPS/host permitido, proveedor, gratuidad e idioma). Descripción ausente/corta, categoría pendiente, nivel o duración son enriquecimiento opcional.
+- `ProviderDefinition` valida `default_access_type` y `access_type_mode` (`fixed`/`detect`). En `fixed`, todos los cursos gratuitos heredan el valor por defecto; en `detect`, se conserva la inferencia explícita y se usa el default solo sin señales. `BatchQualityGate` no filtra credenciales: todos los `AccessType` son válidos si `is_accessible_for_free is True`.
 - `is_placeholder_course_title()` detecta únicamente títulos internos de prueba/staging; los proveedores y drivers lo aplican antes de consumir `--limit`, y `BatchQualityGate` lo repite como red de seguridad. No filtrar títulos legítimos que mencionen testing o digital assets.
 - Aprende.org solo elimina muletillas de bienvenida al inicio y promocionales al final de `description`; el texto intermedio no se toca y el resultado vacío permanece como `None`, sin descartar el curso.
-- `--version` / `-V` imprime `cursodex-extractor 0.5.1` en `stdout`, sale con código `0` y no emite `run_summary`.
+- `--version` / `-V` imprime `cursodex-extractor 0.5.2` en `stdout`, sale con código `0` y no emite `run_summary`.
 - La categoría se rescata en memoria en este orden: señales nativas del proveedor, detalle perezoso del conector cuando aplique e inferencia léxica conservadora desde título, keywords, slug y descripción. El clasificador nunca realiza solicitudes HTTP y los empates ambiguos permanecen pendientes.
 
 La referencia normativa, el inventario de sinónimos y los límites de las 17 categorías se documentan en [docs/TAXONOMY.md](../../docs/TAXONOMY.md). Al modificar `mappings/vocab_map.yml`, actualizar también ese manual y su prueba de consistencia.

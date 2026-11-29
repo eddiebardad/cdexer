@@ -14,7 +14,7 @@ from defusedxml.common import DefusedXmlException
 
 from core.crawler import MAX_RESPONSE_BYTES, Crawler
 from core.exceptions import NetworkError, UpstreamFormatError
-from core.extractor import extract_course_candidates
+from core.extractor import detect_access_type_from_html, extract_course_candidates
 from core.manifest import ProviderDefinition
 from core.quality import is_placeholder_course_title
 from schemas.models import Course
@@ -215,6 +215,13 @@ class SitemapJsonLdDriver:
                     continue
                 values.setdefault("provider", self.provider.name)
                 values.setdefault("in_language", self.provider.default_language)
+                if self.provider.access_type_mode == "fixed":
+                    values["access_type"] = self.provider.default_access_type
+                elif values.get("access_type") is None:
+                    values["access_type"] = (
+                        detect_access_type_from_html(html)
+                        or self.provider.default_access_type
+                    )
                 try:
                     courses.append(Course(**values))
                 except (TypeError, ValueError) as exc:

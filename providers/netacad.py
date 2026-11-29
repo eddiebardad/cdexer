@@ -12,7 +12,12 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from pydantic import ValidationError
 
 from core.crawler import Crawler
-from core.extractor import extract_course_candidates
+from core.extractor import (
+    detect_access_type,
+    detect_access_type_from_html,
+    extract_course_candidates,
+)
+from core.manifest import resolve_provider_access_type
 from core.parser import parse_course_page
 from core.quality import is_placeholder_course_title
 from schemas.models import AccessType, Course, resolve_category
@@ -62,14 +67,8 @@ class NetacadProvider(ProviderBase):
         )
 
     @staticmethod
-    def _access_type(text: str) -> AccessType:
-        if re.search(
-            r"\bfree\s+(?:digital\s+)?(?:certificate|badge)\b",
-            text,
-            flags=re.IGNORECASE,
-        ):
-            return AccessType.free_with_certificate
-        return AccessType.free_no_certificate
+    def _access_type(text: str) -> AccessType | None:
+        return detect_access_type(text)
 
     @staticmethod
     def _page_language(url: str, fallback: str | None) -> str | None:
@@ -168,7 +167,10 @@ class NetacadProvider(ProviderBase):
                 educational_level=level_match.group(1) if level_match else None,
                 in_language=language,
                 image=image,
-                access_type=cls._access_type(card_text),
+                access_type=resolve_provider_access_type(
+                    "netacad",
+                    cls._access_type(card_text),
+                ),
                 is_accessible_for_free=True,
             )
         except (ValidationError, ValueError) as exc:
@@ -216,7 +218,10 @@ class NetacadProvider(ProviderBase):
 
         defaults = {
             "provider": cls.provider_name,
-            "access_type": cls._access_type(page_text),
+            "access_type": resolve_provider_access_type(
+                "netacad",
+                detect_access_type_from_html(html),
+            ),
             "is_accessible_for_free": True,
         }
         for candidate in candidates:
@@ -228,7 +233,15 @@ class NetacadProvider(ProviderBase):
                     url,
                 )
                 continue
-            values = {**candidate, **defaults}
+            values = {**defaults, **candidate}
+            values["provider"] = cls.provider_name
+            values["access_type"] = resolve_provider_access_type(
+                "netacad",
+                candidate.get("access_type")
+                if isinstance(candidate.get("access_type"), AccessType)
+                else detect_access_type_from_html(html),
+            )
+            values.setdefault("is_accessible_for_free", True)
             try:
                 return Course(**values)
             except (ValidationError, ValueError) as exc:

@@ -1,7 +1,7 @@
 """
 config.py
 ==============================================================================
-Configuración centralizada de Cursodex (v0.5.1).
+Configuración centralizada de Cursodex (v0.5.2).
 Valores por defecto respetando los acuerdos arquitectónicos y sobreescribibles
 mediante variables de entorno.
 ==============================================================================
@@ -9,7 +9,7 @@ mediante variables de entorno.
 
 import os
 
-VERSION = "0.5.1"
+VERSION = "0.5.2"
 
 
 class Config:

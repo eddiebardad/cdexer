@@ -1,7 +1,7 @@
 """
 schemas/models.py
 ==============================================================================
-Modelo estático Pydantic v2 para Cursodex (v0.5.1).
+Modelo estático Pydantic v2 para Cursodex (v0.5.2).
 
 Cumple estrictamente los contratos de normalización semántica, detección de cambios
 (content_hash SHA-256), canonización de URLs (anti-redirección de portada),
@@ -36,13 +36,27 @@ class AccessType(StrEnum):
     free_audit_paid_certificate = "free_audit_paid_certificate"
     free_no_certificate = "free_no_certificate"
 
+    @classmethod
+    def _missing_(cls, value: object) -> AccessType | None:
+        if not isinstance(value, str):
+            return None
+        labels = {
+            "gratis con certificado": cls.free_with_certificate,
+            "certificado gratuito": cls.free_with_certificate,
+            "gratis con certificado de pago": cls.free_audit_paid_certificate,
+            "acceso gratuito (certificado de pago)": cls.free_audit_paid_certificate,
+            "gratis sin certificado": cls.free_no_certificate,
+            "curso gratuito (sin certificado)": cls.free_no_certificate,
+        }
+        return labels.get(value.strip().casefold())
+
     @property
     def credential_label_es(self) -> str:
         """Etiqueta normalizada en español para schema:educationalCredentialAwarded."""
         mapping = {
-            AccessType.free_with_certificate: "Certificado gratuito",
-            AccessType.free_audit_paid_certificate: "Acceso gratuito (certificado de pago)",
-            AccessType.free_no_certificate: "Curso gratuito (sin certificado)",
+            AccessType.free_with_certificate: "Gratis con certificado",
+            AccessType.free_audit_paid_certificate: "Gratis con certificado de pago",
+            AccessType.free_no_certificate: "Gratis sin certificado",
         }
         return mapping[self]
 

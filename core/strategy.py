@@ -70,6 +70,11 @@ class StrategyRunner:
                             **course.model_dump(),
                             "provider": course.provider or provider.name,
                             "in_language": course.in_language or provider.default_language,
+                            "access_type": (
+                                provider.default_access_type
+                                if provider.access_type_mode == "fixed"
+                                else course.access_type
+                            ),
                         }
                     )
                     for course in raw_courses

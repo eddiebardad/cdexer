@@ -1,6 +1,6 @@
 # Taxonomía normativa y guía semántica de Cursodex
 
-**Versión de referencia:** Cursodex Extractor `v0.5.1`
+**Versión de referencia:** Cursodex Extractor `v0.5.2`
 
 **Fuentes de verdad del comportamiento:** [`mappings/vocab_map.yml`](../mappings/vocab_map.yml) y [`schemas/models.py`](../schemas/models.py).
 **Propósito:** catalogación consistente, auditoría de resultados y base de conocimiento para el futuro generador de rutas `schema:ItemList` (Hito 4).
@@ -34,7 +34,7 @@ Los nombres `CustomVocab:1`, `CustomVocab:2` y `CustomVocab:3` se usan aquí com
 - **Un idioma de curso no es el área Idiomas:** `schema:inLanguage` describe el idioma del material (ISO 639-1, como `es` o `en`). La categoría `Idiomas` se refiere al aprendizaje/adquisición de lenguas (`0231`), no al idioma en que se enseña un curso.
 - **Nivel no equivale a prerrequisito:** `educationalLevel` es una etiqueta ordinal; `coursePrerequisites` expresa conocimientos o cursos previos. No deducir un nivel solo del título.
 - **Acceso gratuito no equivale a credencial gratuita:** `isAccessibleForFree` debe ser verdadero para todos los cursos admitidos; `AccessType` distingue la credencial y no permite aceptar un curso cuyo acceso obligatorio sea de pago.
-- **Datos ausentes se mantienen ausentes:** no completar duración, requisitos, nivel, idioma o credenciales por inferencia no verificable. Los campos incompletos activan el triaje establecido por el modelo.
+- **Datos ausentes se mantienen ausentes:** no completar duración, requisitos, nivel o idioma por inferencia no verificable. Para credenciales, se aplica únicamente el `default_access_type` explícitamente declarado según `access_type_mode`.
 
 ## 2. Fuentes Normativas Internacionales y Europeas
 
@@ -755,11 +755,11 @@ El valor numérico describe el orden para secuenciar, no una calificación ni un
 
 | Valor `AccessType` | `credential_label_es` | Interpretación |
 |---|---|---|
-| `free_with_certificate` | `Certificado gratuito` | Acceso al curso y certificado gratuitos, con evidencia suficiente del proveedor. |
-| `free_audit_paid_certificate` | `Acceso gratuito (certificado de pago)` | El contenido puede cursarse gratuitamente; el certificado requiere pago. |
-| `free_no_certificate` | `Curso gratuito (sin certificado)` | Acceso gratuito y no se ofrece certificado. |
+| `free_with_certificate` | `Gratis con certificado` | Acceso al curso y certificado gratuitos, con evidencia suficiente del proveedor o configuración fija declarada. |
+| `free_audit_paid_certificate` | `Gratis con certificado de pago` | El contenido puede cursarse gratuitamente; el certificado requiere pago. |
+| `free_no_certificate` | `Gratis sin certificado` | Acceso gratuito y no se ofrece certificado. |
 
-El filtro anti-pago es independiente de la credencial: un curso cuyo acceso al contenido sea de pago o una prueba temporal no es admisible. Los tres valores describen solo modalidades gratuitas aceptadas. Las etiquetas son las del método `AccessType.credential_label_es`; no se infiere que Omeka ya tenga esos términos instalados.
+`mappings/providers.yml` declara `default_access_type` y `access_type_mode`. En `fixed`, todos los cursos gratuitos heredan el valor predeterminado; en `detect`, la ficha determina el tipo y el valor predeterminado solo cubre la ausencia de señales explícitas. El filtro anti-pago es independiente de la credencial: un curso cuyo acceso al contenido sea de pago o una prueba temporal no es admisible. `BatchQualityGate` acepta todos los tipos válidos si `is_accessible_for_free` es `true`. Las etiquetas son las del método `AccessType.credential_label_es`; no se infiere que Omeka ya tenga esos términos instalados.
 
 ### 5.2 Reglas de composición para una ruta
 

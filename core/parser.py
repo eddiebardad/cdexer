@@ -9,7 +9,7 @@ from typing import Any
 from bs4 import BeautifulSoup
 from pydantic import ValidationError
 
-from core.extractor import extract_course_candidates
+from core.extractor import detect_access_type_from_html, extract_course_candidates
 from schemas.models import Course
 from utils.logger import get_logger
 
@@ -151,6 +151,7 @@ class Parser:
         if not language:
             language = Parser._meta_content(soup, property_name="og:locale")
         image = Parser._meta_content(soup, property_name="og:image")
+        access_type = detect_access_type_from_html(html)
 
         values: dict[str, Any] = {
             "name": title,
@@ -160,6 +161,8 @@ class Parser:
             "image": image,
             "review_notes": ["Extraído mediante fallback DOM sin metadatos estructurados Course"],
         }
+        if access_type is not None:
+            values["access_type"] = access_type
         for key, value in (defaults or {}).items():
             if values.get(key) is None:
                 values[key] = value
@@ -177,8 +180,11 @@ class Parser:
         defaults: dict[str, Any] | None = None,
     ) -> Course | None:
         candidates = extract_course_candidates(html, url)
+        detected_access_type = detect_access_type_from_html(html)
         for candidate in candidates:
             values = dict(candidate)
+            if values.get("access_type") is None and detected_access_type is not None:
+                values["access_type"] = detected_access_type
             for key, value in (defaults or {}).items():
                 if values.get(key) is None:
                     values[key] = value

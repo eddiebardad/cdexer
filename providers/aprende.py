@@ -12,8 +12,10 @@ from pydantic import ValidationError
 
 from core.crawler import Crawler
 from core.exceptions import NetworkError, ParsingError
+from core.extractor import detect_access_type
+from core.manifest import resolve_provider_access_type
 from core.quality import is_placeholder_course_title
-from schemas.models import AccessType, Course, clean_text_field
+from schemas.models import Course, clean_text_field
 from utils.logger import get_logger
 
 from .base import ProviderBase
@@ -207,7 +209,14 @@ class AprendeProvider(ProviderBase):
                 image=item.get("imageUrl") if isinstance(item.get("imageUrl"), str) else None,
                 provider="Aprende.org (Fundación Carlos Slim)",
                 in_language="es",
-                access_type=AccessType.free_with_certificate,
+                access_type=resolve_provider_access_type(
+                    "aprende",
+                    detect_access_type(
+                        item.get("educationalCredentialAwarded")
+                        or item.get("credential")
+                        or item.get("certificate")
+                    ),
+                ),
                 educational_level=level,
                 time_required=duration_value,
                 keywords=keywords or None,
