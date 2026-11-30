@@ -65,6 +65,7 @@ def test_provider_manifest_is_valid_and_drivers_are_registered() -> None:
 
     assert set(manifest) == {"ms_learn", "openlearn", "aprende", "netacad"}
     assert manifest["openlearn"].datacenter_waf_sensitive is True
+    assert manifest["openlearn"].requires_browser is True
     assert manifest["netacad"].requires_browser is True
     assert all(
         definition.default_access_type is AccessType.free_with_certificate
@@ -77,6 +78,7 @@ def test_provider_manifest_is_valid_and_drivers_are_registered() -> None:
         "aprende_api",
         "openlearn_sitemap",
         "openlearn_catalogue",
+        "openlearn_browser",
         "netacad_playwright",
     }.issubset(available_drivers())
 
@@ -105,7 +107,11 @@ def test_cli_lists_declarative_providers(output_format: str) -> None:
         assert field in result.stdout
     if output_format == "json":
         records = json.loads(result.stdout)
-        assert records[1]["strategies"] == ["openlearn_sitemap", "openlearn_catalogue"]
+        assert records[1]["strategies"] == [
+            "openlearn_sitemap",
+            "openlearn_catalogue",
+            "openlearn_browser",
+        ]
         netacad = next(record for record in records if record["id"] == "netacad")
         assert netacad["name"] == "Cisco Networking Academy"
 
@@ -361,6 +367,89 @@ def test_strategy_runner_can_fallback_to_a_different_host_after_waf_block(
 
     assert [course.name for course in courses] == ["Example course"]
     assert attempted == ["blocked_host", "fallback_host"]
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+def test_strategy_runner_allows_configured_browser_after_http_waf(
+    monkeypatch: pytest.MonkeyPatch,
+    streaming: bool,
+) -> None:
+    attempted: list[str] = []
+    provider = ProviderDefinition(
+        **{
+            **_PROVIDER.model_dump(),
+            "strategies": [
+                {"driver": "httpx_blocked"},
+                {"driver": "browser_fallback", "transport": "browser"},
+            ],
+        }
+    )
+
+    def fake_run_driver(driver: str, *args: Any) -> Any:
+        del args
+        attempted.append(driver)
+        if driver == "httpx_blocked":
+            raise HTTPStatusError(
+                403,
+                "https://courses.example/pluginfile.php/sitemap.xml.gz",
+                waf_blocked=True,
+            )
+        return [_course("Browser fallback")]
+
+    monkeypatch.setattr("core.strategy.run_driver", fake_run_driver)
+    strategy_runner = StrategyRunner({"example": provider})
+    if streaming:
+        courses = list(
+            strategy_runner.run_streaming(
+                "example",
+                object(),
+                provider.base_url,
+            )
+        )
+    else:
+        courses = strategy_runner.run("example", object(), provider.base_url)
+
+    assert [course.name for course in courses] == ["Browser fallback"]
+    assert attempted == ["httpx_blocked", "browser_fallback"]
+
+
+def test_strategy_runner_stops_after_browser_waf_challenge(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    attempted: list[str] = []
+    provider = ProviderDefinition(
+        **{
+            **_PROVIDER.model_dump(),
+            "strategies": [
+                {"driver": "httpx_blocked"},
+                {"driver": "browser_challenge", "transport": "browser"},
+                {"driver": "authorized_route", "fallback_on_waf": True},
+            ],
+        }
+    )
+
+    def fake_run_driver(driver: str, *args: Any) -> Any:
+        del args
+        attempted.append(driver)
+        if driver == "httpx_blocked":
+            raise HTTPStatusError(
+                403,
+                "https://courses.example/catalog",
+                waf_blocked=True,
+            )
+        raise WAFChallengeError("https://courses.example/catalog")
+
+    monkeypatch.setattr("core.strategy.run_driver", fake_run_driver)
+    with pytest.raises(WAFChallengeError):
+        list(
+            StrategyRunner({"example": provider}).run_streaming(
+                "example",
+                object(),
+                provider.base_url,
+            )
+        )
+
+    assert attempted == ["httpx_blocked", "browser_challenge"]
 
 
 @pytest.mark.parametrize(

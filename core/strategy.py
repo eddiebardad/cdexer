@@ -41,13 +41,18 @@ class StrategyRunner:
     ) -> list[Course]:
         provider = self.manifest[provider_id]
         blocked_hosts: set[str] = set()
+        http_waf_hosts: set[str] = set()
         last_error: Exception | None = None
         enrichment_fallback: list[Course] | None = None
         strategies = provider.strategies
 
         for index, strategy in enumerate(strategies):
             target_host = self._strategy_host(provider, strategy)
-            if target_host in blocked_hosts:
+            if target_host in blocked_hosts or (
+                target_host in http_waf_hosts
+                and strategy.transport != "browser"
+                and not strategy.fallback_on_waf
+            ):
                 logger.warning(
                     "StrategyRunner skipped provider=%s driver=%s host=%s reason=waf_blocked",
                     provider_id,
@@ -85,13 +90,19 @@ class StrategyRunner:
             except HTTPStatusError as exc:
                 last_error = exc
                 if exc.waf_blocked and exc.host:
-                    blocked_hosts.add(exc.host)
+                    if strategy.transport == "browser":
+                        blocked_hosts.add(exc.host)
+                    else:
+                        http_waf_hosts.add(exc.host)
                 self._warn(provider_id, strategy, exc)
                 continue
             except WAFChallengeError as exc:
                 last_error = exc
                 if exc.host:
-                    blocked_hosts.add(exc.host)
+                    if strategy.transport == "browser":
+                        blocked_hosts.add(exc.host)
+                    else:
+                        http_waf_hosts.add(exc.host)
                 self._warn(provider_id, strategy, exc)
                 continue
             except (NetworkError, UpstreamFormatError, ParsingError, QualityGateError) as exc:
@@ -146,11 +157,16 @@ class StrategyRunner:
         """Yield one strategy's quality-checked results without holding its batch in RAM."""
         provider = self.manifest[provider_id]
         blocked_hosts: set[str] = set()
+        http_waf_hosts: set[str] = set()
         last_error: Exception | None = None
 
         for strategy in provider.strategies:
             target_host = self._strategy_host(provider, strategy)
-            if target_host in blocked_hosts:
+            if target_host in blocked_hosts or (
+                target_host in http_waf_hosts
+                and strategy.transport != "browser"
+                and not strategy.fallback_on_waf
+            ):
                 logger.warning(
                     "StrategyRunner skipped provider=%s driver=%s host=%s reason=waf_blocked",
                     provider_id,
@@ -215,12 +231,18 @@ class StrategyRunner:
             except HTTPStatusError as exc:
                 last_error = exc
                 if exc.waf_blocked and exc.host:
-                    blocked_hosts.add(exc.host)
+                    if strategy.transport == "browser":
+                        blocked_hosts.add(exc.host)
+                    else:
+                        http_waf_hosts.add(exc.host)
                 self._warn(provider_id, strategy, exc)
             except WAFChallengeError as exc:
                 last_error = exc
                 if exc.host:
-                    blocked_hosts.add(exc.host)
+                    if strategy.transport == "browser":
+                        blocked_hosts.add(exc.host)
+                    else:
+                        http_waf_hosts.add(exc.host)
                 self._warn(provider_id, strategy, exc)
             except (NetworkError, UpstreamFormatError, ParsingError, QualityGateError) as exc:
                 last_error = exc

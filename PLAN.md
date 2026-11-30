@@ -58,7 +58,7 @@ Cursodex es un catálogo académico abierto, semántico e interoperable que agre
 El repositorio ha superado los **Pasos 1, 2, 3 y 4A–4C**, con validación de pruebas de sistema operativo, lint y tipado:
 
 * **Gestión de Entorno y Gobernanza (`pyproject.toml`, `uv.lock`):**
-  * Entorno totalmente gestionado por `uv` (`link-mode = "copy"`), con paquete instalable y versión de release `0.9.0`.
+  * Entorno totalmente gestionado por `uv` (`link-mode = "copy"`), con paquete instalable y versión de release `0.9.1`.
   * Dependencias fijadas y reproducibles para HTTP (`httpx`, `playwright`), extracción (`extruct`, `beautifulsoup4`, `lxml`, `lxml-html-clean`, `html5lib`), modelo (`pydantic`, `pyyaml`) y CLI (`typer`, `click`, `typing-extensions`).
   * Dependencias de desarrollo completas (`pytest`, `pytest-httpx`, `respx`, `ruff`, `mypy`).
 
@@ -104,11 +104,11 @@ El repositorio ha superado los **Pasos 1, 2, 3 y 4A–4C**, con validación de p
 
 El catálogo v1 queda limitado a cuatro proveedores operativos: `ms_learn`, `openlearn`, `aprende` y `netacad`. HubSpot Academy se movió a `legacy/` y está excluido del tracking: su sitemap ya no publicaba rutas `/courses/` y la shell SPA española no ofrecía metadatos de curso utilizables en estático.
 
-### 2.3 Arquitectura modular de `0.9.0`
+### 2.3 Arquitectura modular de `0.9.1`
 
 `mappings/providers.yml` declara la identidad, los hosts válidos, el idioma y la política de credencial de cada fuente, además de sus estrategias. `core/manifest.py` valida el contrato con Pydantic; `core/drivers.py` registra drivers por nombre e incluye `sitemap_jsonld` para futuros proveedores con sitemaps XML/XML.GZ y Schema.org JSON-LD.
 
-`StrategyRunner` ejecuta las estrategias en orden, aplica fallback ante errores de formato, transporte, calidad o lotes vacíos y nunca repite una estrategia que apunte al mismo host bloqueado con 403/desafío. `BatchQualityGate` valida el núcleo obligatorio y poda registros inválidos individualmente cuando el lote conserva calidad suficiente. La falta de descripción, categoría, nivel o duración no invalida una ficha. `ResponseGuard` aplica fail-fast a estados definitivos/desafíos, valida HTML inesperado en endpoints JSON/XML y limita reintentos a fallos transitorios.
+`StrategyRunner` ejecuta las estrategias en orden y aplica fallback ante errores de formato, transporte, calidad o lotes vacíos. Tras un WAF por HTTP solo permite continuar si la alternativa declara `fallback_on_waf` o usa `transport: browser`; un desafío detectado por Chromium detiene el host. `BatchQualityGate` valida el núcleo obligatorio y poda registros inválidos individualmente cuando el lote conserva calidad suficiente. La falta de descripción, categoría, nivel o duración no invalida una ficha. `ResponseGuard` aplica fail-fast a estados definitivos/desafíos, valida HTML inesperado en endpoints JSON/XML y limita reintentos a fallos transitorios.
 
 La clasificación trabaja primero con las señales del proveedor; Aprende consulta su propio endpoint de detalle cuando falte descripción o la clasificación del listado siga pendiente. Como último paso, `Course` puede inferir localmente a partir de título, keywords, slug y descripción con pesos y fronteras léxicas, sin peticiones HTTP ni asignaciones ante empates ambiguos.
 
@@ -158,13 +158,13 @@ El Paso 4 completa los adaptadores de proveedores reales y la infraestructura se
 | Proveedor | Estrategia activa | Reglas de extracción relevantes |
 |---|---|---|
 | **Microsoft Learn** (`ms_learn.py`) | API REST de catálogo | `learningPaths` por defecto; `modules` solo con `--enable-modules`. La categoría se prioriza por `subjects`, `products`, `roles` y, finalmente, título; los slugs pasan a etiquetas limpias. |
-| **OpenLearn** (`openlearn.py`) | Estrategias declaradas de sitemap `.xml.gz` e índice XML, con catálogo paginado de respaldo | Una ficha individual se procesa directamente. Las fichas pasan por `extruct` y fallback OpenGraph/DOM; los bloqueos 403/desafíos WAF se reportan sin intentar eludirlos. |
+| **OpenLearn** (`openlearn.py`) | Sitemap `.xml.gz` / índice XML y catálogo paginado; Chromium configurado como respaldo ante WAF de HTTPX | Una ficha individual se procesa directamente. Las fichas pasan por `extruct` y fallback OpenGraph/DOM; si Chromium detecta desafío/CAPTCHA, se detiene el host sin intentar eludirlo. |
 | **Aprende.org** (`aprende.py`) | API JSON pública con `Crawler` | Acepta listas raíz y contenedores `courses`, `data` e `items`; consulta detalle si falta descripción o la categoría del listado queda pendiente. Si el detalle falla, conserva la ficha del catálogo. |
 | **Cisco Networking Academy** (`netacad.py`) | Playwright sobre catálogo SPA | Espera los enlaces renderizados y emite solo tarjetas con `Price: Free` o `Gratis`; no consulta `cperf.netacad.com`. |
 
 HubSpot Academy se retiró a `legacy/` después de que el sondeo confirmara que su sitemap ya no publicaba rutas `/courses/` y la shell HTML española carecía de datos estáticos de curso.
 
-### 3.4 Evolución modular `0.9.0`
+### 3.4 Evolución modular `0.9.1`
 
 El catálogo `providers.yml` también alimenta `cursodex providers [--format table|json]`, `--provider all` y `--skip-waf-sensitive`. Los cuatro drivers específicos delegan en sus adaptadores existentes; el driver genérico `sitemap_jsonld` soporta `urlset`, `sitemapindex`, compresión gzip, filtro opcional de URL y nodos `Course` dentro de `@graph`.
 
@@ -175,6 +175,8 @@ La revisión editorial de `0.5.1` incorporó `--version`/`-V`, normalizó el nom
 La versión `0.5.2` añade configuración declarativa de `default_access_type` y `access_type_mode` (`fixed`/`detect`) al manifiesto. `StrategyRunner` aplica el tipo fijo y reconstruye `Course` para recalcular `content_hash`; el modo `detect` conserva los tipos explícitos y permite el valor fallback. `BatchQualityGate` no bloquea credenciales: su exigencia de acceso se limita a `is_accessible_for_free is True`.
 
 La versión `0.9.0` añade `jsonl` y `.jsonl.gz` con verificación de footer y SHA-256, streaming de cursos, `--resume`, `--since`, `--cache-dir`, `--limit 0`, paginación NetAcad, resiliencia por ficha y proveedores *manifest-only* basados en drivers genéricos. El JSONL debe conservar LF en Windows/Linux; el resumen de lote solo declara enumeración completa tras terminar correctamente todos los candidatos.
+
+La versión `0.9.1` responde al bloqueo local de Cloudflare en OpenLearn: tras errores HTTPX de WAF permite rutas alternativas configuradas y un respaldo Chromium con un solo contexto/página. El navegador obtiene el sitemap anunciado por `robots.txt`, recorre cursos con pausa de cortesía y se detiene inmediatamente ante un desafío o CAPTCHA; OpenLearn sigue marcado como sensible a WAF para ejecución en VPS.
 
 ### 3.5 Suite offline y criterios de aceptación
 

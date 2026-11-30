@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import base64
 import gzip
 import json
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 import pytest
@@ -603,6 +605,143 @@ def test_openlearn_falls_back_to_paginated_catalog_and_stops_at_limit(
     assert unused_page_route.call_count == 0
     assert first_route.call_count == 1
     assert second_route.call_count == 0
+
+
+def test_openlearn_browser_fallback_uses_one_page_and_respects_since_and_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    catalog_url = OpenLearnProvider.default_url
+    index_url = OpenLearnProvider.sitemap_index_url
+    course_sitemap_url = OpenLearnProvider.course_sitemap_url
+    old_url = "https://www.open.edu/openlearn/health-sports-psychology/old-course"
+    first_url = "https://www.open.edu/openlearn/health-sports-psychology/first-course"
+    second_url = "https://www.open.edu/openlearn/science-maths-technology/second-course"
+    resumed_url = "https://www.open.edu/openlearn/science-maths-technology/already-done"
+    index = (
+        "<sitemapindex>"
+        f"<sitemap><loc>{course_sitemap_url}</loc></sitemap>"
+        "</sitemapindex>"
+    )
+    course_sitemap = (
+        "<urlset>"
+        f"<url><loc>{old_url}</loc><lastmod>2020-01-01</lastmod></url>"
+        f"<url><loc>{first_url}</loc><lastmod>2025-01-01</lastmod></url>"
+        f"<url><loc>{second_url}</loc></url>"
+        f"<url><loc>{resumed_url}</loc><lastmod>2025-02-01</lastmod></url>"
+        "</urlset>"
+    )
+
+    class FakePage:
+        def __init__(self) -> None:
+            self.requested: list[str] = []
+            self.responses: dict[str, dict[str, object]] = {
+                "https://www.open.edu/robots.txt": {
+                    "status": 200,
+                    "headers": {"content-type": "text/plain"},
+                    "body": f"Sitemap: {index_url}\n",
+                },
+                index_url: {
+                    "status": 200,
+                    "headers": {"content-type": "application/xml"},
+                    "body": index,
+                },
+                course_sitemap_url: {
+                    "status": 200,
+                    "headers": {"content-type": "application/gzip"},
+                    "body_base64": base64.b64encode(
+                        gzip.compress(course_sitemap.encode("utf-8"))
+                    ).decode("ascii"),
+                },
+                first_url: {
+                    "status": 200,
+                    "headers": {"content-type": "text/html"},
+                    "body": _openlearn_course_html("First Browser Course"),
+                },
+                second_url: {
+                    "status": 200,
+                    "headers": {"content-type": "text/html"},
+                    "body": _openlearn_course_html("Second Browser Course"),
+                },
+            }
+
+        def evaluate(self, script: str, url: str) -> dict[str, object]:
+            del script
+            self.requested.append(url)
+            return self.responses[url]
+
+    page = FakePage()
+
+    class FakeCrawler:
+        instances: list[FakeCrawler] = []
+
+        def __init__(self, render: bool = False) -> None:
+            assert render is True
+            self.open_page_calls = 0
+            self.delay_calls = 0
+            self.instances.append(self)
+
+        def __enter__(self) -> FakeCrawler:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            del args
+
+        @staticmethod
+        def validate_safe_url(
+            url: str,
+            allowed_hosts: tuple[str, ...],
+            reject_login_path: bool = False,
+        ) -> None:
+            assert urlsplit(url).hostname in allowed_hosts
+            assert reject_login_path is True
+
+        @contextmanager
+        def open_page(
+            self,
+            url: str,
+            allowed_hosts: tuple[str, ...],
+            reject_login_path: bool,
+        ) -> Iterator[Any]:
+            assert url == catalog_url
+            assert allowed_hosts == OpenLearnProvider.allowed_hosts
+            assert reject_login_path is True
+            self.open_page_calls += 1
+            yield page
+
+        def _wait_for_courtesy_delay(self) -> None:
+            self.delay_calls += 1
+
+    monkeypatch.setattr("providers.openlearn.Crawler", FakeCrawler)
+    FakeCrawler.instances.clear()
+    provider = OpenLearnProvider()
+    courses = list(
+        provider.scrape_strategy(
+            catalog_url,
+            strategy="browser",
+            limit=2,
+            since="2024-01-01",
+            skip_urls={resumed_url},
+        )
+    )
+
+    assert [course.name for course in courses] == [
+        "First Browser Course",
+        "Second Browser Course",
+    ]
+    assert all(course.access_type is AccessType.free_with_certificate for course in courses)
+    assert all(course.time_required == "PT8H" for course in courses)
+    assert page.requested == [
+        "https://www.open.edu/robots.txt",
+        index_url,
+        course_sitemap_url,
+        first_url,
+        second_url,
+    ]
+    assert len(FakeCrawler.instances) == 1
+    assert FakeCrawler.instances[0].open_page_calls == 1
+    assert FakeCrawler.instances[0].delay_calls == len(page.requested)
+    assert provider.url_error_count == 0
+    assert provider.enumeration_complete is True
 
 
 def test_openlearn_skips_placeholder_before_applying_limit(

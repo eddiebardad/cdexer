@@ -23,11 +23,14 @@ providers:
     default_access_type: Gratis con certificado
     access_type_mode: fixed
     recommended_limit: 100
-    requires_browser: false
+    requires_browser: true
     datacenter_waf_sensitive: true
     strategies:
       - driver: openlearn_sitemap
       - driver: openlearn_catalogue
+        fallback_on_waf: true
+      - driver: openlearn_browser
+        transport: browser
 
   - id: aprende
     name: Aprende.org (Fundación Carlos Slim)

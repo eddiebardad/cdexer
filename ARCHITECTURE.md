@@ -1,6 +1,6 @@
 # ARCHITECTURE.md — Cursodex Extractor
 
-> **Versión:** 0.9.0 · **Streaming JSONL, cosecha incremental y drivers declarativos**
+> **Versión:** 0.9.1 · **Streaming JSONL, cosecha incremental y fallback de navegador**
 > Documento de referencia permanente para el repositorio `cursos`.  
 > Cualquier cambio arquitectónico debe reflejarse aquí antes de implementarse.
 
@@ -408,13 +408,13 @@ La política declarativa de credenciales tiene dos modos:
 
 Los cuatro proveedores activos declaran `default_access_type: Gratis con certificado` y `access_type_mode: fixed`. `BatchQualityGate` no filtra por credencial: acepta cualquiera de los tres `AccessType` si `is_accessible_for_free` es `true`; únicamente descarta cursos cuyo acceso no sea gratuito.
 
-`core/drivers.py` registra los drivers activos y el driver genérico `sitemap_jsonld`. Este último acepta sitemaps XML/XML.GZ, índices y filtros de URL, y extrae `schema:Course` desde JSON-LD, incluso dentro de `@graph`. `core/strategy.py::StrategyRunner` ejecuta las estrategias secuencialmente, conserva el código de salida `2` para resultados vacíos limpios y evita repetir peticiones al host que devolvió un 403/desafío. `--skip-waf-sensitive` omite proveedores marcados como sensibles al ejecutar todos.
+`core/drivers.py` registra los drivers activos y el driver genérico `sitemap_jsonld`. Este último acepta sitemaps XML/XML.GZ, índices y filtros de URL, y extrae `schema:Course` desde JSON-LD, incluso dentro de `@graph`. `core/strategy.py::StrategyRunner` ejecuta las estrategias secuencialmente, conserva el código de salida `2` para resultados vacíos limpios y solo permite repetir un host bloqueado cuando la estrategia siguiente declara `fallback_on_waf` o usa `transport: browser`; un desafío en el navegador abre el circuito del host. `--skip-waf-sensitive` omite proveedores marcados como sensibles al ejecutar todos.
 
 `core/crawler.py::ResponseGuard` falla rápido ante estados definitivos y desafíos, aplica reintentos limitados a fallos transitorios y rechaza HTML cuando se esperaba JSON/XML. `core/quality.py::BatchQualityGate` valida título, URL/host, proveedor, acceso gratuito e idioma; no rechaza ningún tipo válido de `AccessType`. Descripción, categoría, nivel y duración son datos descriptivos opcionales y no eliminan cursos válidos.
 
 `is_placeholder_course_title()` descarta títulos internos exactos como `Dummy`, `Capacitate Assets` y placeholders de staging. Los adaptadores aplican el filtro antes de contar `--limit`, y `BatchQualityGate` lo conserva como red de seguridad. Las expresiones no coinciden con nombres legítimos como `Unit Testing en Python` o `Gestión de Digital Assets`. Aprende.org limpia solo saludos al inicio y frases promocionales al cierre de la descripción; si solo queda la muletilla, conserva `description=None`.
 
-El CLI raíz ofrece `--version` y `-V`: emite `cursodex-extractor 0.9.0` en `stdout`, termina con código `0` y no genera `run_summary`.
+El CLI raíz ofrece `--version` y `-V`: emite `cursodex-extractor 0.9.1` en `stdout`, termina con código `0` y no genera `run_summary`.
 
 El crawler acepta solo HTTPS, rechaza credenciales, destinos locales o direcciones IP no públicas, valida cada salto de redirección y limita respuestas a 64 MiB. Los sitemaps usan `defusedxml`; gzip se lee con límite descomprimido y los índices tienen límites de profundidad y cantidad. Las fichas duplicadas por `canonical_url` se eliminan antes de exportar; CSV elimina controles y saltos de línea rotos.
 
@@ -436,10 +436,11 @@ La resolución categórica conserva primero las señales nativas del proveedor. 
 - Campos de API: `duration_in_minutes` (con fallback defensivo a `durationInMinutes`), `levels[]`, `products[]`, `roles[]`.
 
 **OpenLearn (`openlearn.py`):**
-- Intenta el sitemap de cursos comprimido y usa la paginación del catálogo como respaldo.
+- Intenta el sitemap de cursos comprimido por HTTPX y usa la paginación del catálogo como respaldo.
+- Ante un 403/huella Cloudflare HTTP, permite una estrategia Chromium configurada; recupera `robots.txt` y el sitemap anunciado en un solo contexto/página, y descarga los detalles mediante `fetch` del navegador. La respuesta del navegador se considera terminal si contiene un desafío/CAPTCHA.
 - Las fichas probadas no exponen necesariamente `schema:Course`; se combina OpenGraph con DOM para nivel, duración, tema e idioma.
 - Las fichas pueden señalar certificados o insignias explícitamente; el modo fijo del manifiesto asigna `Gratis con certificado` también cuando falta texto de credencial.
-- Si HTTP devuelve 403 o el sitemap contiene un desafío Cloudflare, se detiene y reporta el bloqueo; no automatiza la evasión del WAF. Un 503 permite probar las alternativas HTTP documentadas.
+- Tras un 403/desafío de HTTPX, solo se permite la estrategia alternativa declarada o Chromium configurado en el manifiesto. Si Chromium encuentra un desafío/CAPTCHA, se detiene y reporta el bloqueo sin intentar eludirlo.
 
 **Aprende.org (`aprende.py`):**
 - Usa `Crawler` y acepta la lista raíz vigente o contenedores `courses`, `data` e `items`; consulta detalles solo para cursos que se van a emitir con descripción ausente o menor de 20 caracteres. Un detalle sin descripción suficiente se conserva honestamente y queda sujeto a revisión.

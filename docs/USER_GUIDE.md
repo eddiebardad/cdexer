@@ -1,6 +1,6 @@
 # Guía de usuario y operación
 
-Guía práctica para ejecutar Cursodex Extractor v0.9.0, revisar sus resultados y prepararlos para la curaduría en Omeka S. El extractor solo indexa metadatos y enlaza al proveedor: no descarga ni aloja el contenido del curso.
+Guía práctica para ejecutar Cursodex Extractor v0.9.1, revisar sus resultados y prepararlos para la curaduría en Omeka S. El extractor solo indexa metadatos y enlaza al proveedor: no descarga ni aloja el contenido del curso.
 
 ## 1. Instalación desde cero
 
@@ -8,7 +8,7 @@ Guía práctica para ejecutar Cursodex Extractor v0.9.0, revisar sus resultados 
 
 - Python 3.11 o superior.
 - [`uv`](https://docs.astral.sh/uv/) instalado y disponible en `PATH`.
-- Chromium de Playwright para Cisco Networking Academy (NetAcad), cuyo catálogo se renderiza como SPA.
+- Chromium de Playwright para Cisco Networking Academy (NetAcad) y como respaldo local de OpenLearn ante 403; OpenLearn puede seguir funcionando por HTTPX cuando no está bloqueado.
 - Acceso de red a los catálogos públicos. El cliente aplica un User-Agent identificable y pausas de cortesía.
 
 ### Windows PowerShell
@@ -138,7 +138,7 @@ Una fuente declarada solo en `mappings/providers.yml` puede ejecutarse sin un m�
 
 `--output -` selecciona JSON-LD si no se especifica otro formato. `stdout` se reserva para los datos; `stderr` lleva logs y el resumen estructurado.
 
-El comando raíz `uv run cursodex --version` o `uv run cursodex -V` imprime exactamente `cursodex-extractor 0.9.0` y termina con código `0`, sin logs ni `run_summary`. `uv run cursodex --help` también termina con código `0`.
+El comando raíz `uv run cursodex --version` o `uv run cursodex -V` imprime exactamente `cursodex-extractor 0.9.1` y termina con código `0`, sin logs ni `run_summary`. `uv run cursodex --help` también termina con código `0`.
 
 Los conectores descartan títulos exactos de registros de prueba o contenedores de staging antes de consumir `--limit`; no filtran cursos reales que mencionan pruebas de software o activos digitales. Aprende.org retira únicamente las frases de bienvenida al comienzo y las muletillas promocionales al final de las descripciones. El texto intermedio permanece intacto y, si el recorte deja una descripción vacía, el curso se conserva con `description=None`.
 
@@ -180,9 +180,11 @@ El array JSON-LD puede ser `[]` si no se obtuvo ningún curso. En ese caso revis
 uv run cursodex run -p ms_learn --enable-modules --limit 10 --output -
 ```
 
-`StrategyRunner` prueba estrategias declaradas en orden; ante un 403/desafío no vuelve a solicitar el mismo host ni intenta sortear el WAF con un navegador. `ResponseGuard` distingue fallos de formato upstream y estados HTTP. `BatchQualityGate` requiere título, URL HTTPS de un host permitido, proveedor, acceso gratuito e idioma válido; descripción, categoría, nivel y duración pueden faltar sin invalidar la ficha.
+`StrategyRunner` prueba estrategias declaradas en orden; tras un WAF por HTTP solo permite una alternativa configurada con `fallback_on_waf` o `transport: browser`. Si el navegador también recibe un desafío, se detiene para no insistir con el host. `ResponseGuard` distingue fallos de formato upstream y estados HTTP. `BatchQualityGate` requiere título, URL HTTPS de un host permitido, proveedor, acceso gratuito e idioma válido; descripción, categoría, nivel y duración pueden faltar sin invalidar la ficha.
 
 El driver reutilizable `sitemap_jsonld` admite sitemaps XML, XML.GZ e índices, y extrae `schema:Course` desde JSON-LD, incluidos bloques `@graph`. Para Aprende, el detalle del curso se consulta solo si falta descripción o la categoría del listado queda pendiente; si el detalle no responde, se conserva el registro del catálogo.
+
+OpenLearn usa HTTPX primero. En este PC, una respuesta 403 con `cf-mitigated: challenge` en `robots.txt`, el sitemap y el catálogo cambia a la ruta Chromium declarada en el manifiesto. El navegador consulta el sitemap anunciado en `robots.txt` y mantiene un contexto/página durante la extracción; si aparece otro desafío o CAPTCHA, el circuito se detiene.
 
 **Procesar una ficha individual** pasando la URL concreta del curso. El dominio permite seleccionar el adaptador:
 
@@ -286,8 +288,8 @@ Los marcos europeos JRC son complementarios a CINE-F: DigComp 2.2 (competencia d
 | Playwright indica que falta Chromium | El navegador de automatización no está instalado en ese entorno | Ejecuta `uv run playwright install chromium` y vuelve a intentar |
 | Código `2` y salida `[]` | El catálogo no devolvió cursos válidos o cambió su estructura | Lee `run_summary`, comprueba proveedor/URL y confirma manualmente si la página cambió |
 | HTTP `401` o `403` | API requiere autorización, bloqueo del proveedor o WAF | Comprueba disponibilidad y condiciones de uso; respeta el bloqueo y no intentes evadir controles |
-| OpenLearn devuelve `403` o página de desafío | El proveedor o su WAF bloqueó la petición del crawler | La extracción se detiene y registra el error; solicita acceso autorizado o usa una fuente/API aprobada por OpenLearn |
-| OpenLearn devuelve `503` | Sitemap/servidor temporalmente no disponible | Se prueban las alternativas HTTP documentadas; si siguen indisponibles, revisa el error y vuelve a intentar más tarde |
+| OpenLearn devuelve `403` por HTTPX | Cloudflare está desafiando la huella HTTP local | Se intenta la estrategia Chromium declarada; si Chromium también recibe un desafío/CAPTCHA, se detiene sin eludirlo |
+| OpenLearn devuelve `503` | Sitemap/servidor temporalmente no disponible | Se prueban las rutas alternativas declaradas; si siguen indisponibles, revisa el error y vuelve a intentar más tarde |
 | Timeout o error de red | Conectividad inestable, proveedor lento o timeout demasiado corto | Reintenta más tarde; si procede, aumenta `HTTP_TIMEOUT` de forma moderada |
 | JSON o CSV aparece mezclado con logs | Se capturó `stderr` junto con `stdout` | Separa canales (`> datos 2> logs`); no uses `2>&1` al guardar datos estructurados |
 | Tildes o caracteres dañados al abrir CSV en Windows | La aplicación de hojas de cálculo detectó otra codificación | Importa el archivo explícitamente como UTF-8; el CSV se genera sin BOM |

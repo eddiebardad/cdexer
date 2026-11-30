@@ -1,6 +1,6 @@
 # Cursodex Extractor
 
-**Cursodex Extractor 0.9.0** es el CLI de extracción, normalización y serialización semántica del proyecto académico Cursodex (TFM). Construye un índice abierto e interoperable de cursos gratuitos: enlaza a los proveedores originales sin alojar sus contenidos, descarta cursos que requieren pago y deja los registros incompletos señalados para curaduría humana.
+**Cursodex Extractor 0.9.1** es el CLI de extracción, normalización y serialización semántica del proyecto académico Cursodex (TFM). Construye un índice abierto e interoperable de cursos gratuitos: enlaza a los proveedores originales sin alojar sus contenidos, descarta cursos que requieren pago y deja los registros incompletos señalados para curaduría humana.
 
 El extractor es stateless y no contiene base de datos ni cliente de Omeka S. Emite JSON-LD, CSV o JSONL/JSONL.GZ; **n8n** coordina la deduplicación y las escrituras seguras, mientras **Omeka S v4+** conserva el catálogo como fuente de verdad y expone Schema.org y Dublin Core para cosecha OAI-PMH.
 
@@ -18,7 +18,7 @@ flowchart LR
 
 En n8n, `canonical_url` identifica el curso y `content_hash` permite detectar cambios descriptivos. Las actualizaciones siguen **Read-Merge-PUT**: leer el recurso, combinar los campos y enviar el recurso completo mediante `PUT`. Los datos nunca se escriben directamente en Omeka S desde este CLI.
 
-## Proveedores activos en v0.9.0
+## Proveedores activos en v0.9.1
 
 | Identificador | Fuente y motor | Idioma predominante | Política de acceso |
 |---|---|---|---|
@@ -29,7 +29,7 @@ En n8n, `canonical_url` identifica el curso y `content_hash` permite detectar ca
 
 HubSpot Academy no forma parte del catálogo activo. Se retiró tras comprobar que su sitemap ya no publicaba rutas `/courses/` y que la página observada era una shell SPA sin datos de curso aprovechables en HTML estático.
 
-OpenLearn usa HTTP directo para sitemaps y páginas. Si el proveedor devuelve 403 o un desafío antibot, el extractor registra el bloqueo y no intenta sortearlo automáticamente; un 503 permite probar las alternativas HTTP documentadas.
+OpenLearn prueba primero HTTPX para sitemaps y páginas. Si Cloudflare devuelve un 403 de desafío, el manifiesto permite probar una ruta HTTP alternativa y después un respaldo Chromium con un solo contexto y página; si Chromium también recibe un desafío/CAPTCHA, el extractor se detiene sin intentar eludirlo. El proveedor conserva `datacenter_waf_sensitive: true`, por lo que `--skip-waf-sensitive` lo omite en workers VPS.
 
 El catálogo, las credenciales por defecto y su modo de resolución se declaran en [`mappings/providers.yml`](mappings/providers.yml) y se validan con Pydantic. `access_type_mode: fixed` hace heredar `default_access_type` a todos los cursos gratuitos; `detect` conserva la credencial inferida de metadatos/HTML y usa el default solo si no hay señal explícita. Los cursos de pago se siguen omitiendo antes de consumir `--limit`. `BatchQualityGate` no rechaza por credencial y solo exige `is_accessible_for_free is true`. El driver genérico `sitemap_jsonld` permite incorporar fuentes estándar con una entrada YAML.
 
@@ -37,7 +37,7 @@ La raíz del CLI admite `cursodex --version` y `cursodex -V`, que imprimen únic
 
 ## Inicio rápido
 
-Requisitos: Python 3.11+, [`uv`](https://docs.astral.sh/uv/) y Chromium de Playwright para Cisco Networking Academy. Usa `uv` para instalar y ejecutar el proyecto.
+Requisitos: Python 3.11+, [`uv`](https://docs.astral.sh/uv/) y Chromium de Playwright para Cisco Networking Academy y el respaldo local de OpenLearn. Usa `uv` para instalar y ejecutar el proyecto.
 
 ### Windows PowerShell
 
@@ -67,7 +67,7 @@ Ayuda verificada con `uv run cursodex run --help`:
 
 | Opción | Descripción | Valor por defecto |
 |---|---|---|
-| `--version`, `-V` | Muestra `cursodex-extractor 0.9.0` y sale con código `0` | — |
+| `--version`, `-V` | Muestra `cursodex-extractor 0.9.1` y sale con código `0` | — |
 | `--url`, `-u` | URL de catálogo o curso; el dominio detecta el proveedor | — |
 | `--provider`, `-p` | Identificador del manifiesto o `all` | — |
 | `--output`, `-o` | Archivo CSV/JSON-LD/JSONL o `-` para `stdout` (JSON-LD por defecto) | `results.csv` |

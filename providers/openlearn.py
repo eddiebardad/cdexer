@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import gzip
 import io
 import re
@@ -13,6 +14,8 @@ from typing import Any, ClassVar
 from bs4 import BeautifulSoup
 from defusedxml import ElementTree as ET
 from defusedxml.common import DefusedXmlException
+from playwright.sync_api import Error as PlaywrightError
+from playwright.sync_api import Page
 from pydantic import ValidationError
 
 from core.crawler import MAX_RESPONSE_BYTES, Crawler
@@ -35,6 +38,35 @@ from utils.logger import get_logger
 from .base import ProviderBase
 
 logger = get_logger(__name__)
+
+_BROWSER_FETCH_SCRIPT = """async (url) => {
+  const response = await fetch(url, {credentials: "include"});
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (bytes.length > 64 * 1024 * 1024) {
+    return {status: response.status, headers: {}, error: "response_too_large"};
+  }
+  const headers = {};
+  for (const name of ["cf-mitigated", "content-type", "location"]) {
+    const value = response.headers.get(name);
+    if (value) headers[name] = value;
+  }
+  if (bytes[0] === 31 && bytes[1] === 139) {
+    let binary = "";
+    for (let offset = 0; offset < bytes.length; offset += 32768) {
+      binary += String.fromCharCode(...bytes.subarray(offset, offset + 32768));
+    }
+    return {
+      status: response.status,
+      headers,
+      body_base64: btoa(binary)
+    };
+  }
+  return {
+    status: response.status,
+    headers,
+    body: new TextDecoder("utf-8").decode(bytes)
+  };
+}"""
 
 
 class OpenLearnProvider(ProviderBase):
@@ -86,7 +118,10 @@ class OpenLearnProvider(ProviderBase):
         return not any(part.casefold().startswith("content-section-") for part in parts)
 
     @staticmethod
-    def _parse_sitemap_xml(payload: bytes) -> ET.Element:
+    def _parse_sitemap_xml(
+        payload: bytes,
+        source_url: str | None = None,
+    ) -> ET.Element:
         if len(payload) > MAX_RESPONSE_BYTES:
             raise ParsingError(
                 f"OpenLearn sitemap exceeded {MAX_RESPONSE_BYTES} downloaded bytes"
@@ -103,10 +138,7 @@ class OpenLearnProvider(ProviderBase):
                 raise ParsingError(f"OpenLearn returned invalid gzip sitemap: {exc}") from exc
         response_text = payload[:4096].decode("utf-8", errors="ignore").casefold()
         if "just a moment" in response_text or "cf-mitigated" in response_text:
-            raise NetworkError(
-                "OpenLearn returned an anti-bot challenge. Automatic challenge "
-                "bypass is disabled; request authorized access from the provider."
-            )
+            raise WAFChallengeError(source_url or "https://www.open.edu")
         try:
             return ET.fromstring(payload)
         except (ET.ParseError, DefusedXmlException) as exc:
@@ -152,7 +184,8 @@ class OpenLearnProvider(ProviderBase):
                 expected_format="xml",
                 retries=0,
                 allowed_hosts=cls.allowed_hosts,
-            )
+            ),
+            sitemap_url,
         )
         root_name = root.tag.rsplit("}", 1)[-1].casefold()
 
@@ -174,16 +207,32 @@ class OpenLearnProvider(ProviderBase):
                     expected_format="xml",
                     retries=0,
                     allowed_hosts=cls.allowed_hosts,
-                )
+                ),
+                course_sitemap,
             )
             root_name = root.tag.rsplit("}", 1)[-1].casefold()
 
         if root_name != "urlset":
             raise ParsingError(f"Unexpected OpenLearn sitemap root element: {root_name}")
 
+        return cls._filter_course_entries(
+            cls._url_entries(root),
+            since=since,
+            skip_urls=skip_urls,
+        )
+
+    @classmethod
+    def _filter_course_entries(
+        cls,
+        entries: list[tuple[str, str | None]],
+        *,
+        since: str | None,
+        skip_urls: set[str] | None,
+    ) -> list[str]:
         urls: list[str] = []
         seen: set[str] = set()
-        for location, lastmod in cls._url_entries(root):
+        skipped = skip_urls or set()
+        for location, lastmod in entries:
             parsed = urllib.parse.urlsplit(location)
             clean_url = urllib.parse.urlunsplit(
                 (parsed.scheme, parsed.netloc, parsed.path, "", "")
@@ -191,7 +240,7 @@ class OpenLearnProvider(ProviderBase):
             if (
                 cls._is_course_url(clean_url)
                 and clean_url not in seen
-                and clean_url not in (skip_urls or set())
+                and clean_url not in skipped
                 and not cls._is_lastmod_before(lastmod, since)
             ):
                 seen.add(clean_url)
@@ -199,6 +248,312 @@ class OpenLearnProvider(ProviderBase):
                 if len(urls) >= 50_000:
                     break
         return urls
+
+    @staticmethod
+    def _browser_challenge(
+        status: int,
+        headers: dict[str, str],
+        body: bytes,
+    ) -> bool:
+        if headers.get("cf-mitigated", "").casefold() == "challenge":
+            return True
+        text = body[:4096].decode("utf-8", errors="ignore").casefold()
+        return any(
+            signature in text
+            for signature in (
+                "just a moment",
+                "attention required!",
+                "cf-mitigated",
+                "captcha",
+                "verify you are human",
+            )
+        )
+
+    @classmethod
+    def _browser_fetch(
+        cls,
+        crawler: Crawler,
+        page: Page,
+        url: str,
+    ) -> tuple[int, dict[str, str], bytes]:
+        Crawler.validate_safe_url(url, cls.allowed_hosts, reject_login_path=True)
+        for attempt in range(2):
+            crawler._wait_for_courtesy_delay()
+            try:
+                result = page.evaluate(_BROWSER_FETCH_SCRIPT, url)
+            except PlaywrightError as exc:
+                if attempt == 0:
+                    continue
+                raise NetworkError(f"OpenLearn browser request failed for {url}: {exc}") from exc
+            if not isinstance(result, dict):
+                raise ParsingError(f"Invalid browser response while requesting {url}")
+            status = result.get("status")
+            headers = result.get("headers")
+            if not isinstance(status, int) or not isinstance(headers, dict):
+                raise ParsingError(f"Invalid browser response metadata for {url}")
+            if result.get("error") == "response_too_large":
+                raise ParsingError(f"OpenLearn browser response exceeded 64 MiB from {url}")
+            if status == 429 or 500 <= status <= 599:
+                if attempt == 0:
+                    continue
+            encoded = result.get("body_base64")
+            text = result.get("body")
+            if isinstance(encoded, str):
+                try:
+                    body = base64.b64decode(encoded, validate=True)
+                except ValueError as exc:
+                    raise ParsingError(f"Invalid base64 browser response from {url}") from exc
+            elif isinstance(text, str):
+                body = text.encode("utf-8")
+            else:
+                raise ParsingError(f"Missing browser response body from {url}")
+            normalized_headers = {
+                str(key).casefold(): str(value)
+                for key, value in headers.items()
+            }
+            return status, normalized_headers, body
+        raise NetworkError(f"OpenLearn browser request failed for {url}")
+
+    @classmethod
+    def _browser_response_body(
+        cls,
+        url: str,
+        status: int,
+        headers: dict[str, str],
+        body: bytes,
+    ) -> bytes:
+        if cls._browser_challenge(status, headers, body):
+            raise WAFChallengeError(url)
+        if status >= 400:
+            raise HTTPStatusError(status, url)
+        return body
+
+    def _browser_sitemap_course_urls(
+        self,
+        crawler: Crawler,
+        page: Page,
+        since: str | None,
+        skip_urls: set[str] | None,
+    ) -> list[str]:
+        robots_url = "https://www.open.edu/robots.txt"
+        sitemap_urls: list[str] = []
+        try:
+            status, headers, body = self._browser_fetch(crawler, page, robots_url)
+            body = self._browser_response_body(robots_url, status, headers, body)
+            sitemap_urls = [
+                line.split(":", 1)[1].strip()
+                for line in body.decode("utf-8", errors="replace").splitlines()
+                if line.casefold().startswith("sitemap:")
+            ]
+        except WAFChallengeError:
+            raise
+        except (HTTPStatusError, NetworkError, ParsingError) as exc:
+            logger.warning("Could not read OpenLearn robots.txt in browser: %s", exc)
+
+        if not sitemap_urls:
+            sitemap_urls = [self.sitemap_index_url, self.course_sitemap_url]
+
+        for sitemap_url in sitemap_urls:
+            if not self.can_handle(sitemap_url):
+                continue
+            try:
+                status, headers, payload = self._browser_fetch(crawler, page, sitemap_url)
+                payload = self._browser_response_body(sitemap_url, status, headers, payload)
+                root = self._parse_sitemap_xml(payload, sitemap_url)
+                root_name = root.tag.rsplit("}", 1)[-1].casefold()
+                if root_name == "urlset":
+                    urls = self._filter_course_entries(
+                        self._url_entries(root),
+                        since=since,
+                        skip_urls=skip_urls,
+                    )
+                    if urls:
+                        return urls
+                    continue
+                if root_name != "sitemapindex":
+                    raise ParsingError(f"Unexpected OpenLearn sitemap root element: {root_name}")
+
+                course_sitemaps = [
+                    location
+                    for location in self._locations(root)
+                    if "courses_sitemap" in urllib.parse.urlsplit(location).path.casefold()
+                    and self.can_handle(location)
+                ]
+                for course_sitemap in course_sitemaps:
+                    status, headers, payload = self._browser_fetch(
+                        crawler,
+                        page,
+                        course_sitemap,
+                    )
+                    payload = self._browser_response_body(
+                        course_sitemap,
+                        status,
+                        headers,
+                        payload,
+                    )
+                    course_root = self._parse_sitemap_xml(payload, course_sitemap)
+                    if course_root.tag.rsplit("}", 1)[-1].casefold() != "urlset":
+                        raise ParsingError("OpenLearn course sitemap did not contain a urlset")
+                    urls = self._filter_course_entries(
+                        self._url_entries(course_root),
+                        since=since,
+                        skip_urls=skip_urls,
+                    )
+                    if urls:
+                        return urls
+            except WAFChallengeError:
+                raise
+            except (HTTPStatusError, NetworkError, ParsingError, OSError, EOFError) as exc:
+                logger.warning("Could not read OpenLearn sitemap %s in browser: %s", sitemap_url, exc)
+        return []
+
+    def _iter_browser_catalog_urls(
+        self,
+        crawler: Crawler,
+        page: Page,
+        catalog_url: str,
+    ) -> Iterator[str]:
+        current_url = catalog_url
+        visited_pages: set[str] = set()
+        seen_courses: set[str] = set()
+        for _ in range(100):
+            if current_url in visited_pages:
+                return
+            visited_pages.add(current_url)
+            status, headers, body = self._browser_fetch(crawler, page, current_url)
+            body = self._browser_response_body(current_url, status, headers, body)
+            html = body.decode("utf-8", errors="replace")
+            course_urls = self._catalog_course_urls(html, current_url)
+            for course_url in course_urls:
+                if course_url not in seen_courses:
+                    seen_courses.add(course_url)
+                    yield course_url
+                    if len(seen_courses) >= 50_000:
+                        return
+
+            soup = BeautifulSoup(html, "html.parser")
+            next_url = None
+            for anchor in soup.find_all("a", href=True):
+                label = anchor.get_text(" ", strip=True).casefold()
+                rel = anchor.get("rel")
+                if (
+                    label.startswith("next")
+                    or (
+                        isinstance(rel, list)
+                        and any(str(value).casefold() == "next" for value in rel)
+                    )
+                ):
+                    candidate = urllib.parse.urljoin(current_url, str(anchor["href"]))
+                    if self.can_handle(candidate):
+                        next_url = candidate
+                        break
+            if next_url is None:
+                return
+            current_url = next_url
+
+    def _iter_browser_courses(
+        self,
+        crawler: Crawler,
+        page: Page,
+        course_urls: Iterator[str],
+        *,
+        limit: int,
+        skip_urls: set[str] | None,
+    ) -> Iterator[Course]:
+        emitted = 0
+        consecutive_403 = 0
+        self.url_error_count = 0
+        self.enumeration_complete = True
+        for course_url in course_urls:
+            if course_url in (skip_urls or set()):
+                continue
+            try:
+                status, headers, html = self._browser_fetch(crawler, page, course_url)
+                if self._browser_challenge(status, headers, html):
+                    self.enumeration_complete = False
+                    raise WAFChallengeError(course_url)
+                if status >= 400:
+                    self.url_error_count += 1
+                    if status == 403:
+                        consecutive_403 += 1
+                        logger.warning("OpenLearn browser skipped URL %s: HTTP 403", course_url)
+                        if consecutive_403 >= 3:
+                            self.enumeration_complete = False
+                            raise WAFChallengeError(course_url)
+                    else:
+                        consecutive_403 = 0
+                        logger.warning(
+                            "OpenLearn browser skipped URL %s: HTTP %s",
+                            course_url,
+                            status,
+                        )
+                    continue
+            except WAFChallengeError:
+                self.enumeration_complete = False
+                raise
+            except (NetworkError, HTTPStatusError, ParsingError) as exc:
+                self.url_error_count += 1
+                consecutive_403 = 0
+                logger.warning("OpenLearn browser skipped URL %s: %s", course_url, exc)
+                continue
+
+            consecutive_403 = 0
+            course = self._course_from_page(html.decode("utf-8", errors="replace"), course_url)
+            if course is None:
+                continue
+            yield course
+            emitted += 1
+            if emitted % 25 == 0:
+                logger.info("OpenLearn browser progress: %d courses emitted", emitted)
+            if limit > 0 and emitted >= limit:
+                return
+
+    def _scrape_browser_strategy(
+        self,
+        url: str,
+        *,
+        limit: int,
+        since: str | None,
+        skip_urls: set[str] | None,
+    ) -> Iterator[Course]:
+        self.url_error_count = 0
+        self.enumeration_complete = True
+        start_url = (
+            self.default_url
+            if not self._is_course_url(url)
+            else url
+        )
+        with Crawler(render=True) as crawler:
+            with crawler.open_page(
+                start_url,
+                allowed_hosts=self.allowed_hosts,
+                reject_login_path=True,
+            ) as page:
+                if self._is_course_url(start_url):
+                    course_urls: Iterator[str] = iter([start_url])
+                else:
+                    sitemap_urls = self._browser_sitemap_course_urls(
+                        crawler,
+                        page,
+                        since,
+                        skip_urls,
+                    )
+                    course_urls = (
+                        iter(sitemap_urls)
+                        if sitemap_urls
+                        else self._iter_browser_catalog_urls(
+                            crawler,
+                            page,
+                            start_url,
+                        )
+                    )
+                yield from self._iter_browser_courses(
+                    crawler,
+                    page,
+                    course_urls,
+                    limit=limit,
+                    skip_urls=skip_urls,
+                )
 
     @staticmethod
     def _is_lastmod_before(lastmod: str | None, since: str | None) -> bool:
@@ -587,6 +942,15 @@ class OpenLearnProvider(ProviderBase):
     ) -> Iterator[Course]:
         """Run one OpenLearn discovery strategy without hiding its fallback boundary."""
         del cache_dir
+        if strategy == "browser":
+            yield from self._scrape_browser_strategy(
+                url,
+                limit=limit,
+                since=since,
+                skip_urls=skip_urls,
+            )
+            return
+
         with Crawler() as crawler:
             if self._is_course_url(url):
                 yield from self._iter_courses(

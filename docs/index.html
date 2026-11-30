@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Manual visual de Cursodex Extractor v0.9.0: streaming JSONL, cosecha incremental, proveedores y contratos semánticos.">
-  <title>Cursodex Extractor · Manual visual v0.9.0</title>
+  <meta name="description" content="Manual visual de Cursodex Extractor v0.9.1: streaming JSONL, cosecha incremental, proveedores y contratos semánticos.">
+  <title>Cursodex Extractor · Manual visual v0.9.1</title>
   <style>
     :root {
       color-scheme: light dark;
@@ -207,7 +207,7 @@
 <body>
   <div class="layout">
     <aside class="sidebar" aria-label="Navegación del manual">
-      <a class="brand" href="#inicio">CURSODEX      <span>Manual visual · v0.9.0</span></a>
+      <a class="brand" href="#inicio">CURSODEX      <span>Manual visual · v0.9.1</span></a>
       <nav>
         <a href="#arquitectura">Arquitectura</a>
         <a href="#proveedores">Proveedores</a>
@@ -223,7 +223,7 @@
 
     <main>
       <header class="hero" id="inicio">
-        <div class="eyebrow">Cursodex Extractor · versión estable 0.9.0</div>
+        <div class="eyebrow">Cursodex Extractor · versión estable 0.9.1</div>
         <h1>Un catálogo abierto.<br>Datos que se entienden.</h1>
         <p class="lead">
           Manual ilustrado del CLI stateless que extrae metadatos de cursos gratuitos,
@@ -298,7 +298,7 @@
           <article class="card">
             <div class="symbol" aria-hidden="true">◎</div>
             <h3><code>openlearn</code></h3>
-            <p><strong>The Open University</strong> · sitemap comprimido, extruct y DOM.</p>
+            <p><strong>The Open University</strong> · sitemap comprimido por HTTPX y respaldo Chromium.</p>
             <p>Idioma predominante: inglés. El modo fijo del manifiesto asigna «Gratis con certificado» a los cursos gratuitos.</p>
           </article>
           <article class="card">
@@ -316,7 +316,7 @@
         </div>
         <p class="notice warning"><strong>Filtro anti-falsos gratis:</strong> no se acepta acceso obligatorio de pago ni una prueba temporal como curso gratuito.</p>
         <p>El manifiesto <code>mappings/providers.yml</code> centraliza IDs, hosts, límites, estrategias y credenciales. En modo <code>fixed</code>, todo curso gratuito hereda <code>default_access_type</code>; en <code>detect</code>, se conserva la credencial inferida de metadatos/HTML y el default solo cubre la falta de señales. Los cursos de pago se omiten antes de aplicar el límite. <code>BatchQualityGate</code> acepta cualquier tipo de credencial válida si <code>is_accessible_for_free</code> es true.</p>
-        <p>El driver <code>sitemap_jsonld</code> procesa sitemaps XML/XML.GZ (incluidos índices) y extrae cursos JSON-LD, incluso dentro de <code>@graph</code>. Un proveedor compatible puede declararse solo en YAML cuando use un driver genérico; APIs o transformaciones específicas requieren un conector propio. JSONL ofrece salida en streaming con footer SHA-256, compresión y reanudación; <code>--since</code> filtra por <code>&lt;lastmod&gt;</code> y <code>--cache-dir</code> reutiliza detalles de Aprende.</p>
+        <p>El driver <code>sitemap_jsonld</code> procesa sitemaps XML/XML.GZ (incluidos índices) y extrae cursos JSON-LD, incluso dentro de <code>@graph</code>. Un proveedor compatible puede declararse solo en YAML cuando use un driver genérico; APIs o transformaciones específicas requieren un conector propio. JSONL ofrece salida en streaming con footer SHA-256, compresión y reanudación; <code>--since</code> filtra por <code>&lt;lastmod&gt;</code> y <code>--cache-dir</code> reutiliza detalles de Aprende. En OpenLearn, un 403 de Cloudflare por HTTPX activa el fallback Chromium configurado; si el navegador encuentra un desafío, el host se detiene sin evasión.</p>
       </section>
 
       <section id="unix">
@@ -448,7 +448,7 @@ uv run cursodex run --url "https://example.org/catalog" --enable-bfs --max-pages
             <thead><tr><th>Opción</th><th>Propósito</th></tr></thead>
             <tbody>
               <tr><td><code>--url, -u</code></td><td>URL de catálogo o curso; el dominio detecta el proveedor.</td></tr>
-              <tr><td><code>--version, -V</code></td><td>Muestra <code>cursodex-extractor 0.9.0</code> y sale limpiamente.</td></tr>
+              <tr><td><code>--version, -V</code></td><td>Muestra <code>cursodex-extractor 0.9.1</code> y sale limpiamente.</td></tr>
               <tr><td><code>--provider, -p</code></td><td>Un ID del manifiesto o <code>all</code>.</td></tr>
               <tr><td><code>--output, -o</code></td><td>Archivo de destino o <code>-</code> para stdout (JSON-LD por defecto).</td></tr>
               <tr><td><code>--format, -f</code></td><td><code>csv</code>, <code>jsonld</code> o <code>jsonl</code>; si se omite, se infiere por extensión y <code>-</code> usa JSON-LD.</td></tr>
@@ -594,7 +594,7 @@ uv run cursodex run --url "https://example.org/catalog" --enable-bfs --max-pages
       </section>
 
       <footer>
-        <p>Manual autocontenido de Cursodex Extractor v0.9.0. No necesita JavaScript ni recursos externos para navegar, imprimir o guardarse como PDF.</p>
+        <p>Manual autocontenido de Cursodex Extractor v0.9.1. No necesita JavaScript ni recursos externos para navegar, imprimir o guardarse como PDF.</p>
         <p><a href="../README.md">README</a> · <a href="../ARCHITECTURE.md">Arquitectura</a> · <a href="../PLAN.md">Plan técnico</a> · <a href="USER_GUIDE.md">Guía de usuario</a> · <a href="TAXONOMY.md">Taxonomía</a></p>
       </footer>
     </main>

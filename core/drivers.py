@@ -196,6 +196,26 @@ def _openlearn_catalogue(
     )
 
 
+@register_driver("openlearn_browser")
+def _openlearn_browser(
+    adapter: Any,
+    url: str,
+    provider: ProviderDefinition,
+    params: dict[str, Any],
+    limit: int,
+    enable_modules: bool,
+) -> Iterable[Course]:
+    return _openlearn_strategy(
+        adapter,
+        url,
+        provider,
+        params,
+        limit,
+        enable_modules,
+        "browser",
+    )
+
+
 class SitemapJsonLdDriver:
     """Fetch Course records from sitemap URLs and their JSON-LD pages."""
 

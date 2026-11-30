@@ -18,6 +18,8 @@ class StrategyDefinition(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     driver: str = Field(min_length=1)
+    transport: Literal["httpx", "browser"] = "httpx"
+    fallback_on_waf: bool = False
     params: dict[str, Any] = Field(default_factory=dict)
 
 
