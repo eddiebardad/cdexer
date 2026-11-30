@@ -44,7 +44,11 @@ class MicrosoftLearnProvider(ProviderBase):
         render: bool = False,
         limit: int = 0,
         enable_modules: bool = False,
+        since: str | None = None,
+        skip_urls: set[str] | None = None,
+        cache_dir: str | None = None,
     ) -> Iterator[Course]:
+        del since, cache_dir
         request_url, request_locale = self._catalog_request(url, enable_modules)
         logger.info("Fetching Microsoft Learn catalog: %s", request_url)
 
@@ -80,8 +84,12 @@ class MicrosoftLearnProvider(ProviderBase):
             course = self._map_to_course(item, request_locale)
             if course is None:
                 continue
+            if skip_urls and course.canonical_url in skip_urls:
+                continue
             yield course
             emitted += 1
+            if emitted % 25 == 0:
+                logger.info("Microsoft Learn progress: %d courses emitted", emitted)
             if limit > 0 and emitted >= limit:
                 return
 

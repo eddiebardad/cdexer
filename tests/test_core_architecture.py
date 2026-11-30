@@ -26,6 +26,7 @@ from core.exceptions import (
 from core.manifest import ProviderDefinition, StrategyDefinition, load_provider_manifest
 from core.quality import BatchQualityGate, is_placeholder_course_title
 from core.strategy import StrategyRunner
+from providers import ManifestProvider, get_provider_by_name
 from schemas.models import AccessType, Course
 
 runner = CliRunner()
@@ -260,6 +261,34 @@ def test_strategy_runner_uses_next_strategy_after_format_or_quality_failure(
 
     assert [course.name for course in courses] == ["Example course"]
     assert attempted == ["example_first", "example_second"]
+
+
+def test_streaming_strategy_discards_partial_staging_after_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    partial = _course("Partial", url="https://courses.example/course/partial")
+    fallback = _course("Fallback", url="https://courses.example/course/fallback")
+
+    def fake_run_driver(driver: str, *args: Any) -> Any:
+        del args
+        if driver == "example_first":
+            def failing_stream():
+                yield partial
+                raise NetworkError("simulated WAF interruption")
+
+            return failing_stream()
+        return iter([fallback])
+
+    monkeypatch.setattr("core.strategy.run_driver", fake_run_driver)
+    courses = list(
+        StrategyRunner({"example": _PROVIDER}).run_streaming(
+            "example",
+            object(),
+            _PROVIDER.base_url,
+        )
+    )
+
+    assert courses == [fallback]
 
 
 def test_strategy_runner_does_not_repeat_waf_blocked_host(
@@ -559,6 +588,142 @@ def test_generic_sitemap_driver_reads_gzip_sitemap_indexes(
             ).scrape()
 
     assert [course.name for course in courses] == ["Indexed course"]
+
+
+def test_sitemap_driver_since_skips_only_parseable_older_lastmod(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(config, "COURTESY_DELAY", 0.0)
+    sitemap_url = "https://courses.example/catalog.xml"
+    old_url = "https://courses.example/courses/old"
+    recent_url = "https://courses.example/courses/recent"
+    missing_url = "https://courses.example/courses/missing-date"
+    invalid_url = "https://courses.example/courses/invalid-date"
+    sitemap = (
+        "<urlset>"
+        f"<url><loc>{old_url}</loc><lastmod>2020-01-01</lastmod></url>"
+        f"<url><loc>{recent_url}</loc><lastmod>2025-01-01T10:00:00Z</lastmod></url>"
+        f"<url><loc>{missing_url}</loc></url>"
+        f"<url><loc>{invalid_url}</loc><lastmod>unknown</lastmod></url>"
+        "</urlset>"
+    )
+
+    def page(url: str, title: str) -> str:
+        return (
+            '<script type="application/ld+json">'
+            + json.dumps(
+                {
+                    "@type": "Course",
+                    "name": title,
+                    "url": url,
+                    "description": "A complete course description for testing lastmod.",
+                    "inLanguage": "en",
+                }
+            )
+            + "</script>"
+        )
+
+    with respx.mock:
+        sitemap_route = respx.get(sitemap_url).mock(
+            return_value=httpx.Response(200, text=sitemap)
+        )
+        old_route = respx.get(old_url).mock(
+            return_value=httpx.Response(200, text=page(old_url, "Old course"))
+        )
+        recent_route = respx.get(recent_url).mock(
+            return_value=httpx.Response(200, text=page(recent_url, "Recent course"))
+        )
+        missing_route = respx.get(missing_url).mock(
+            return_value=httpx.Response(200, text=page(missing_url, "Missing date"))
+        )
+        invalid_route = respx.get(invalid_url).mock(
+            return_value=httpx.Response(200, text=page(invalid_url, "Invalid date"))
+        )
+        with Crawler() as crawler:
+            courses = SitemapJsonLdDriver(
+                crawler,
+                _PROVIDER,
+                {"sitemap_url": sitemap_url},
+                since="2024-01-01",
+            ).scrape()
+
+    assert [course.name for course in courses] == [
+        "Recent course",
+        "Missing date",
+        "Invalid date",
+    ]
+    assert sitemap_route.call_count == 1
+    assert old_route.call_count == 0
+    assert recent_route.call_count == missing_route.call_count == invalid_route.call_count == 1
+
+
+def test_manifest_only_provider_resolves_and_runs_generic_sitemap_driver(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+) -> None:
+    sitemap_url = "https://courses.example/catalog.xml"
+    course_url = "https://courses.example/courses/manifest"
+    definition = ProviderDefinition(
+        id="manifest_only",
+        name="Manifest Only",
+        base_url=sitemap_url,
+        allowed_hosts=["courses.example"],
+        default_language="en",
+        recommended_limit=0,
+        requires_browser=False,
+        datacenter_waf_sensitive=False,
+        strategies=[
+            StrategyDefinition(
+                driver="sitemap_jsonld",
+                params={"sitemap_url": sitemap_url, "url_pattern": r"/courses/"},
+            )
+        ],
+    )
+    manifest = {"manifest_only": definition}
+    monkeypatch.setattr("providers.load_provider_manifest", lambda: manifest)
+    monkeypatch.setattr(cli, "_PROVIDER_MANIFEST", manifest)
+    adapter = get_provider_by_name("manifest_only")
+    assert isinstance(adapter, ManifestProvider)
+
+    page = (
+        '<script type="application/ld+json">'
+        + json.dumps(
+            {
+                "@type": "Course",
+                "name": "Manifest course",
+                "url": course_url,
+                "description": "A complete declarative provider course description.",
+                "inLanguage": "en",
+            }
+        )
+        + "</script>"
+    )
+    destination = tmp_path / "manifest.jsonl"
+    with respx.mock:
+        respx.get(sitemap_url).mock(
+            return_value=httpx.Response(
+                200,
+                text=f"<urlset><url><loc>{course_url}</loc></url></urlset>",
+            )
+        )
+        respx.get(course_url).mock(return_value=httpx.Response(200, text=page))
+        result = runner.invoke(
+            cli.app,
+            [
+                "run",
+                "--provider",
+                "manifest_only",
+                "--format",
+                "jsonl",
+                "--output",
+                str(destination),
+            ],
+        )
+
+    assert result.exit_code == 0, result.stderr
+    assert json.loads(destination.read_text(encoding="utf-8").splitlines()[0])[
+        "schema:name"
+    ][0]["@value"] == "Manifest course"
 
 
 @pytest.mark.parametrize("status_code", [401, 403, 404, 410])

@@ -9,7 +9,7 @@ mediante variables de entorno.
 
 import os
 
-VERSION = "0.5.2"
+VERSION = "0.9.0"
 
 
 class Config:

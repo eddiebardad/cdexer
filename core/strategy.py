@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import tempfile
+from collections.abc import Iterator
 from urllib.parse import urlsplit
 
 from core.drivers import run_driver
@@ -128,6 +130,104 @@ class StrategyRunner:
         if last_error is not None:
             raise last_error
         return []
+
+    def run_streaming(
+        self,
+        provider_id: str,
+        adapter: object,
+        url: str,
+        *,
+        limit: int = 0,
+        enable_modules: bool = False,
+        since: str | None = None,
+        skip_urls: set[str] | None = None,
+        cache_dir: str | None = None,
+    ) -> Iterator[Course]:
+        """Yield one strategy's quality-checked results without holding its batch in RAM."""
+        provider = self.manifest[provider_id]
+        blocked_hosts: set[str] = set()
+        last_error: Exception | None = None
+
+        for strategy in provider.strategies:
+            target_host = self._strategy_host(provider, strategy)
+            if target_host in blocked_hosts:
+                logger.warning(
+                    "StrategyRunner skipped provider=%s driver=%s host=%s reason=waf_blocked",
+                    provider_id,
+                    strategy.driver,
+                    target_host,
+                )
+                continue
+            try:
+                with tempfile.TemporaryFile(
+                    mode="w+",
+                    encoding="utf-8",
+                    newline="\n",
+                ) as stage:
+                    raw_courses = run_driver(
+                        strategy.driver,
+                        adapter,
+                        url,
+                        provider,
+                        strategy.params,
+                        limit,
+                        enable_modules,
+                        since,
+                        skip_urls,
+                        cache_dir,
+                    )
+
+                    def normalized_courses(
+                        candidates=raw_courses,
+                    ):
+                        for course in candidates:
+                            yield Course.model_validate(
+                                {
+                                    **course.model_dump(),
+                                    "provider": course.provider or provider.name,
+                                    "in_language": (
+                                        course.in_language or provider.default_language
+                                    ),
+                                    "access_type": (
+                                        provider.default_access_type
+                                        if provider.access_type_mode == "fixed"
+                                        else course.access_type
+                                    ),
+                                }
+                            )
+
+                    count = BatchQualityGate.validate_to_stream(
+                        normalized_courses(),
+                        provider,
+                        stage,
+                    )
+                    if count == 0:
+                        logger.warning(
+                            "StrategyRunner warning provider=%s driver=%s reason=zero_courses",
+                            provider_id,
+                            strategy.driver,
+                        )
+                        continue
+                    stage.seek(0)
+                    for line in stage:
+                        yield Course.model_validate_json(line)
+                return
+            except HTTPStatusError as exc:
+                last_error = exc
+                if exc.waf_blocked and exc.host:
+                    blocked_hosts.add(exc.host)
+                self._warn(provider_id, strategy, exc)
+            except WAFChallengeError as exc:
+                last_error = exc
+                if exc.host:
+                    blocked_hosts.add(exc.host)
+                self._warn(provider_id, strategy, exc)
+            except (NetworkError, UpstreamFormatError, ParsingError, QualityGateError) as exc:
+                last_error = exc
+                self._warn(provider_id, strategy, exc)
+
+        if last_error is not None:
+            raise last_error
 
     @staticmethod
     def _strategy_host(

@@ -8,11 +8,13 @@ Suite exhaustiva de pruebas para:
 ==============================================================================
 """
 
+import gzip
 import io
 import json
 import os
 import subprocess
 import sys
+import tracemalloc
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -21,6 +23,11 @@ from typer.testing import CliRunner
 
 from cli import app
 from exporters.csv_exporter import CSVExporter
+from exporters.jsonl_exporter import (
+    JSONLExporter,
+    load_resume_records,
+    verify_jsonl_batch,
+)
 from exporters.jsonld_exporter import JSONLDExporter
 from providers import get_provider_by_name
 from providers.base import ProviderBase
@@ -112,6 +119,133 @@ def test_jsonld_exporter_file(tmp_path: Path):
     raw_c2 = json.dumps(c2)
     assert '"@language": null' not in raw_c2
     assert "inLanguage" not in c2
+
+
+@pytest.mark.parametrize("compressed", [False, True])
+def test_jsonl_exporter_writes_lf_terminated_verified_batch(
+    tmp_path: Path,
+    compressed: bool,
+) -> None:
+    suffix = ".jsonl.gz" if compressed else ".jsonl"
+    destination = tmp_path / f"courses{suffix}"
+
+    JSONLExporter(provider="example").export(_create_sample_courses(), str(destination))
+
+    footer = verify_jsonl_batch(destination)
+    assert footer["provider"] == "example"
+    assert footer["record_count"] == 2
+    content = gzip.decompress(destination.read_bytes()) if compressed else destination.read_bytes()
+    assert b"\r\n" not in content
+    assert all(line.endswith(b"\n") for line in content.splitlines(keepends=True))
+    assert len(content.splitlines()) == 3
+
+
+def test_jsonl_verifier_rejects_modified_batch(tmp_path: Path) -> None:
+    destination = tmp_path / "courses.jsonl"
+    JSONLExporter().export(_create_sample_courses(), str(destination))
+    destination.write_bytes(destination.read_bytes().replace(b'"record_count":2', b'"record_count":3'))
+
+    with pytest.raises(ValueError, match="record_count"):
+        verify_jsonl_batch(destination)
+
+
+@pytest.mark.parametrize(
+    ("mutation", "message"),
+    [
+        ("missing_footer", "footer"),
+        ("duplicate_footer", "final record"),
+        ("record_count", "record_count"),
+        ("sha256", "sha256"),
+        ("enumeration_complete", "incomplete"),
+    ],
+)
+def test_jsonl_verifier_rejects_invalid_footer(
+    tmp_path: Path,
+    mutation: str,
+    message: str,
+) -> None:
+    destination = tmp_path / "batch.jsonl"
+    JSONLExporter().export(_create_sample_courses(), str(destination))
+    lines = destination.read_bytes().splitlines(keepends=True)
+    if mutation == "missing_footer":
+        lines = lines[:-1]
+    elif mutation == "duplicate_footer":
+        lines.append(lines[-1])
+    else:
+        footer = json.loads(lines[-1])
+        if mutation == "record_count":
+            footer["record_count"] += 1
+        elif mutation == "sha256":
+            footer["sha256"] = "0" * 64
+        else:
+            footer["enumeration_complete"] = False
+        lines[-1] = (json.dumps(footer, separators=(",", ":")) + "\n").encode()
+    destination.write_bytes(b"".join(lines))
+
+    with pytest.raises(ValueError, match=message):
+        verify_jsonl_batch(destination)
+
+
+def test_jsonl_verifier_rejects_truncated_gzip(tmp_path: Path) -> None:
+    destination = tmp_path / "batch.jsonl.gz"
+    JSONLExporter().export(_create_sample_courses(), str(destination))
+    destination.write_bytes(destination.read_bytes()[:-4])
+
+    with pytest.raises(ValueError):
+        verify_jsonl_batch(destination)
+
+
+def test_jsonl_resume_truncates_incomplete_tail_and_publishes_once(
+    tmp_path: Path,
+) -> None:
+    courses = _create_sample_courses()
+    destination = tmp_path / "resumed.jsonl.gz"
+    resume_path = tmp_path / "resumed.jsonl.gz.resume.jsonl"
+    interrupted_exporter = JSONLExporter(resume_path=resume_path)
+
+    def interrupted():
+        yield courses[0]
+        raise RuntimeError("simulated interruption")
+
+    with pytest.raises(RuntimeError, match="simulated interruption"):
+        interrupted_exporter.export(interrupted(), str(destination))
+    with resume_path.open("ab") as staging:
+        staging.write(b'{"truncated":')
+
+    assert load_resume_records(resume_path) == {courses[0].canonical_url}
+    JSONLExporter(resume_path=resume_path).export(courses, str(destination))
+
+    footer = verify_jsonl_batch(destination)
+    assert footer["record_count"] == 2
+    assert not resume_path.exists()
+    assert len(gzip.decompress(destination.read_bytes()).splitlines()) == 3
+
+
+def _synthetic_courses(count: int):
+    template = _create_sample_courses()[0]
+    for index in range(count):
+        url = f"https://example.org/courses/{index}"
+        yield template.model_copy(
+            update={
+                "name": f"Synthetic course {index}",
+                "url": url,
+                "canonical_url": url,
+                "content_hash": f"{index:064x}",
+            }
+        )
+
+
+def test_jsonl_exporter_streams_fifty_thousand_courses_with_bounded_memory(
+    tmp_path: Path,
+) -> None:
+    destination = tmp_path / "large.jsonl.gz"
+    tracemalloc.start()
+    JSONLExporter(provider="stress").export(_synthetic_courses(50_000), str(destination))
+    _, peak_bytes = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+
+    assert peak_bytes < 40 * 1024 * 1024
+    assert verify_jsonl_batch(destination)["record_count"] == 50_000
 
 
 def test_jsonld_exporter_stdout(monkeypatch):
@@ -244,6 +378,28 @@ def test_cli_output_stdout_jsonld_clean():
     # stderr debe contener el resumen de ejecución
     assert "run_summary" in result.stderr
     assert '"exit_code": 0' in result.stderr
+
+
+def test_cli_streams_jsonl_to_file_with_verified_footer(tmp_path: Path) -> None:
+    destination = tmp_path / "sample.jsonl"
+    result = runner.invoke(
+        app,
+        [
+            "run",
+            "--provider",
+            "MockSample",
+            "--format",
+            "jsonl",
+            "--output",
+            str(destination),
+        ],
+    )
+
+    assert result.exit_code == 0, result.stderr
+    footer = verify_jsonl_batch(destination)
+    assert footer["record_count"] == 2
+    assert footer["provider"] == "MockSample"
+    assert not Path(f"{destination}.part").exists()
 
 
 def test_cli_exit_code_2_when_zero_courses():
@@ -482,7 +638,7 @@ def test_cli_subprocess_version_is_clean(version_flag: str) -> None:
         encoding="utf-8",
     )
     assert res.returncode == 0
-    assert res.stdout == "cursodex-extractor 0.5.2\n"
+    assert res.stdout == "cursodex-extractor 0.9.0\n"
     assert res.stderr == ""
     assert "run_summary" not in res.stderr
 
@@ -531,7 +687,7 @@ def test_installed_console_script_help_commands_and_no_arguments() -> None:
     assert top_level_help.stderr == ""
     for version in versions:
         assert version.returncode == 0
-        assert version.stdout == "cursodex-extractor 0.5.2\n"
+        assert version.stdout == "cursodex-extractor 0.9.0\n"
         assert version.stderr == ""
     assert run_help.returncode == 0
     assert "run" in run_help.stdout

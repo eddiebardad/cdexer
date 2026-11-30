@@ -1,6 +1,6 @@
 # Guía de usuario y operación
 
-Guía práctica para ejecutar Cursodex Extractor v0.5.2, revisar sus resultados y prepararlos para la curaduría en Omeka S. El extractor solo indexa metadatos y enlaza al proveedor: no descarga ni aloja el contenido del curso.
+Guía práctica para ejecutar Cursodex Extractor v0.9.0, revisar sus resultados y prepararlos para la curaduría en Omeka S. El extractor solo indexa metadatos y enlaza al proveedor: no descarga ni aloja el contenido del curso.
 
 ## 1. Instalación desde cero
 
@@ -114,11 +114,31 @@ uv run cursodex run -p openlearn --limit 20 --output openlearn.jsonld
 
 Para consumirlo como entrada de Omeka S mediante el flujo de n8n, valida primero el JSON y realiza el patrón **Read-Merge-PUT** en el orquestador. El CLI no llama a la API de Omeka S.
 
+### JSONL, catálogo completo y reanudación
+
+JSONL emite un recurso Omeka por línea y cierra el lote con `_cursodex_batch_eof`, que contiene el número de registros, el hash SHA-256 de las líneas de datos y el estado de enumeración. Se admiten `.jsonl`, `.jsonl.gz` y salida estándar; `.jsonld.gz` también se comprime. En Windows y Linux, las líneas de JSONL son LF.
+
+```bash
+# Catálogo completo comprimido
+uv run cursodex run -p openlearn --limit 0 --output openlearn.jsonl.gz
+
+# Filtro incremental por <lastmod> y caché de detalles de Aprende
+uv run cursodex run -p openlearn --limit 0 --format jsonl --output openlearn.jsonl.gz --since 2025-01-01
+uv run cursodex run -p aprende --limit 0 --cache-dir .cache/aprende --output aprende.jsonl
+
+# Continuar una extracción interrumpida en el mismo destino
+uv run cursodex run -p openlearn --limit 0 --output openlearn.jsonl.gz --resume
+```
+
+`--resume` lee y repara la última línea incompleta del staging plano `<output>.resume.jsonl`, omite las URLs ya registradas y publica el destino únicamente después de verificar el lote final. `--since` incluye conservadoramente las entradas que no tengan `<lastmod>` válido. `--cache-dir` almacena detalles de Aprende.org según su ID y la huella de los datos de catálogo.
+
+Una fuente declarada solo en `mappings/providers.yml` puede ejecutarse sin un módulo Python propio si sus estrategias usan drivers genéricos registrados, por ejemplo `sitemap_jsonld`. Para APIs específicas, extracción de SPA, paginación o normalización propia se necesita un conector dedicado.
+
 ### Tuberías Unix y separación de canales
 
 `--output -` selecciona JSON-LD si no se especifica otro formato. `stdout` se reserva para los datos; `stderr` lleva logs y el resumen estructurado.
 
-El comando raíz `uv run cursodex --version` o `uv run cursodex -V` imprime exactamente `cursodex-extractor 0.5.2` y termina con código `0`, sin logs ni `run_summary`. `uv run cursodex --help` también termina con código `0`.
+El comando raíz `uv run cursodex --version` o `uv run cursodex -V` imprime exactamente `cursodex-extractor 0.9.0` y termina con código `0`, sin logs ni `run_summary`. `uv run cursodex --help` también termina con código `0`.
 
 Los conectores descartan títulos exactos de registros de prueba o contenedores de staging antes de consumir `--limit`; no filtran cursos reales que mencionan pruebas de software o activos digitales. Aprende.org retira únicamente las frases de bienvenida al comienzo y las muletillas promocionales al final de las descripciones. El texto intermedio permanece intacto y, si el recorte deja una descripción vacía, el curso se conserva con `description=None`.
 

@@ -7,6 +7,7 @@ import io
 import re
 import urllib.parse
 from collections.abc import Iterator
+from datetime import date, datetime
 from typing import Any, ClassVar
 
 from bs4 import BeautifulSoup
@@ -15,7 +16,12 @@ from defusedxml.common import DefusedXmlException
 from pydantic import ValidationError
 
 from core.crawler import MAX_RESPONSE_BYTES, Crawler
-from core.exceptions import HTTPStatusError, NetworkError, ParsingError
+from core.exceptions import (
+    HTTPStatusError,
+    NetworkError,
+    ParsingError,
+    WAFChallengeError,
+)
 from core.extractor import (
     detect_access_type,
     extract_course_candidates,
@@ -114,11 +120,31 @@ class OpenLearnProvider(ProviderBase):
             if element.tag.rsplit("}", 1)[-1].casefold() == "loc" and element.text
         ]
 
+    @staticmethod
+    def _url_entries(root: ET.Element) -> list[tuple[str, str | None]]:
+        entries: list[tuple[str, str | None]] = []
+        for element in root.iter():
+            if element.tag.rsplit("}", 1)[-1].casefold() != "url":
+                continue
+            location: str | None = None
+            lastmod: str | None = None
+            for child in element:
+                child_name = child.tag.rsplit("}", 1)[-1].casefold()
+                if child_name == "loc":
+                    location = (child.text or "").strip()
+                elif child_name == "lastmod":
+                    lastmod = (child.text or "").strip()
+            if location:
+                entries.append((location, lastmod))
+        return entries
+
     @classmethod
     def _course_urls_from_sitemap(
         cls,
         crawler: Crawler,
         sitemap_url: str,
+        since: str | None = None,
+        skip_urls: set[str] | None = None,
     ) -> list[str]:
         root = cls._parse_sitemap_xml(
             crawler.get_bytes(
@@ -157,21 +183,50 @@ class OpenLearnProvider(ProviderBase):
 
         urls: list[str] = []
         seen: set[str] = set()
-        for location in cls._locations(root):
+        for location, lastmod in cls._url_entries(root):
             parsed = urllib.parse.urlsplit(location)
             clean_url = urllib.parse.urlunsplit(
                 (parsed.scheme, parsed.netloc, parsed.path, "", "")
             )
-            if cls._is_course_url(clean_url) and clean_url not in seen:
+            if (
+                cls._is_course_url(clean_url)
+                and clean_url not in seen
+                and clean_url not in (skip_urls or set())
+                and not cls._is_lastmod_before(lastmod, since)
+            ):
                 seen.add(clean_url)
                 urls.append(clean_url)
+                if len(urls) >= 50_000:
+                    break
         return urls
+
+    @staticmethod
+    def _is_lastmod_before(lastmod: str | None, since: str | None) -> bool:
+        if not since or not lastmod:
+            return False
+        try:
+            cutoff = datetime.fromisoformat(since.replace("Z", "+00:00")).date()
+        except ValueError:
+            try:
+                cutoff = date.fromisoformat(since)
+            except ValueError as exc:
+                raise ValueError("--since must be an ISO-8601 date or datetime") from exc
+        try:
+            modified = datetime.fromisoformat(lastmod.replace("Z", "+00:00")).date()
+        except ValueError:
+            try:
+                modified = date.fromisoformat(lastmod[:10])
+            except ValueError:
+                return False
+        return modified < cutoff
 
     @classmethod
     def _sitemap_course_urls(
         cls,
         crawler: Crawler,
         requested_url: str,
+        since: str | None = None,
+        skip_urls: set[str] | None = None,
     ) -> list[str]:
         requested_path = urllib.parse.urlsplit(requested_url).path.casefold()
         sitemap_urls = (
@@ -181,7 +236,12 @@ class OpenLearnProvider(ProviderBase):
         )
         for sitemap_url in sitemap_urls:
             try:
-                course_urls = cls._course_urls_from_sitemap(crawler, sitemap_url)
+                course_urls = cls._course_urls_from_sitemap(
+                    crawler,
+                    sitemap_url,
+                    since=since,
+                    skip_urls=skip_urls,
+                )
             except NetworkError as exc:
                 logger.warning("Could not read OpenLearn sitemap %s: %s", sitemap_url, exc)
                 if (
@@ -408,6 +468,67 @@ class OpenLearnProvider(ProviderBase):
                 return
             seen.update(new_urls)
             yield from new_urls
+            if len(seen) >= 50_000:
+                return
+
+    def _iter_courses(
+        self,
+        crawler: Crawler,
+        course_urls: Iterator[str],
+        *,
+        limit: int,
+        skip_urls: set[str] | None,
+    ) -> Iterator[Course]:
+        emitted = 0
+        consecutive_403 = 0
+        self.url_error_count = 0
+        self.enumeration_complete = True
+        for course_url in course_urls:
+            if course_url in (skip_urls or set()):
+                continue
+            try:
+                html = crawler.get(
+                    course_url,
+                    expected_format="html",
+                    allowed_hosts=self.allowed_hosts,
+                    reject_login_path=True,
+                )
+            except WAFChallengeError:
+                self.enumeration_complete = False
+                raise
+            except HTTPStatusError as exc:
+                if exc.status_code == 403:
+                    self.url_error_count += 1
+                    if exc.waf_blocked:
+                        self.enumeration_complete = False
+                        raise
+                    consecutive_403 += 1
+                    logger.warning("OpenLearn skipped URL %s: %s", course_url, exc)
+                    if consecutive_403 >= 3:
+                        self.enumeration_complete = False
+                        raise HTTPStatusError(403, exc.url, waf_blocked=True) from exc
+                else:
+                    consecutive_403 = 0
+                    self.url_error_count += 1
+                    logger.warning("OpenLearn skipped URL %s: %s", course_url, exc)
+                continue
+            except (NetworkError, ParsingError) as exc:
+                if isinstance(exc, WAFChallengeError):
+                    self.enumeration_complete = False
+                    raise
+                self.url_error_count += 1
+                logger.warning("OpenLearn skipped URL %s: %s", course_url, exc)
+                continue
+            consecutive_403 = 0
+            course = self._course_from_page(html, course_url)
+            if course is None:
+                continue
+            yield course
+            emitted += 1
+            if emitted % 25 == 0:
+                logger.info("OpenLearn progress: %d courses emitted", emitted)
+            if limit > 0 and emitted >= limit:
+                return
 
     def scrape(
         self,
@@ -415,21 +536,27 @@ class OpenLearnProvider(ProviderBase):
         render: bool = False,
         limit: int = 0,
         enable_modules: bool = False,
+        since: str | None = None,
+        skip_urls: set[str] | None = None,
+        cache_dir: str | None = None,
     ) -> Iterator[Course]:
+        del cache_dir
         with Crawler() as crawler:
             if self._is_course_url(url):
-                html = crawler.get(
-                    url,
-                    expected_format="html",
-                    allowed_hosts=self.allowed_hosts,
-                    reject_login_path=True,
+                yield from self._iter_courses(
+                    crawler,
+                    iter([url]),
+                    limit=limit,
+                    skip_urls=skip_urls,
                 )
-                course = self._course_from_page(html, url)
-                if course is not None:
-                    yield course
                 return
 
-            sitemap_urls = self._sitemap_course_urls(crawler, url)
+            sitemap_urls = self._sitemap_course_urls(
+                crawler,
+                url,
+                since=since,
+                skip_urls=skip_urls,
+            )
             requested_path = urllib.parse.urlsplit(url).path.casefold()
             catalog_url = (
                 self.default_url
@@ -441,21 +568,12 @@ class OpenLearnProvider(ProviderBase):
                 if sitemap_urls
                 else self._iter_catalog_urls(crawler, catalog_url)
             )
-            emitted = 0
-            for course_url in course_urls:
-                html = crawler.get(
-                    course_url,
-                    expected_format="html",
-                    allowed_hosts=self.allowed_hosts,
-                    reject_login_path=True,
-                )
-                course = self._course_from_page(html, course_url)
-                if course is None:
-                    continue
-                yield course
-                emitted += 1
-                if limit > 0 and emitted >= limit:
-                    return
+            yield from self._iter_courses(
+                crawler,
+                course_urls,
+                limit=limit,
+                skip_urls=skip_urls,
+            )
 
     def scrape_strategy(
         self,
@@ -463,24 +581,30 @@ class OpenLearnProvider(ProviderBase):
         *,
         strategy: str,
         limit: int = 0,
+        since: str | None = None,
+        skip_urls: set[str] | None = None,
+        cache_dir: str | None = None,
     ) -> Iterator[Course]:
         """Run one OpenLearn discovery strategy without hiding its fallback boundary."""
+        del cache_dir
         with Crawler() as crawler:
             if self._is_course_url(url):
-                html = crawler.get(
-                    url,
-                    expected_format="html",
-                    allowed_hosts=self.allowed_hosts,
-                    reject_login_path=True,
+                yield from self._iter_courses(
+                    crawler,
+                    iter([url]),
+                    limit=limit,
+                    skip_urls=skip_urls,
                 )
-                course = self._course_from_page(html, url)
-                if course is not None:
-                    yield course
                 return
 
             if strategy == "sitemap":
                 course_urls: Iterator[str] = iter(
-                    self._sitemap_course_urls(crawler, url)
+                    self._sitemap_course_urls(
+                        crawler,
+                        url,
+                        since=since,
+                        skip_urls=skip_urls,
+                    )
                 )
             elif strategy == "catalogue":
                 requested_path = urllib.parse.urlsplit(url).path.casefold()
@@ -493,18 +617,12 @@ class OpenLearnProvider(ProviderBase):
             else:
                 raise ValueError(f"Unknown OpenLearn strategy: {strategy}")
 
-            emitted = 0
-            for course_url in course_urls:
-                html = crawler.get(
-                    course_url,
-                    expected_format="html",
-                    allowed_hosts=self.allowed_hosts,
-                    reject_login_path=True,
-                )
-                course = self._course_from_page(html, course_url)
-                if course is None:
-                    continue
-                yield course
-                emitted += 1
-                if limit > 0 and emitted >= limit:
-                    return
+            yield from self._iter_courses(
+                crawler,
+                course_urls,
+                limit=limit,
+                skip_urls=skip_urls,
+            )
+
+    url_error_count: int = 0
+    enumeration_complete: bool = True

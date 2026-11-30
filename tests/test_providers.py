@@ -4,6 +4,7 @@ import gzip
 import json
 from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -161,6 +162,51 @@ class _FakePage:
 
     def content(self) -> str:
         return self.html
+
+
+class _FakePaginationControl:
+    def __init__(self, page: _PaginatedFakePage, selector: str) -> None:
+        self.page = page
+        self.selector = selector
+        self.first = self
+
+    def is_visible(self) -> bool:
+        return (
+            self.selector == 'a[rel="next"]'
+            and self.page.index < len(self.page.pages) - 1
+        )
+
+    def is_disabled(self) -> bool:
+        return False
+
+    def click(self, timeout: int) -> None:
+        del timeout
+        self.page.index += 1
+
+
+class _PaginatedFakePage:
+    def __init__(self, pages: list[str]) -> None:
+        self.pages = pages
+        self.index = 0
+        self.url = NetacadProvider.default_url
+
+    def wait_for_function(self, expression: str, timeout: int) -> None:
+        del expression, timeout
+
+    def content(self) -> str:
+        return self.pages[self.index]
+
+    def locator(self, selector: str) -> _FakePaginationControl:
+        return _FakePaginationControl(self, selector)
+
+    def wait_for_load_state(self, state: str, timeout: int) -> None:
+        del state, timeout
+
+    def evaluate(self, expression: str) -> None:
+        del expression
+
+    def wait_for_timeout(self, timeout: int) -> None:
+        del timeout
 
 
 def _mock_netacad_page(
@@ -487,6 +533,36 @@ def test_openlearn_resolves_course_sitemap_from_index(
     assert course_route.call_count == 1
 
 
+def test_openlearn_sitemap_since_preserves_missing_or_invalid_lastmod(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(config, "COURTESY_DELAY", 0.0)
+    sitemap_url = OpenLearnProvider.course_sitemap_url
+    old_url = "https://www.open.edu/openlearn/health/old-course"
+    recent_url = "https://www.open.edu/openlearn/health/recent-course"
+    missing_url = "https://www.open.edu/openlearn/health/missing-date"
+    sitemap = (
+        "<urlset>"
+        f"<url><loc>{old_url}</loc><lastmod>2020-01-01</lastmod></url>"
+        f"<url><loc>{recent_url}</loc><lastmod>2025-01-01</lastmod></url>"
+        f"<url><loc>{missing_url}</loc><lastmod>not-a-date</lastmod></url>"
+        "</urlset>"
+    )
+    with respx.mock:
+        route = respx.get(sitemap_url).mock(
+            return_value=httpx.Response(200, text=sitemap)
+        )
+        with Crawler() as crawler:
+            urls = OpenLearnProvider._course_urls_from_sitemap(
+                crawler,
+                sitemap_url,
+                since="2024-01-01",
+            )
+
+    assert urls == [recent_url, missing_url]
+    assert route.call_count == 1
+
+
 def test_openlearn_falls_back_to_paginated_catalog_and_stops_at_limit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -763,6 +839,50 @@ def test_aprende_detail_failure_keeps_catalog_course(
     assert courses[0].category == "Pendiente_Categoria"
 
 
+def test_aprende_detail_cache_hits_and_invalidates_on_listing_change(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setattr(config, "COURTESY_DELAY", 0.0)
+    original = _aprende_item(903, description=None)
+    updated = {**original, "name": "Curso Aprende actualizado"}
+    catalog_responses = [
+        httpx.Response(200, json=[original]),
+        httpx.Response(200, json=[original]),
+        httpx.Response(200, json=[updated]),
+    ]
+    detail_url = (
+        "https://besvc.capacitateparaelempleo.org/api/Courses/903?platformId=2"
+    )
+    with respx.mock:
+        respx.get(_APRENDE_CATALOG_URL).mock(side_effect=catalog_responses)
+        detail_route = respx.get(detail_url).mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "id": 903,
+                    "description": (
+                        "A detailed description restored from the Aprende course API."
+                    ),
+                },
+            )
+        )
+        provider = AprendeProvider()
+        runs = [
+            list(
+                provider.scrape(
+                    provider.default_url,
+                    cache_dir=str(tmp_path),
+                )
+            )
+            for _ in range(3)
+        ]
+
+    assert runs[0][0].description == runs[1][0].description
+    assert runs[2][0].name == "Curso Aprende actualizado"
+    assert detail_route.call_count == 2
+
+
 @pytest.mark.parametrize(
     ("raw_description", "expected"),
     [
@@ -952,6 +1072,42 @@ def test_netacad_uses_rendered_catalog_filters_paid_items_and_honors_limit(
     assert courses[1].access_type is AccessType.free_with_certificate
     assert opened_urls == [NetacadProvider.default_url]
     assert wait_timeouts == [15_000]
+
+
+def test_netacad_follows_multiple_catalog_pages(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first_page = (
+        "<html lang='en'><body>"
+        + _netacad_card("page-one", "Page One Course", price="Free")
+        + "</body></html>"
+    )
+    second_page = (
+        "<html lang='en'><body>"
+        + _netacad_card("page-two", "Page Two Course", price="Free")
+        + "</body></html>"
+    )
+    page = _PaginatedFakePage([first_page, second_page])
+    opened_urls: list[str] = []
+
+    @contextmanager
+    def fake_open_page(
+        crawler: Crawler,
+        url: str,
+        wait_until: str = "domcontentloaded",
+        allowed_hosts: tuple[str, ...] | None = None,
+        reject_login_path: bool = False,
+    ):
+        del crawler, wait_until, allowed_hosts, reject_login_path
+        opened_urls.append(url)
+        yield page
+
+    monkeypatch.setattr(Crawler, "open_page", fake_open_page)
+    courses = list(NetacadProvider().scrape(NetacadProvider.default_url, limit=0))
+
+    assert [course.name for course in courses] == ["Page One Course", "Page Two Course"]
+    assert page.index == 1
+    assert opened_urls == [NetacadProvider.default_url]
 
 
 def test_netacad_skips_placeholder_before_applying_limit(

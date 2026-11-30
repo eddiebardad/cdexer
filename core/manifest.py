@@ -87,8 +87,8 @@ class ProviderDefinition(BaseModel):
     @field_validator("recommended_limit")
     @classmethod
     def validate_recommended_limit(cls, value: int) -> int:
-        if value < 1:
-            raise ValueError("recommended_limit must be positive")
+        if value < 0:
+            raise ValueError("recommended_limit must not be negative")
         return value
 
     @model_validator(mode="after")

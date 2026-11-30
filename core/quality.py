@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import ipaddress
+import json
 import re
 from collections.abc import Iterable
-from typing import Any
+from typing import Any, Protocol
 from urllib.parse import urlsplit
 
 from pydantic import ValidationError
@@ -16,6 +17,11 @@ from schemas.models import Course, resolve_language
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
+
+
+class TextWriter(Protocol):
+    def write(self, text: str) -> int: ...
+
 
 _BLOCKED_TITLES = {
     "403 forbidden",
@@ -115,6 +121,92 @@ class BatchQualityGate:
                 provider.id,
             )
         if total >= 5 and all(course.category == "Pendiente_Categoria" for course in valid):
+            logger.warning(
+                "BatchQualityGate provider=%s: every course has Pendiente_Categoria",
+                provider.id,
+            )
+        return valid
+
+    @staticmethod
+    def validate_to_stream(
+        raw_courses: Iterable[Course | dict[str, Any]],
+        provider: ProviderDefinition,
+        output: TextWriter,
+    ) -> int:
+        """Validate one strategy into an isolated JSONL stage using bounded memory."""
+        seen_urls: set[str] = set()
+        total = 0
+        valid = 0
+        rejected = 0
+        rejection_samples: list[str] = []
+        all_descriptions_missing = True
+        all_categories_pending = True
+
+        for index, raw_course in enumerate(raw_courses):
+            try:
+                course = (
+                    raw_course
+                    if isinstance(raw_course, Course)
+                    else Course.model_validate(raw_course)
+                )
+            except (ValidationError, ValueError, TypeError) as exc:
+                total += 1
+                rejected += 1
+                if len(rejection_samples) < 50:
+                    rejection_samples.append(f"record {index}: {exc}")
+                continue
+
+            reason = BatchQualityGate._invalid_reason(course, provider)
+            if reason:
+                total += 1
+                rejected += 1
+                if len(rejection_samples) < 50:
+                    rejection_samples.append(f"{course.name!r}: {reason}")
+                continue
+            if course.canonical_url in seen_urls:
+                logger.warning(
+                    "BatchQualityGate skipped duplicate provider=%s canonical_url=%s",
+                    provider.id,
+                    course.canonical_url,
+                )
+                continue
+
+            total += 1
+            valid += 1
+            seen_urls.add(course.canonical_url)
+            all_descriptions_missing = all_descriptions_missing and not course.description
+            all_categories_pending = (
+                all_categories_pending and course.category == "Pendiente_Categoria"
+            )
+            output.write(
+                json.dumps(
+                    course.model_dump(mode="json"),
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                )
+                + "\n"
+            )
+
+        for reason in rejection_samples:
+            logger.warning(
+                "BatchQualityGate rejected provider=%s reason=%s",
+                provider.id,
+                reason,
+            )
+        if total == 0:
+            return 0
+        if valid == 0 or rejected / total > 0.5:
+            raise QualityGateError(
+                f"Quality gate rejected provider={provider.id}: "
+                f"{valid} valid, {rejected}/{total} rejected; "
+                f"causes: {'; '.join(rejection_samples)}"
+            )
+        if total >= 5 and all_descriptions_missing:
+            logger.warning(
+                "BatchQualityGate provider=%s: every course lacks a description",
+                provider.id,
+            )
+        if total >= 5 and all_categories_pending:
             logger.warning(
                 "BatchQualityGate provider=%s: every course has Pendiente_Categoria",
                 provider.id,

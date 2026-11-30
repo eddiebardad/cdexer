@@ -1,6 +1,6 @@
 # ARCHITECTURE.md — Cursodex Extractor
 
-> **Versión:** 0.5.2 · **Drivers modulares y acceso declarativo**
+> **Versión:** 0.9.0 · **Streaming JSONL, cosecha incremental y drivers declarativos**
 > Documento de referencia permanente para el repositorio `cursos`.  
 > Cualquier cambio arquitectónico debe reflejarse aquí antes de implementarse.
 
@@ -414,15 +414,21 @@ Los cuatro proveedores activos declaran `default_access_type: Gratis con certifi
 
 `is_placeholder_course_title()` descarta títulos internos exactos como `Dummy`, `Capacitate Assets` y placeholders de staging. Los adaptadores aplican el filtro antes de contar `--limit`, y `BatchQualityGate` lo conserva como red de seguridad. Las expresiones no coinciden con nombres legítimos como `Unit Testing en Python` o `Gestión de Digital Assets`. Aprende.org limpia solo saludos al inicio y frases promocionales al cierre de la descripción; si solo queda la muletilla, conserva `description=None`.
 
-El CLI raíz ofrece `--version` y `-V`: emite `cursodex-extractor 0.5.2` en `stdout`, termina con código `0` y no genera `run_summary`.
+El CLI raíz ofrece `--version` y `-V`: emite `cursodex-extractor 0.9.0` en `stdout`, termina con código `0` y no genera `run_summary`.
 
-El crawler acepta solo HTTPS, rechaza credenciales, destinos locales o direcciones IP no públicas, valida cada salto de redirección y limita respuestas a 25 MiB. Los sitemaps usan `defusedxml`; gzip se lee con límite descomprimido y los índices tienen límites de profundidad y cantidad. Las fichas duplicadas por `canonical_url` se eliminan antes de exportar; CSV elimina controles y saltos de línea rotos.
+El crawler acepta solo HTTPS, rechaza credenciales, destinos locales o direcciones IP no públicas, valida cada salto de redirección y limita respuestas a 64 MiB. Los sitemaps usan `defusedxml`; gzip se lee con límite descomprimido y los índices tienen límites de profundidad y cantidad. Las fichas duplicadas por `canonical_url` se eliminan antes de exportar; CSV elimina controles y saltos de línea rotos.
+
+### 8.2 Streaming JSONL y recuperación
+
+`-f jsonl` escribe cada curso como JSON compacto en una línea UTF-8 terminada en LF. `.jsonl.gz` usa gzip y `.jsonld.gz` comprime JSON-LD; los lotes JSONL finalizan con un único `_cursodex_batch_eof` que incluye versión de esquema, proveedor, UUID de corrida, cantidad, errores de URL, SHA-256 de las líneas de cursos y `enumeration_complete`. `verify_jsonl_batch()` valida el contenido en streaming y rechaza lotes incompletos o alterados. Las salidas a archivo se validan en `<output>.part` y se publican atómicamente.
+
+Para JSONL, los drivers y `StrategyRunner.run_streaming()` procesan cursos iterativamente, validan el lote con memoria acotada y aíslan el staging de cada estrategia; un intento fallido no se mezcla con la siguiente estrategia. `--limit 0` representa el catálogo completo. `--resume` conserva registros completos en `<output>.resume.jsonl`, recorta una última línea incompleta y salta URLs ya procesadas; solo publica el lote final cuando la enumeración y la validación terminan. `--since` omite entradas de sitemap cuyo `<lastmod>` válido sea anterior a la fecha solicitada, mientras entradas sin fecha válida se incluyen conservadoramente. `--cache-dir` permite reutilizar los detalles de Aprende.org.
+
+Las fuentes declaradas solo en `mappings/providers.yml` funcionan sin clase Python cuando sus estrategias usan drivers genéricos registrados, como `sitemap_jsonld`. Una fuente que requiere una API específica, navegación propia, transformación particular o lógica de paginación necesita un conector dedicado.
 
 La resolución categórica conserva primero las señales nativas del proveedor. Aprende solicita el detalle si falta descripción o la categoría del listado queda pendiente. Si sigue sin clasificación, el modelo aplica inferencia léxica local y ponderada sobre título, keywords, slug y descripción; no realiza peticiones dentro del clasificador y mantiene `Pendiente_Categoria` ante empates o ausencia de evidencia.
 
-### 8.2 Notas específicas por proveedor
-
-### 8.1 Notas específicas por proveedor
+### 8.3 Notas específicas por proveedor
 
 **Microsoft Learn (`ms_learn.py`):**
 - La API devuelve colecciones separadas: `learningPaths`, `modules`, `courses`.
@@ -439,7 +445,7 @@ La resolución categórica conserva primero las señales nativas del proveedor. 
 - Usa `Crawler` y acepta la lista raíz vigente o contenedores `courses`, `data` e `items`; consulta detalles solo para cursos que se van a emitir con descripción ausente o menor de 20 caracteres. Un detalle sin descripción suficiente se conserva honestamente y queda sujeto a revisión.
 
 **Cisco Networking Academy (NetAcad; `netacad.py`):**
-- Renderiza por defecto el catálogo SPA, descarta tarjetas sin precio gratuito explícito y no consulta endpoints bloqueados de detalle. En el modo fijo configurado, las fichas gratuitas heredan `Gratis con certificado`, incluso si la tarjeta no lo menciona.
+- Renderiza por defecto el catálogo SPA y pagina hasta agotar las tarjetas, deduplicando URLs con un tope anti-bucle. Descarta tarjetas sin precio gratuito explícito y no consulta endpoints bloqueados de detalle. En el modo fijo configurado, las fichas gratuitas heredan `Gratis con certificado`, incluso si la tarjeta no lo menciona.
 
 **Proveedor retirado — HubSpot Academy:**
 - `providers/hubspot.py` se trasladó a `legacy/` y queda fuera de Git. El sondeo confirmó que el sitemap ya no publica rutas `/courses/` y que la página española servía una shell SPA sin datos de curso aprovechables en estático.

@@ -1,8 +1,8 @@
 # Cursodex Extractor
 
-**Cursodex Extractor** es el CLI de extracción, normalización y serialización semántica del proyecto académico Cursodex (TFM). Construye un índice abierto e interoperable de cursos gratuitos: enlaza a los proveedores originales sin alojar sus contenidos, descarta cursos que requieren pago y deja los registros incompletos señalados para curaduría humana.
+**Cursodex Extractor 0.9.0** es el CLI de extracción, normalización y serialización semántica del proyecto académico Cursodex (TFM). Construye un índice abierto e interoperable de cursos gratuitos: enlaza a los proveedores originales sin alojar sus contenidos, descarta cursos que requieren pago y deja los registros incompletos señalados para curaduría humana.
 
-El extractor es stateless y no contiene base de datos ni cliente de Omeka S. Emite JSON-LD o CSV; **n8n** coordina la deduplicación y las escrituras seguras, mientras **Omeka S v4+** conserva el catálogo como fuente de verdad y expone Schema.org y Dublin Core para cosecha OAI-PMH.
+El extractor es stateless y no contiene base de datos ni cliente de Omeka S. Emite JSON-LD, CSV o JSONL/JSONL.GZ; **n8n** coordina la deduplicación y las escrituras seguras, mientras **Omeka S v4+** conserva el catálogo como fuente de verdad y expone Schema.org y Dublin Core para cosecha OAI-PMH.
 
 ## Arquitectura
 
@@ -18,7 +18,7 @@ flowchart LR
 
 En n8n, `canonical_url` identifica el curso y `content_hash` permite detectar cambios descriptivos. Las actualizaciones siguen **Read-Merge-PUT**: leer el recurso, combinar los campos y enviar el recurso completo mediante `PUT`. Los datos nunca se escriben directamente en Omeka S desde este CLI.
 
-## Proveedores activos en v0.5.2
+## Proveedores activos en v0.9.0
 
 | Identificador | Fuente y motor | Idioma predominante | Política de acceso |
 |---|---|---|---|
@@ -33,7 +33,7 @@ OpenLearn usa HTTP directo para sitemaps y páginas. Si el proveedor devuelve 40
 
 El catálogo, las credenciales por defecto y su modo de resolución se declaran en [`mappings/providers.yml`](mappings/providers.yml) y se validan con Pydantic. `access_type_mode: fixed` hace heredar `default_access_type` a todos los cursos gratuitos; `detect` conserva la credencial inferida de metadatos/HTML y usa el default solo si no hay señal explícita. Los cursos de pago se siguen omitiendo antes de consumir `--limit`. `BatchQualityGate` no rechaza por credencial y solo exige `is_accessible_for_free is true`. El driver genérico `sitemap_jsonld` permite incorporar fuentes estándar con una entrada YAML.
 
-La raíz del CLI admite `cursodex --version` y `cursodex -V`, que imprimen únicamente la versión. Los conectores omiten títulos de prueba conocidos antes de aplicar `--limit`; Aprende.org elimina únicamente los saludos de plantilla iniciales y cierres promocionales finales, sin recortar texto intermedio ni invalidar descripciones vacías.
+La raíz del CLI admite `cursodex --version` y `cursodex -V`, que imprimen únicamente la versión. Los conectores omiten títulos de prueba conocidos antes de aplicar `--limit`; Aprende.org elimina únicamente los saludos de plantilla iniciales y cierres promocionales finales, sin recortar texto intermedio ni invalidar descripciones vacías. Proveedores estándar respaldados por drivers genéricos, como `sitemap_jsonld`, pueden declararse solo en YAML; los flujos que requieren APIs o transformaciones específicas siguen necesitando un conector dedicado.
 
 ## Inicio rápido
 
@@ -67,17 +67,20 @@ Ayuda verificada con `uv run cursodex run --help`:
 
 | Opción | Descripción | Valor por defecto |
 |---|---|---|
-| `--version`, `-V` | Muestra `cursodex-extractor 0.5.2` y sale con código `0` | — |
+| `--version`, `-V` | Muestra `cursodex-extractor 0.9.0` y sale con código `0` | — |
 | `--url`, `-u` | URL de catálogo o curso; el dominio detecta el proveedor | — |
 | `--provider`, `-p` | Identificador del manifiesto o `all` | — |
-| `--output`, `-o` | Archivo CSV/JSON-LD o `-` para `stdout` (JSON-LD por defecto) | `results.csv` |
-| `--format`, `-f` | `csv` o `jsonld`; si se omite, se infiere y `-` usa JSON-LD por defecto | inferido |
+| `--output`, `-o` | Archivo CSV/JSON-LD/JSONL o `-` para `stdout` (JSON-LD por defecto) | `results.csv` |
+| `--format`, `-f` | `csv`, `jsonld` o `jsonl`; si se omite, se infiere por extensión y `-` usa JSON-LD | inferido |
 | `--limit`, `-l` | Máximo de cursos válidos; `0` no limita | `0` |
 | `--render` | Renderizado JavaScript con Playwright; Cisco Networking Academy siempre lo usa | desactivado |
 | `--enable-bfs` | Activa BFS para sitios sin proveedor; apagado por defecto | desactivado |
 | `--enable-modules` | Incluye módulos de Microsoft Learn además de learning paths | desactivado |
 | `--max-pages` | Máximo de páginas para el rastreador BFS genérico | `100` |
 | `--skip-waf-sensitive` | Omite proveedores sensibles a WAF junto con `--provider all` | desactivado |
+| `--resume` | Reanuda una extracción JSONL interrumpida en un archivo | desactivado |
+| `--since` | Filtra sitemaps por `<lastmod>` anterior a una fecha ISO | — |
+| `--cache-dir` | Caché persistente opcional de detalles de Aprende.org | — |
 
 ```bash
 uv run cursodex providers
@@ -96,12 +99,20 @@ uv run cursodex run --url "https://www.open.edu/openlearn/..." --output curso.js
 
 # Microsoft Learn: incluir módulos (desactivados por defecto)
 uv run cursodex run -p ms_learn --enable-modules --limit 10 --output -
+
+# Catálogo completo en JSONL comprimido, con footer SHA-256 verificable
+uv run cursodex run -p openlearn --limit 0 --output openlearn.jsonl.gz
+
+# Reanudar una ejecución interrumpida y cosechar cambios desde una fecha
+uv run cursodex run -p openlearn --limit 0 --format jsonl --output openlearn.jsonl.gz --resume --since 2025-01-01
 ```
 
 ## Formatos y códigos de salida
 
 - **JSON-LD**: array de ítems Omeka S v4+, con `property_id: "auto"`, recurso privado por defecto, propiedades Schema.org y espejo Dublin Core.
 - **CSV**: UTF-8 sin BOM, cabeceras canónicas y listas multivalor delimitadas por `;`.
+- **JSONL**: un ítem compacto por línea y un footer `_cursodex_batch_eof` con conteo, SHA-256 y estado de enumeración. `.jsonl.gz` se verifica antes de publicar; las salidas a archivo se escriben de forma atómica.
+- **Streaming y reanudación**: JSONL procesa lotes con memoria acotada; `--resume` mantiene el staging plano `.resume.jsonl`, y `--since` aplica el filtro de `<lastmod>` en sitemaps. `--cache-dir` habilita caché de detalles de Aprende.org.
 - **Códigos**: `0` = al menos un curso; `1` = error técnico o de argumentos; `2` = cero cursos sin error técnico.
 
 ## Taxonomía Cursodex

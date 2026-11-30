@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import re
 import urllib.parse
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any, ClassVar
 
 from pydantic import ValidationError
@@ -232,8 +235,15 @@ class AprendeProvider(ProviderBase):
         render: bool = False,
         limit: int = 0,
         enable_modules: bool = False,
+        since: str | None = None,
+        skip_urls: set[str] | None = None,
+        cache_dir: str | None = None,
     ) -> Iterator[Course]:
+        del since
         logger.info("Fetching Aprende catalog from %s", _COURSES_URL)
+        cache_root = Path(cache_dir) if cache_dir is not None else None
+        if cache_root is not None:
+            cache_root.mkdir(parents=True, exist_ok=True)
         with Crawler() as crawler:
             data = self._decode_json(
                 crawler.get(
@@ -254,6 +264,13 @@ class AprendeProvider(ProviderBase):
                     logger.debug("Skipping Aprende placeholder title=%r", raw_name)
                     continue
                 course_id = record.get("id")
+                if (
+                    isinstance(course_id, (int, str))
+                    and str(course_id).isdigit()
+                    and skip_urls
+                    and f"https://aprende.org/cursos/view/{course_id}" in skip_urls
+                ):
+                    continue
                 if course_id is not None:
                     id_key = str(course_id)
                     if id_key in seen_ids:
@@ -270,16 +287,13 @@ class AprendeProvider(ProviderBase):
                     or course.category == "Pendiente_Categoria"
                 )
                 if needs_detail and isinstance(course_id, (int, str)):
-                    try:
-                        detail = self._fetch_detail(crawler, course_id)
-                    except (NetworkError, ParsingError) as exc:
-                        logger.warning(
-                            "Aprende detail unavailable for course id=%s; "
-                            "keeping catalog metadata: %s",
-                            course_id,
-                            exc,
-                        )
-                    else:
+                    detail = self._cached_detail(
+                        crawler,
+                        course_id,
+                        record,
+                        cache_root,
+                    )
+                    if detail is not None:
                         merged = {
                             **record,
                             **{
@@ -298,5 +312,57 @@ class AprendeProvider(ProviderBase):
                     continue
                 yield course
                 emitted += 1
+                if emitted % 25 == 0:
+                    logger.info("Aprende progress: %d courses emitted", emitted)
                 if limit > 0 and emitted >= limit:
                     return
+
+    def _cached_detail(
+        self,
+        crawler: Crawler,
+        course_id: int | str,
+        record: dict[str, Any],
+        cache_root: Path | None,
+    ) -> dict[str, Any] | None:
+        cache_path: Path | None = None
+        if cache_root is not None:
+            fingerprint = hashlib.sha256(
+                json.dumps(
+                    record,
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                ).encode("utf-8")
+            ).hexdigest()
+            cache_path = cache_root / f"aprende-{course_id}-{fingerprint}.json"
+            if cache_path.is_file():
+                try:
+                    cached = json.loads(cache_path.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError) as exc:
+                    logger.warning("Aprende detail cache read failed for id=%s: %s", course_id, exc)
+                else:
+                    if isinstance(cached, dict):
+                        return cached
+
+        try:
+            detail = self._fetch_detail(crawler, course_id)
+        except (NetworkError, ParsingError) as exc:
+            logger.warning(
+                "Aprende detail unavailable for course id=%s; keeping catalog metadata: %s",
+                course_id,
+                exc,
+            )
+            return None
+
+        if cache_path is not None:
+            temporary_path = cache_path.with_suffix(".tmp")
+            try:
+                with temporary_path.open("w", encoding="utf-8", newline="\n") as stream:
+                    json.dump(detail, stream, ensure_ascii=False, separators=(",", ":"))
+                    stream.write("\n")
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.replace(temporary_path, cache_path)
+            except OSError as exc:
+                logger.warning("Aprende detail cache write failed for id=%s: %s", course_id, exc)
+        return detail

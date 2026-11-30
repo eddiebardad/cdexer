@@ -8,6 +8,7 @@ from collections.abc import Iterator
 from typing import ClassVar
 
 from bs4 import BeautifulSoup, Tag
+from playwright.sync_api import Page
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from pydantic import ValidationError
 
@@ -208,6 +209,41 @@ class NetacadProvider(ProviderBase):
                 courses.append(course)
         return courses
 
+    @staticmethod
+    def _advance_catalog_page(page: Page) -> bool:
+        if not hasattr(page, "locator"):
+            return False
+        selectors = (
+            'a[rel="next"]',
+            'button[aria-label*="next" i]',
+            'a[aria-label*="next" i]',
+            'button:has-text("Next")',
+            'a:has-text("Next")',
+            'button:has-text("Load more")',
+            'button:has-text("Show more")',
+        )
+        for selector in selectors:
+            control = page.locator(selector).first
+            try:
+                if not control.is_visible() or control.is_disabled():
+                    continue
+                control.click(timeout=5_000)
+                try:
+                    page.wait_for_load_state("domcontentloaded", timeout=5_000)
+                except PlaywrightTimeoutError:
+                    pass
+                return True
+            except PlaywrightTimeoutError:
+                continue
+
+        before = page.content()
+        try:
+            page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+            page.wait_for_timeout(1_000)
+        except (AttributeError, PlaywrightTimeoutError):
+            return False
+        return page.content() != before
+
     @classmethod
     def _course_from_detail(cls, html: str, url: str) -> Course | None:
         candidates = extract_course_candidates(html, url)
@@ -264,7 +300,11 @@ class NetacadProvider(ProviderBase):
         render: bool = False,
         limit: int = 0,
         enable_modules: bool = False,
+        since: str | None = None,
+        skip_urls: set[str] | None = None,
+        cache_dir: str | None = None,
     ) -> Iterator[Course]:
+        del since, cache_dir
         target_url = url or _CATALOG_URL
         with Crawler(render=True) as crawler:
             if self._is_course_detail_url(target_url):
@@ -279,6 +319,8 @@ class NetacadProvider(ProviderBase):
                     yield course
                 return
 
+            emitted = 0
+            seen_urls: set[str] = set()
             with crawler.open_page(
                 target_url,
                 allowed_hosts=self.allowed_hosts,
@@ -288,16 +330,33 @@ class NetacadProvider(ProviderBase):
                     page.wait_for_function(_COURSE_LINK_WAIT, timeout=15_000)
                 except PlaywrightTimeoutError:
                     logger.warning("NetAcad catalog did not render course links within 15 seconds.")
-                html = page.content()
+                for page_number in range(500):
+                    page_url_value = getattr(page, "url", target_url)
+                    page_url = (
+                        page_url_value
+                        if isinstance(page_url_value, str)
+                        else target_url
+                    )
+                    courses = self._courses_from_catalog(page.content(), page_url)
+                    new_count = 0
+                    for course in courses:
+                        if course.canonical_url in seen_urls:
+                            continue
+                        seen_urls.add(course.canonical_url)
+                        if skip_urls and course.canonical_url in skip_urls:
+                            continue
+                        yield course
+                        emitted += 1
+                        new_count += 1
+                        if emitted % 25 == 0:
+                            logger.info(
+                                "Cisco Networking Academy progress: %d courses emitted",
+                                emitted,
+                            )
+                        if limit > 0 and emitted >= limit:
+                            return
 
-            courses = self._courses_from_catalog(html, target_url)
-            if not courses:
-                logger.warning("No explicitly free NetAcad course cards were rendered.")
-                return
-
-            emitted = 0
-            for course in courses:
-                yield course
-                emitted += 1
-                if limit > 0 and emitted >= limit:
-                    return
+                    if page_number == 0 and new_count == 0:
+                        logger.warning("No explicitly free NetAcad course cards were rendered.")
+                    if not self._advance_catalog_page(page):
+                        break

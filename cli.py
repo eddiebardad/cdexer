@@ -17,6 +17,8 @@ import json
 import re
 import sys
 import time
+from collections.abc import Iterator
+from pathlib import Path
 from typing import Annotated
 
 import click
@@ -24,10 +26,12 @@ import typer
 
 from config import VERSION
 from core.crawler import crawl_site
+from core.drivers import _parse_since
 from core.manifest import load_provider_manifest
 from core.strategy import StrategyRunner
 from exporters.base import BaseExporter, deduplicate_courses
 from exporters.csv_exporter import CSVExporter
+from exporters.jsonl_exporter import JSONLExporter, load_resume_records
 from exporters.jsonld_exporter import JSONLDExporter
 from providers import get_provider_by_name, get_provider_for_url
 from schemas.models import Course
@@ -91,6 +95,48 @@ def _scrape_all_providers(
             return courses[:limit]
     return courses
 
+
+def _iter_all_providers(
+    limit: int,
+    enable_modules: bool,
+    skip_waf_sensitive: bool,
+    since: str | None = None,
+    skip_urls: set[str] | None = None,
+    cache_dir: str | None = None,
+    status_exporter: JSONLExporter | None = None,
+) -> Iterator[Course]:
+    runner = StrategyRunner(_PROVIDER_MANIFEST)
+    emitted = 0
+    for provider_id, definition in _PROVIDER_MANIFEST.items():
+        if skip_waf_sensitive and definition.datacenter_waf_sensitive:
+            logger.info("Skipping WAF-sensitive provider: %s", provider_id)
+            continue
+        instance = get_provider_by_name(provider_id)
+        if instance is None:
+            raise RuntimeError(f"No adapter registered for provider {provider_id!r}")
+        remaining = max(0, limit - emitted) if limit > 0 else 0
+        for course in runner.run_streaming(
+            provider_id,
+            instance,
+            getattr(instance, "default_url", None) or definition.base_url,
+            limit=remaining,
+            enable_modules=enable_modules,
+            since=since,
+            skip_urls=skip_urls,
+            cache_dir=cache_dir,
+        ):
+            yield course
+            emitted += 1
+            if limit > 0 and emitted >= limit:
+                return
+        if status_exporter is not None:
+            status_exporter.url_error_count += int(
+                getattr(instance, "url_error_count", 0)
+            )
+            status_exporter.enumeration_complete = status_exporter.enumeration_complete and bool(
+                getattr(instance, "enumeration_complete", True)
+            )
+
 app = typer.Typer(
     help=f"Cursodex Extractor v{VERSION} — extracción sin estado de cursos gratuitos ({_provider_choices()}).",
     pretty_exceptions_enable=False,
@@ -105,10 +151,14 @@ def _resolve_exporter(output_path: str, format_param: str | None) -> BaseExporte
         fmt = format_param.lower().strip()
         if fmt == "jsonld" or fmt == "json":
             return JSONLDExporter()
+        elif fmt == "jsonl":
+            return JSONLExporter()
         elif fmt == "csv":
             return CSVExporter()
         else:
-            logger.error(f"Formato no reconocido: '{format_param}'. Use 'csv' o 'jsonld'.")
+            logger.error(
+                f"Formato no reconocido: '{format_param}'. Use 'csv', 'jsonld' o 'jsonl'."
+            )
             raise ValueError(f"Formato inválido '{format_param}'")
 
     # Si se dirige a stdout (-), por defecto emitir JSON-LD estructurado
@@ -116,8 +166,10 @@ def _resolve_exporter(output_path: str, format_param: str | None) -> BaseExporte
         return JSONLDExporter()
 
     # Si es archivo, inferir por extensión
-    if output_path.lower().endswith(".json") or output_path.lower().endswith(".jsonld"):
+    if output_path.lower().endswith((".json", ".jsonld", ".jsonld.gz")):
         return JSONLDExporter()
+    if output_path.lower().endswith((".jsonl", ".jsonl.gz")):
+        return JSONLExporter()
     return CSVExporter()
 
 
@@ -140,6 +192,9 @@ def _execute_scrape(
     enable_modules: bool,
     max_pages: int,
     skip_waf_sensitive: bool = False,
+    resume: bool = False,
+    since: str | None = None,
+    cache_dir: str | None = None,
 ) -> None:
     start_time = time.perf_counter()
     provider_instance = None
@@ -268,6 +323,22 @@ def _execute_scrape(
                 elapsed_seconds=time.perf_counter() - start_time,
             )
             raise typer.Exit(code=1) from err
+        if since is not None:
+            try:
+                _parse_since(since)
+            except ValueError as err:
+                logger.error("%s", err)
+                raise typer.Exit(code=1) from err
+        if resume:
+            if (
+                not isinstance(exporter, JSONLExporter)
+                or output == "-"
+                or not output.casefold().endswith((".jsonl", ".jsonl.gz"))
+            ):
+                logger.error("--resume requires -f jsonl and a .jsonl or .jsonl.gz file.")
+                raise typer.Exit(code=1)
+            exporter.resume_path = Path(f"{output}.resume.jsonl")
+            exporter.processed_urls = load_resume_records(exporter.resume_path)
 
         # 5. Ejecución del scraping
         logger.info(
@@ -277,47 +348,125 @@ def _execute_scrape(
         )
 
         if is_all_providers:
-            courses.extend(
-                _scrape_all_providers(
-                    limit,
-                    enable_modules,
-                    skip_waf_sensitive,
+            if isinstance(exporter, JSONLExporter):
+                exporter.provider = "all"
+                exporter.export(
+                    _iter_all_providers(
+                        limit,
+                        enable_modules,
+                        skip_waf_sensitive,
+                        since,
+                        exporter.processed_urls,
+                        cache_dir,
+                        exporter,
+                    ),
+                    output,
                 )
-            )
+                courses_extracted = exporter.record_count
+            else:
+                courses.extend(
+                    _scrape_all_providers(
+                        limit,
+                        enable_modules,
+                        skip_waf_sensitive,
+                    )
+                )
+                courses_extracted = len(courses)
         elif provider_instance:
             assert target_url is not None
             manifest_id = _manifest_id_for_provider(provider or "", provider_instance)
-            if manifest_id:
-                extracted = StrategyRunner(_PROVIDER_MANIFEST).run(
-                    manifest_id,
-                    provider_instance,
-                    target_url,
-                    limit=limit,
-                    enable_modules=enable_modules,
-                )
-            else:
-                extracted = list(
-                    provider_instance.scrape(
+            if isinstance(exporter, JSONLExporter):
+                exporter.provider = manifest_id or provider_name or "all"
+                exporter.status_source = provider_instance
+                if manifest_id:
+                    extracted_iter = StrategyRunner(_PROVIDER_MANIFEST).run_streaming(
+                        manifest_id,
+                        provider_instance,
+                        target_url,
+                        limit=limit,
+                        enable_modules=enable_modules,
+                        since=since,
+                        skip_urls=exporter.processed_urls,
+                        cache_dir=cache_dir,
+                    )
+                else:
+                    extracted_iter = provider_instance.scrape(
                         target_url,
                         render=render,
                         limit=limit,
                         enable_modules=enable_modules,
                     )
-                )
-            for course in extracted:
-                courses.append(course)
-                if limit > 0 and len(courses) >= limit:
-                    break
+                exporter.export(extracted_iter, output)
+                courses_extracted = exporter.record_count
+            else:
+                if manifest_id:
+                    extracted = StrategyRunner(_PROVIDER_MANIFEST).run(
+                        manifest_id,
+                        provider_instance,
+                        target_url,
+                        limit=limit,
+                        enable_modules=enable_modules,
+                    )
+                else:
+                    extracted = list(
+                        provider_instance.scrape(
+                            target_url,
+                            render=render,
+                            limit=limit,
+                            enable_modules=enable_modules,
+                        )
+                    )
+                for course in extracted:
+                    courses.append(course)
+                    if limit > 0 and len(courses) >= limit:
+                        break
+                courses_extracted = len(courses)
         else:
             assert target_url is not None
-            courses.extend(
-                crawl_site(
+            if isinstance(exporter, JSONLExporter):
+                extracted = crawl_site(
                     target_url,
                     max_pages=max_pages,
                     render=render,
                     limit=limit,
                 )
+                exporter.provider = "all"
+                exporter.export(extracted, output)
+                courses_extracted = exporter.record_count
+            else:
+                courses.extend(
+                    crawl_site(
+                        target_url,
+                        max_pages=max_pages,
+                        render=render,
+                        limit=limit,
+                    )
+                )
+                courses_extracted = len(courses)
+
+        if isinstance(exporter, JSONLExporter):
+            elapsed = time.perf_counter() - start_time
+            if courses_extracted == 0:
+                logger.warning("No se encontraron registros de cursos válidos en la URL especificada.")
+                emit_run_summary(
+                    provider=provider_name,
+                    url=target_url,
+                    courses_extracted=0,
+                    needs_review_count=0,
+                    exit_code=2,
+                    elapsed_seconds=elapsed,
+                )
+                raise typer.Exit(code=2)
+            logger.info("Extracción completada con éxito. %s cursos exportados.", courses_extracted)
+            emit_run_summary(
+                provider=provider_name,
+                url=target_url,
+                courses_extracted=courses_extracted,
+                needs_review_count=0,
+                exit_code=0,
+                elapsed_seconds=elapsed,
             )
+            raise typer.Exit(code=0)
 
         courses = deduplicate_courses(courses)
         elapsed = time.perf_counter() - start_time
@@ -380,15 +529,23 @@ def run_command(
     ] = None,
     output: Annotated[
         str,
-        typer.Option("--output", "-o", help="Archivo CSV/JSON-LD o '-' para stdout (JSON-LD por defecto)."),
+        typer.Option(
+            "--output",
+            "-o",
+            help="Archivo CSV/JSON-LD/JSONL o '-' para stdout (JSON-LD por defecto).",
+        ),
     ] = "results.csv",
     format_param: Annotated[
         str | None,
-        typer.Option("--format", "-f", help="csv o jsonld; si se omite, se infiere y '-' usa jsonld por defecto."),
+        typer.Option(
+            "--format",
+            "-f",
+            help="csv, jsonld o jsonl; si se omite, se infiere y '-' usa jsonld por defecto.",
+        ),
     ] = None,
     limit: Annotated[
         int,
-        typer.Option("--limit", "-l", help="Máximo de cursos válidos; 0 no limita."),
+        typer.Option("--limit", "-l", min=0, help="Máximo de cursos válidos; 0 no limita."),
     ] = 0,
     render: Annotated[
         bool,
@@ -413,8 +570,23 @@ def run_command(
             help="Omitir proveedores sensibles a WAF cuando --provider all.",
         ),
     ] = False,
+    resume: Annotated[
+        bool,
+        typer.Option(
+            "--resume",
+            help="Reanudar de forma segura una extracción JSONL interrumpida.",
+        ),
+    ] = False,
+    since: Annotated[
+        str | None,
+        typer.Option("--since", help="Omitir fichas con lastmod anterior a una fecha ISO-8601."),
+    ] = None,
+    cache_dir: Annotated[
+        str | None,
+        typer.Option("--cache-dir", help="Directorio opcional para caché persistente de detalles."),
+    ] = None,
 ) -> None:
-    """Extrae cursos de los proveedores declarados y exporta CSV/JSON-LD."""
+    """Extrae cursos de los proveedores declarados y exporta CSV, JSON-LD o JSONL."""
     _execute_scrape(
         url=url,
         provider=provider,
@@ -426,6 +598,9 @@ def run_command(
         enable_modules=enable_modules,
         max_pages=max_pages,
         skip_waf_sensitive=skip_waf_sensitive,
+        resume=resume,
+        since=since,
+        cache_dir=cache_dir,
     )
 
 
@@ -509,15 +684,23 @@ def main_callback(
     ] = None,
     output: Annotated[
         str,
-        typer.Option("--output", "-o", help="Archivo CSV/JSON-LD o '-' para stdout (JSON-LD por defecto)."),
+        typer.Option(
+            "--output",
+            "-o",
+            help="Archivo CSV/JSON-LD/JSONL o '-' para stdout (JSON-LD por defecto).",
+        ),
     ] = "results.csv",
     format_param: Annotated[
         str | None,
-        typer.Option("--format", "-f", help="csv o jsonld; si se omite, se infiere y '-' usa jsonld por defecto."),
+        typer.Option(
+            "--format",
+            "-f",
+            help="csv, jsonld o jsonl; si se omite, se infiere y '-' usa jsonld por defecto.",
+        ),
     ] = None,
     limit: Annotated[
         int,
-        typer.Option("--limit", "-l", help="Máximo de cursos válidos; 0 no limita."),
+        typer.Option("--limit", "-l", min=0, help="Máximo de cursos válidos; 0 no limita."),
     ] = 0,
     render: Annotated[
         bool,
@@ -542,6 +725,21 @@ def main_callback(
             help="Omitir proveedores sensibles a WAF cuando --provider all.",
         ),
     ] = False,
+    resume: Annotated[
+        bool,
+        typer.Option(
+            "--resume",
+            help="Reanudar de forma segura una extracción JSONL interrumpida.",
+        ),
+    ] = False,
+    since: Annotated[
+        str | None,
+        typer.Option("--since", help="Omitir fichas con lastmod anterior a una fecha ISO-8601."),
+    ] = None,
+    cache_dir: Annotated[
+        str | None,
+        typer.Option("--cache-dir", help="Directorio opcional para caché persistente de detalles."),
+    ] = None,
 ) -> None:
     """Punto de entrada general de Cursodex."""
     del version
@@ -558,6 +756,9 @@ def main_callback(
                 enable_modules=enable_modules,
                 max_pages=max_pages,
                 skip_waf_sensitive=skip_waf_sensitive,
+                resume=resume,
+                since=since,
+                cache_dir=cache_dir,
             )
         else:
             sys.stderr.write(

@@ -75,7 +75,7 @@ _NON_HTML_EXTENSIONS = {
     ".ppt",
     ".pptx",
 }
-MAX_RESPONSE_BYTES = 25 * 1024 * 1024
+MAX_RESPONSE_BYTES = 64 * 1024 * 1024
 MAX_REQUEST_DURATION_SECONDS = 240.0
 MAX_RETRIES = 2
 _MAX_REDIRECTS = 10
@@ -216,7 +216,12 @@ class Crawler:
                     waf_blocked=challenged,
                 )
             page_html = page.content()
-            if "just a moment" in page_html[:4096].casefold() or "cf-mitigated" in page_html[:4096].casefold():
+            lowered_html = page_html[:4096].casefold()
+            if (
+                "just a moment" in lowered_html
+                or "attention required!" in lowered_html
+                or "cf-mitigated" in lowered_html
+            ):
                 raise WAFChallengeError(final_url)
             yield page
         finally:
@@ -497,7 +502,11 @@ class ResponseGuard:
         if response.headers.get("cf-mitigated", "").casefold() == "challenge":
             return True
         body = response.text[:4096].casefold()
-        return "just a moment" in body or "cf-mitigated" in body
+        return (
+            "just a moment" in body
+            or "attention required!" in body
+            or "cf-mitigated" in body
+        )
 
     @staticmethod
     def validate(
@@ -513,7 +522,7 @@ class ResponseGuard:
             raise HTTPStatusError(
                 status,
                 str(response.url),
-                waf_blocked=status == 403 or challenge,
+                waf_blocked=challenge,
             )
 
         if expected_format not in {"json", "xml"}:

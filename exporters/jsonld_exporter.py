@@ -6,9 +6,11 @@ y metadatos privados para n8n.
 ==============================================================================
 """
 
+import gzip
 import json
 import sys
 from collections.abc import Iterable
+from pathlib import Path
 from typing import Any
 
 from exporters.base import BaseExporter, deduplicate_courses
@@ -166,7 +168,9 @@ class JSONLDExporter(BaseExporter):
             sys.stdout.flush()
             logger.info(f"Emitidos {len(items)} cursos en formato JSON-LD a stdout.")
         else:
-            with open(destination, mode="w", encoding="utf-8") as f:
+            output = Path(destination)
+            opener = gzip.open if output.name.casefold().endswith(".gz") else open
+            with opener(output, mode="wt", encoding="utf-8", newline="\n") as f:
                 json.dump(items, f, ensure_ascii=False, indent=2)
                 f.write("\n")
             logger.info(f"Exportados {len(items)} cursos a {destination} en formato JSON-LD.")
