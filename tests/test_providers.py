@@ -497,6 +497,34 @@ def test_openlearn_decompresses_gzip_and_maps_real_course_metadata(
     assert course_route.call_count == 1
 
 
+@pytest.mark.parametrize(
+    ("title", "expected_category"),
+    [
+        ("Learning from major cyber security incidents", "Redes, Cloud y Ciberseguridad"),
+        ("Simple coding", "Programación y Desarrollo de Software"),
+        (
+            "Introduction to computers and computer systems",
+            "Tecnologías de la Información y la Comunicación (General)",
+        ),
+    ],
+)
+def test_openlearn_title_specific_category_overrides_digital_computing_breadcrumb(
+    title: str,
+    expected_category: str,
+) -> None:
+    html = _openlearn_course_html(title).replace(
+        "Health, Sports &amp; Psychology",
+        "Digital &amp; Computing",
+    )
+    url = "https://www.open.edu/openlearn/digital-computing/course"
+
+    course = OpenLearnProvider._course_from_page(html, url)
+
+    assert course is not None
+    assert course.category == expected_category
+    assert course.keywords == ["Digital & Computing"]
+
+
 def test_openlearn_resolves_course_sitemap_from_index(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -891,8 +919,159 @@ def test_aprende_maps_catalog_course_and_uses_repository_user_agent(
     assert course.access_type is AccessType.free_with_certificate
     assert course.educational_level == "Intermedio"
     assert course.description == "Descripción completa para probar los objetivos de aprendizaje."
-    assert course.keywords == ["Cultivo"]
+    assert course.keywords == ["Cultivo", "Agropecuario"]
     assert route.calls[0].request.headers["user-agent"] == config.USER_AGENT
+
+
+@pytest.mark.parametrize(
+    ("sector_name", "expected_category"),
+    [
+        ("Docentes", "Educación y Pedagogía"),
+        ("Docentes vintage", "Educación y Pedagogía"),
+        ("Maestro innovador", "Educación y Pedagogía"),
+        ("¿Qué es aprender?", "Educación y Pedagogía"),
+        ("Ser digital", "Competencias Digitales y Ofimática"),
+        ("Digitalízate", "Competencias Digitales y Ofimática"),
+        ("Desarrollo multimedia", "Competencias Digitales y Ofimática"),
+        ("Transportes", "Hostelería, Turismo y Servicios"),
+        ("Seguridad vial", "Hostelería, Turismo y Servicios"),
+        ("Alimentos", "Hostelería, Turismo y Servicios"),
+        ("Moda y belleza", "Hostelería, Turismo y Servicios"),
+        ("Servicio al cliente", "Administración de Empresas y Derecho"),
+        ("Autoempléate", "Administración de Empresas y Derecho"),
+        ("Civismo", "Ciencias Sociales, Periodismo e Información"),
+        ("Cultura cívica", "Ciencias Sociales, Periodismo e Información"),
+        ("Sociedad global", "Ciencias Sociales, Periodismo e Información"),
+        ("Enfermedades", "Salud y Bienestar"),
+        ("Cuidado social", "Salud y Bienestar"),
+        ("Donación y trasplante de órganos", "Salud y Bienestar"),
+        ("Cuidados paliativos", "Salud y Bienestar"),
+        ("Sustentabilidad", "Sostenibilidad, Medio Ambiente y Agroalimentación"),
+        ("Energía", "Sostenibilidad, Medio Ambiente y Agroalimentación"),
+        ("Mario Molina Premio Nobel", "Sostenibilidad, Medio Ambiente y Agroalimentación"),
+        ("Industria", "Ingeniería, Industria y Construcción"),
+        ("Museo Soumaya", "Artes, Diseño y Humanidades"),
+        ("Crecimiento integral", "Desarrollo Personal y Habilidades Transversales"),
+        ("Vida y familia", "Desarrollo Personal y Habilidades Transversales"),
+        ("Formación humana", "Desarrollo Personal y Habilidades Transversales"),
+        ("Formación Humana (Aprende)", "Desarrollo Personal y Habilidades Transversales"),
+        ("Formación Humana Aprende", "Desarrollo Personal y Habilidades Transversales"),
+        ("Líderes del Siglo XXI", "Desarrollo Personal y Habilidades Transversales"),
+        ("Voluntarios", "Desarrollo Personal y Habilidades Transversales"),
+    ],
+)
+def test_aprende_preserves_and_maps_structured_sector(
+    sector_name: str,
+    expected_category: str,
+) -> None:
+    item = _aprende_item(980)
+    item["name"] = "Curso sin tema específico"
+    item["sector"] = {"name": f" <b>{sector_name}</b> "}
+
+    course = AprendeProvider()._map_to_course(item)
+
+    assert course is not None
+    assert course.category == expected_category
+    assert course.keywords is not None
+    assert sector_name in course.keywords
+
+
+@pytest.mark.parametrize(
+    ("title", "sector_name", "expected_category"),
+    [
+        (
+            "Ciberseguridad en redes",
+            "Ser digital",
+            "Redes, Cloud y Ciberseguridad",
+        ),
+        (
+            "Simple coding",
+            "Crecimiento integral",
+            "Programación y Desarrollo de Software",
+        ),
+    ],
+)
+def test_aprende_specific_title_precedes_structured_sector(
+    title: str,
+    sector_name: str,
+    expected_category: str,
+) -> None:
+    item = _aprende_item(983)
+    item["name"] = title
+    item["sector"] = {"name": sector_name}
+
+    course = AprendeProvider()._map_to_course(item)
+
+    assert course is not None
+    assert course.category == expected_category
+
+
+@pytest.mark.parametrize(
+    "sector_name",
+    [
+        "Nearshoring",
+        "Superior",
+        "Profesionalización",
+        "Panel",
+        "Cursos prácticos",
+        "Cursos en línea",
+        "Alianzas",
+        "Formación",
+        "Podcast",
+        "Académica Labs",
+        "Formación para personas con discapacidad intelectual",
+        "Zjuntos",
+        "Guatemala",
+        "MITOPENCOURSEWARE",
+        "Asume panel",
+    ],
+)
+def test_aprende_ambiguous_sectors_are_preserved_without_forcing_category(
+    sector_name: str,
+) -> None:
+    item = _aprende_item(981)
+    item["name"] = "Curso sin tema específico"
+    item["sector"] = {"name": sector_name}
+
+    course = AprendeProvider()._map_to_course(item)
+
+    assert course is not None
+    assert course.category == "Pendiente_Categoria"
+    assert course.keywords is not None
+    assert sector_name in course.keywords
+
+
+def test_aprende_detail_fallback_preserves_listing_sector(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(config, "COURTESY_DELAY", 0.0)
+    item = _aprende_item(982, description=None)
+    item["name"] = "Curso sin tema específico"
+    item["sector"] = {"name": "Docentes"}
+    detail_url = (
+        "https://besvc.capacitateparaelempleo.org/api/Courses/982?platformId=2"
+    )
+
+    with respx.mock:
+        respx.get(_APRENDE_CATALOG_URL).mock(
+            return_value=httpx.Response(200, json=[item])
+        )
+        respx.get(detail_url).mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "id": 982,
+                    "description": "A complete detailed course description from the fallback endpoint.",
+                    "sector": {},
+                },
+            )
+        )
+        courses = list(AprendeProvider().scrape(AprendeProvider.default_url))
+
+    assert len(courses) == 1
+    assert courses[0].category == "Educación y Pedagogía"
+    assert courses[0].keywords is not None
+    assert "Docentes" in courses[0].keywords
 
 
 def test_aprende_detail_is_lazy_and_missing_description_stays_missing(
@@ -1124,6 +1303,38 @@ def test_aprende_skips_placeholders_before_applying_limit(
     assert [course.name for course in courses] == ["Curso Real 1", "Curso Real 2"]
 
 
+def test_aprende_skips_audited_placeholders_without_rejecting_real_test_courses(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(config, "COURTESY_DELAY", 0.0)
+    records = []
+    for course_id, title in (
+        (965, "dddummy"),
+        (966, "dummyss"),
+        (967, "Test Alex"),
+        (968, "Pakini Course"),
+        (969, "Aprende Assets"),
+        (970, "Prueba PISA"),
+        (971, "Pruebas de software"),
+    ):
+        item = _aprende_item(course_id)
+        item["name"] = title
+        records.append(item)
+
+    with respx.mock:
+        respx.get(_APRENDE_CATALOG_URL).mock(
+            return_value=httpx.Response(200, json=records)
+        )
+        courses = list(
+            AprendeProvider().scrape(AprendeProvider.default_url, limit=2)
+        )
+
+    assert [course.name for course in courses] == [
+        "Prueba PISA",
+        "Pruebas de software",
+    ]
+
+
 def test_aprende_keeps_legitimate_titles_containing_test_or_assets(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1211,6 +1422,32 @@ def test_netacad_uses_rendered_catalog_filters_paid_items_and_honors_limit(
     assert courses[1].access_type is AccessType.free_with_certificate
     assert opened_urls == [NetacadProvider.default_url]
     assert wait_timeouts == [15_000]
+
+
+@pytest.mark.parametrize(
+    ("title", "expected_category"),
+    [
+        ("Learning from major cyber security incidents", "Redes, Cloud y Ciberseguridad"),
+        (
+            "Introduction to computers and computer systems",
+            "Tecnologías de la Información y la Comunicación (General)",
+        ),
+    ],
+)
+def test_netacad_specific_title_overrides_professional_skills_section(
+    title: str,
+    expected_category: str,
+) -> None:
+    html = (
+        "<html lang='en'><body><h2>Professional Skills</h2>"
+        + _netacad_card("specific", title, price="Free")
+        + "</body></html>"
+    )
+
+    courses = NetacadProvider._courses_from_catalog(html, NetacadProvider.default_url)
+
+    assert len(courses) == 1
+    assert courses[0].category == expected_category
 
 
 def test_netacad_follows_multiple_catalog_pages(

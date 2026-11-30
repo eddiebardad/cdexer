@@ -131,6 +131,47 @@ def test_synonym_boundary_accents_and_symbols():
     assert match_synonym_boundary("c#", "Desarrollo empresarial con c# y .net")
 
 
+@pytest.mark.parametrize(
+    "signal",
+    [
+        "lenguaje c",
+        "programacion en c",
+        "c programming",
+        "c++",
+        "c#",
+        "lenguaje r",
+        "r programming",
+        "rstudio",
+        "golang",
+        "lenguaje go",
+        "go programming",
+    ],
+)
+def test_programming_languages_require_explicit_unambiguous_signals(
+    signal: str,
+) -> None:
+    course = Course(
+        name="A practical programming course",
+        url="https://example.com/courses/explicit-language",
+        description="A sufficiently detailed course description for testing language signals.",
+        in_language="en",
+        keywords=[signal],
+    )
+
+    assert course.category == "Programación y Desarrollo de Software"
+
+
+def test_ambiguous_single_letter_terms_are_not_vocabulary_synonyms() -> None:
+    categories = {
+        entry["canonical"]: entry["synonyms"]
+        for entry in get_vocab_map()["categories"]
+    }
+
+    assert "it" not in categories["Tecnologías de la Información y la Comunicación (General)"]
+    programming_synonyms = categories["Programación y Desarrollo de Software"]
+    assert not {"c", "r", "go"}.intersection(programming_synonyms)
+
+
 # ==============================================================================
 # 3. Pruebas de Normalización de Duraciones (ISO 8601)
 # ==============================================================================
@@ -362,6 +403,104 @@ def test_category_specificity_ordering():
         in_language="es",
     )
     assert c_tic.category == "Tecnologías de la Información y la Comunicación (General)"
+
+
+@pytest.mark.parametrize(
+    ("title", "description", "expected"),
+    [
+        ("How it works", "A sufficiently detailed course description.", "Pendiente_Categoria"),
+        ("Elaboración de C.V.", "A sufficiently detailed course description.", "Pendiente_Categoria"),
+        (
+            "Electricista",
+            "Aprende seguridad y condición física durante el trabajo.",
+            "Ingeniería, Industria y Construcción",
+        ),
+        (
+            "Soldador industrial",
+            "Introducción al medio ambiente y a las prácticas de seguridad.",
+            "Ingeniería, Industria y Construcción",
+        ),
+        ("Arquitectura en la nube", "A sufficiently detailed course description.", "Redes, Cloud y Ciberseguridad"),
+        ("Solution Architect", "A sufficiently detailed course description.", "Redes, Cloud y Ciberseguridad"),
+        ("Arquitectura de software", "A sufficiently detailed course description.", "Programación y Desarrollo de Software"),
+        ("Arquitectura", "A sufficiently detailed course description.", "Ingeniería, Industria y Construcción"),
+        ("Física cuántica", "A sufficiently detailed course description.", "Ciencias Naturales, Matemáticas y Estadística"),
+        ("Ciencias físicas", "A sufficiently detailed course description.", "Ciencias Naturales, Matemáticas y Estadística"),
+        ("Introducción a la física", "A sufficiently detailed course description.", "Ciencias Naturales, Matemáticas y Estadística"),
+    ],
+)
+def test_category_vocabulary_avoids_short_collisions_and_description_noise(
+    title: str,
+    description: str,
+    expected: str,
+) -> None:
+    course = Course(
+        name=title,
+        url="https://example.com/courses/category-regression",
+        description=description,
+        in_language="en",
+    )
+
+    assert course.category == expected
+
+
+@pytest.mark.parametrize(
+    ("title", "expected"),
+    [
+        ("Learning from major cyber security incidents", "Redes, Cloud y Ciberseguridad"),
+        ("Simple coding", "Programación y Desarrollo de Software"),
+        (
+            "Introduction to computers and computer systems",
+            "Tecnologías de la Información y la Comunicación (General)",
+        ),
+    ],
+)
+def test_specific_title_precedes_openlearn_umbrella_hint(
+    title: str,
+    expected: str,
+) -> None:
+    course = Course(
+        name=title,
+        url="https://www.open.edu/openlearn/digital-computing/course",
+        description="A sufficiently detailed course description for learners.",
+        in_language="en",
+        category="Digital & Computing",
+        keywords=["Digital & Computing"],
+    )
+
+    assert course.category == expected
+
+
+@pytest.mark.parametrize(
+    ("title", "expected"),
+    [
+        ("Copilot Studio", "Ciencia de Datos e Inteligencia Artificial"),
+        ("Windows Server", "Redes, Cloud y Ciberseguridad"),
+        (
+            "Creating Compelling Reports",
+            "Desarrollo Personal y Habilidades Transversales",
+        ),
+        ("Mesero", "Hostelería, Turismo y Servicios"),
+        ("Corte y confección", "Hostelería, Turismo y Servicios"),
+        ("Conductor de transporte público", "Hostelería, Turismo y Servicios"),
+        ("Cuidados paliativos", "Salud y Bienestar"),
+        ("Constructor de paz", "Ciencias Sociales, Periodismo e Información"),
+        ("Zjuntos", "Pendiente_Categoria"),
+        ("Guatemala", "Pendiente_Categoria"),
+    ],
+)
+def test_audited_provider_vocabulary_and_ambiguous_collections(
+    title: str,
+    expected: str,
+) -> None:
+    course = Course(
+        name=title,
+        url="https://example.com/courses/audited-vocabulary",
+        description="A sufficiently detailed course description for category validation.",
+        in_language="en",
+    )
+
+    assert course.category == expected
 
 
 @pytest.mark.parametrize("signal", ["F#", "fsharp", "f sharp", "dotnet"])

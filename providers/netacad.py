@@ -21,7 +21,7 @@ from core.extractor import (
 from core.manifest import resolve_provider_access_type
 from core.parser import parse_course_page
 from core.quality import is_placeholder_course_title
-from schemas.models import AccessType, Course, resolve_category
+from schemas.models import AccessType, Course
 from utils.logger import get_logger
 
 from .base import ProviderBase
@@ -149,9 +149,7 @@ class NetacadProvider(ProviderBase):
             flags=re.IGNORECASE,
         )
         section = cls._card_section(card)
-        category = resolve_category(
-            category_hint=section or f"{name} {description or ''}",
-        )
+        category_hint = section or f"{name} {description or ''}"
         image_tag = card.find("img", src=True)
         image = str(image_tag.get("src")) if isinstance(image_tag, Tag) else None
         language = cls._page_language(url, page_language)
@@ -162,7 +160,7 @@ class NetacadProvider(ProviderBase):
                 url=url,
                 description=description,
                 provider=cls.provider_name,
-                category=category,
+                category=category_hint,
                 keywords=[section] if section else None,
                 time_required=duration_match.group(1) if duration_match else None,
                 educational_level=level_match.group(1) if level_match else None,

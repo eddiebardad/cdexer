@@ -36,13 +36,15 @@ _LOGIN_SEGMENTS = {"login", "signin", "auth"}
 _LANGUAGE_CODE = re.compile(r"^[a-z]{2}$", re.IGNORECASE)
 _PLACEHOLDER_TITLE_PATTERNS = (
     re.compile(
-        r"(?:(?:dummy|placeholder)(?:[\s._-]*\d+(?:\.\d+)*)?)+"
-        r"(?:[\s._-]+(?:(?:dummy|placeholder)(?:[\s._-]*\d+(?:\.\d+)*)?))*",
+        r"(?:(?:d*dummy(?:s+)?|placeholder)(?:[\s._-]*\d+(?:\.\d+)*)?)+"
+        r"(?:[\s._-]+(?:(?:d*dummy(?:s+)?|placeholder)"
+        r"(?:[\s._-]*\d+(?:\.\d+)*)?))*",
         re.IGNORECASE,
     ),
-    re.compile(r"capacitate\s+assets", re.IGNORECASE),
+    re.compile(r"(?:capacitate|aprende)\s+assets", re.IGNORECASE),
+    re.compile(r"pakini\s+course", re.IGNORECASE),
     re.compile(
-        r"(?:test|testing|prueba|curso\s+de\s+prueba|sample\s+course|sandbox|"
+        r"(?:test(?:\s+alex)?|testing|prueba|curso\s+de\s+prueba|sample\s+course|sandbox|"
         r"lorem\s+ipsum|sin\s+t[ií]tulo|untitled)(?:[\s._#-]*\d+)?",
         re.IGNORECASE,
     ),

@@ -1,13 +1,13 @@
 # Taxonomía normativa y guía semántica de Cursodex
 
-**Versión de referencia:** Cursodex Extractor `v0.9.1`
+**Versión de referencia:** Cursodex Extractor `v0.9.2`
 
 **Fuentes de verdad del comportamiento:** [`mappings/vocab_map.yml`](../mappings/vocab_map.yml) y [`schemas/models.py`](../schemas/models.py).
 **Propósito:** catalogación consistente, auditoría de resultados y base de conocimiento para el futuro generador de rutas `schema:ItemList` (Hito 4).
 
 Este manual distingue el vocabulario que el software aplica hoy de la interpretación disciplinar que guía a curadores y a sistemas de recomendación. Los disparadores enumerados por categoría son los literales del YAML vigente; no se deben tratar como un clasificador semántico entrenado ni como una garantía de que cualquier frase coincidente pertenezca a la disciplina.
 
-La extracción usa `mappings/providers.yml` como manifiesto de estrategias y hosts permitidos. `StrategyRunner` ejecuta drivers en orden, mientras `BatchQualityGate` valida los metadatos nucleares sin convertir la ausencia de descripción, categoría, nivel o duración en motivo de descarte. La inferencia local de categoría es el último escalón y conserva `Pendiente_Categoria` ante evidencia ambigua.
+La extracción usa `mappings/providers.yml` como manifiesto de estrategias y hosts permitidos. `StrategyRunner` ejecuta drivers en orden, mientras `BatchQualityGate` valida los metadatos nucleares sin convertir la ausencia de descripción, categoría, nivel o duración en motivo de descarte. Para pistas no canónicas, la resolución evalúa el título antes de keywords y usa una categoría estructurada como fallback; las etiquetas paraguas multitemáticas no clasifican por sí solas. La inferencia contextual evita que menciones genéricas como «condición física», «salud» o «medio ambiente» determinen una categoría. Si la evidencia explícita sigue siendo ambigua, conserva `Pendiente_Categoria`.
 
 ## 1. Arquitectura Semántica de Catalogación en Cursodex
 
@@ -123,20 +123,20 @@ Los códigos y etiquetas se transcriben de `mappings/vocab_map.yml`. Las corresp
 
 La implementación está en [`schemas/models.py`](../schemas/models.py), en `normalize_text_for_matching()`, `match_synonym_boundary()` y `resolve_category()`.
 
-1. **Fuentes analizadas:** el modelo reúne el `category_hint` proporcionado, las `keywords` limpias y el título limpio. La pista de categoría se incluye como texto de búsqueda. Si coincide exactamente (sin distinguir mayúsculas ni diacríticos) con una etiqueta `canonical`, esa etiqueta se devuelve directamente.
+1. **Fuentes analizadas:** si `category_hint` coincide exactamente (sin distinguir mayúsculas ni diacríticos) con una etiqueta `canonical`, esa etiqueta se devuelve directamente. Para pistas no canónicas, se prueban primero el título, después las `keywords` y finalmente la categoría estructurada como fallback; las etiquetas paraguas configuradas como no clasificables se omiten.
 2. **Normalización de sinónimos y texto:** `normalize_text_for_matching()` convierte a minúsculas, aplica Unicode NFKD y elimina caracteres combinantes (diacríticos). No traduce, no lematiza, no convierte sinónimos a conceptos y no elimina puntuación.
 3. **Fronteras léxicas:** `match_synonym_boundary()` busca el patrón normalizado con una frontera definida por la ausencia de letras ASCII `a-z` o dígitos `0-9` a ambos lados. Así evita que un sinónimo corto como `ia` coincida dentro de `historia`. Puntuación y espacios pueden servir como fronteras.
-4. **Especificidad:** se evalúan las coincidencias contra category hint, keywords y título. Entre coincidencias se conserva el sinónimo de mayor longitud tras normalización. Por eso `gestión del tiempo` vence a `gestión` cuando ambos aparecen. No hay análisis contextual más profundo que este criterio léxico.
-5. **Desempate:** si dos categorías producen patrones de igual longitud, gana la primera que aparece en `categories` de `vocab_map.yml`; el iterador solo reemplaza una coincidencia cuando la longitud es estrictamente mayor. El orden actual corresponde a `01`–`17` de la tabla maestra.
+4. **Especificidad:** dentro de cada fuente, prevalece el sinónimo de mayor longitud tras normalización. Por eso `gestión del tiempo` vence a `gestión` cuando ambos aparecen en el título.
+5. **Desempate:** si dos categorías producen patrones de igual longitud en la misma fuente, gana la primera que aparece en `categories` de `vocab_map.yml`; el orden actual corresponde a `01`–`17` de la tabla maestra.
 6. **Centinela:** si no hay coincidencia, el resultado es `Pendiente_Categoria`. El modelo lo incluye en `Course.category`, activa el motivo de revisión y lo conserva en `_cursodex_meta.category`. El exportador Omeka omite las propiedades RDF públicas `schema:about` y `dcterms:subject` hasta que exista una categoría curada.
 
 ### 3.1 Límites de la inferencia léxica
 
 - Una coincidencia indica que una cadena configurada aparece en el texto; no demuestra que esa sea la materia principal del curso.
-- Las keywords también intervienen: una etiqueta secundaria puede clasificar un curso si es la coincidencia más larga.
+- Las keywords también intervienen cuando el título no resuelve categoría; la inferencia contextual posterior usa slug y descripción con pesos menores.
 - La categoría canónica exacta recibida como `category_hint` tiene prioridad absoluta, aunque otras keywords sugieran otra disciplina.
-- Los sinónimos cortos y polisémicos (por ejemplo `art`, `c`, `r`, `it`, `business`, `office`, `services`) requieren revisión del contexto. Las fronteras evitan coincidencias dentro de palabras, no la ambigüedad entre palabras completas.
-- En los listados por categoría de la sección 4, los términos se presentan agrupados como español, inglés o técnico/internacional. Se muestran una sola vez cuando un mismo literal aparece duplicado en el YAML; la comparación de normalización descrita arriba determina su efecto.
+- Se retiraron los sinónimos aislados `it`, `c`, `r` y `go`; se conservan formas explícitas como `it support`, `c++`, `lenguaje r` y `golang`. Las fronteras evitan coincidencias dentro de palabras, pero no resuelven por sí solas la polisemia de expresiones completas.
+- En los listados por categoría de la sección 4, los términos siguen el orden del YAML y no se duplican dentro de una categoría.
 - Se conservan las grafías de configuración, incluso cuando una entrada no lleva tilde. No se deben corregir los literales de este inventario sin modificar y probar `vocab_map.yml`.
 
 ## 4. Desglose Detallado de las 17 Categorías Canónicas
@@ -164,13 +164,22 @@ Ciencia e ingeniería de datos, análisis y analítica, minería de datos, Big D
 - Cursos generales de matemáticas/estadística → `#09` cuando no exista una señal de analítica, ciencia de datos o IA.
 - Medio ambiente, agricultura y sostenibilidad → `#10`, aunque el curso use datos como herramienta.
 
-#### Sinónimos y disparadores léxicos configurados (`mappings/vocab_map.yml`)
+#### Sin?nimos y disparadores l?xicos configurados (`mappings/vocab_map.yml`)
 
-| Grupo | Literales |
-|---|---|
-| ES | `ciencia de datos`; `inteligencia artificial`; `ia`; `aprendizaje automatico`; `aprendizaje profundo`; `redes neuronales`; `mineria de datos`; `analisis de datos`; `analitica de datos`; `procesamiento de lenguaje natural`; `vision artificial`; `ia generativa`; `ingenieria de datos` |
-| EN | `data science`; `artificial intelligence`; `ai`; `machine learning`; `deep learning`; `neural networks`; `big data`; `data mining`; `data analysis`; `data analytics`; `business intelligence`; `nlp`; `natural language processing`; `computer vision`; `llm`; `generative ai`; `genai`; `data engineer`; `data engineering` |
-| Técnico / herramientas | `power bi`; `tableau`; `pandas`; `scikit-learn`; `tensorflow`; `pytorch` |
+| Literal | Literal | Literal | Literal |
+|---|---|---|---|
+| `ciencia de datos` | `data science` | `inteligencia artificial` | `artificial intelligence` |
+| `ia` | `ai` | `machine learning` | `aprendizaje automatico` |
+| `deep learning` | `aprendizaje profundo` | `redes neuronales` | `neural networks` |
+| `big data` | `mineria de datos` | `data mining` | `analisis de datos` |
+| `data analysis` | `data analytics` | `analitica de datos` | `business intelligence` |
+| `power bi` | `tableau` | `nlp` | `procesamiento de lenguaje natural` |
+| `natural language processing` | `vision artificial` | `computer vision` | `llm` |
+| `ia generativa` | `generative ai` | `genai` | `data engineer` |
+| `ingenieria de datos` | `data engineering` | `pandas` | `scikit-learn` |
+| `tensorflow` | `pytorch` | `copilot studio` | `microsoft copilot` |
+| `power virtual agents` | `agentes virtuales` | `chatbots` | `chatbot` |
+| `microsoft fabric` | `visualizacion de datos` |  |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -202,20 +211,39 @@ Redes, administración de sistemas, cloud computing, ciberseguridad, seguridad d
 - Gobierno o estrategia empresarial de servicios cloud sin tema técnico puede pertenecer a `#07`; evita clasificar por el nombre del producto sin revisar el objetivo del curso.
 - Sostenibilidad de centros de datos → `#10` solo cuando el objeto de estudio sea sostenibilidad/impacto ambiental, no la infraestructura en sí.
 
-#### Sinónimos y disparadores léxicos configurados (`mappings/vocab_map.yml`)
+#### Sin?nimos y disparadores l?xicos configurados (`mappings/vocab_map.yml`)
 
-| Grupo | Literales |
-|---|---|
-| ES | `ciberseguridad`; `seguridad informatica`; `computacion en la nube`; `redes`; `redes de computadoras`; `seguridad de redes`; `hacking etico`; `criptografia`; `administracion de sistemas`; `administracion de redes`; `internet de las cosas`; `migracion a azure`; `migracion a la nube`; `microservicios en la nube`; `arquitectura de microservicios en la nube`; `observabilidad cloud`; `solucionar problemas de aplicaciones en azure`; `aplicaciones en azure` |
-| EN | `cybersecurity`; `information security`; `cloud computing`; `networking`; `computer networks`; `network security`; `ethical hacking`; `cryptography`; `cloud migration`; `insider risk` |
-| Técnico / productos | `cloud`; `azure`; `aws`; `amazon web services`; `google cloud`; `gcp`; `cisco`; `ccna`; `ccnp`; `pentesting`; `soc`; `firewall`; `vpn`; `kubernetes`; `docker`; `devops`; `sysadmin`; `linux`; `iot`; `cisco packet tracer`; `packet tracer`; `purview`; `microsoft purview`; `azure monitor`; `application insights`; `entra`; `defender` |
+| Literal | Literal | Literal | Literal |
+|---|---|---|---|
+| `ciberseguridad` | `cybersecurity` | `seguridad informatica` | `information security` |
+| `cloud computing` | `computacion en la nube` | `cloud` | `azure` |
+| `aws` | `amazon web services` | `google cloud` | `gcp` |
+| `redes` | `networking` | `redes de computadoras` | `computer networks` |
+| `cisco` | `ccna` | `ccnp` | `seguridad de redes` |
+| `network security` | `hacking etico` | `ethical hacking` | `pentesting` |
+| `soc` | `criptografia` | `cryptography` | `firewall` |
+| `vpn` | `kubernetes` | `docker` | `devops` |
+| `sysadmin` | `administracion de sistemas` | `linux` | `administracion de redes` |
+| `iot` | `internet de las cosas` | `cisco packet tracer` | `packet tracer` |
+| `purview` | `microsoft purview` | `azure monitor` | `application insights` |
+| `migracion a azure` | `cloud migration` | `migracion a la nube` | `insider risk` |
+| `microservicios en la nube` | `arquitectura de microservicios en la nube` | `observabilidad cloud` | `solucionar problemas de aplicaciones en azure` |
+| `aplicaciones en azure` | `entra` | `defender` | `arquitectura en la nube` |
+| `cloud architecture` | `solution architect` | `solutions architect` | `arquitecto de soluciones` |
+| `windows server` | `hyper-v` | `virtualizacion` | `virtualization` |
+| `alta disponibilidad` | `high availability` | `internet information services` | `virtual machine` |
+| `maquinas virtuales` | `maquina virtual` | `security engineer` | `microsoft intune` |
+| `microsoft entra` | `microsoft defender` | `cyber security` | `cyber aptitude` |
+| `seguridad cibernetica` | `delitos ciberneticos` | `riesgos ciberneticos` | `privacidad digital` |
+| `comunicaciones inalambricas` | `radiofrecuencia` | `microondas` | `red 5g` |
+| `red 4.5g` | `administracion de servidores` |  |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
 - **Progresión sugerida:** fundamentos de redes/sistemas → administración cloud → seguridad/operaciones especializadas. No asumir que una certificación o nivel profesional es equivalente a `Avanzado` sin dato de origen.
 - **Adyacencias útiles:** `#03` para automatización y scripting; `#06` para fundamentos TIC; `#01` para infraestructura de IA; `#08` para automatización industrial/IoT si el curso relaciona ambos dominios.
 - **Evitar:** agrupar por las palabras `services` o `environment` sin el contexto técnico; no usar `#10` por la mera aparición de *environment*.
-- Las señales `data analytics` clasifican como `#01`; en una ficha de observabilidad de Azure, patrones de contenido más específicos como `azure monitor`, `application insights` o `aplicaciones en azure` prevalecen globalmente. Una señal de rol como `analytics` solo se usa como respaldo si título, materias y productos no clasifican.
+- En una ficha de observabilidad Azure, un título específico como `Azure Monitor` prevalece sobre keywords como `data analytics`; así, el foco técnico permanece en `#02`. Una señal de rol como `analytics` solo se usa como respaldo si título, materias y productos no clasifican.
 
 ### 03. Programación y Desarrollo de Software
 
@@ -238,13 +266,32 @@ Programación, ingeniería y desarrollo de software, desarrollo web/backend/fron
 - Alfabetización digital y uso de aplicaciones de oficina → `#05`; conceptos generales de TIC → `#06`.
 - `web services`, `cloud services`, `Azure services` y `microservicios` no son servicios turísticos; los dos últimos son indicios de software/cloud, según el contenido.
 
-#### Sinónimos y disparadores léxicos configurados (`mappings/vocab_map.yml`)
+#### Sin?nimos y disparadores l?xicos configurados (`mappings/vocab_map.yml`)
 
-| Grupo | Literales |
-|---|---|
-| ES | `programacion`; `desarrollo de software`; `desarrollo web`; `desarrollo backend`; `desarrollo frontend`; `desarrollo movil`; `desarrollo full stack`; `algoritmos`; `estructuras de datos`; `arquitectura de software`; `ingenieria de software` |
-| EN | `programming`; `software development`; `web development`; `backend development`; `frontend development`; `mobile development`; `algorithms`; `data structures`; `software engineering` |
-| Técnico / lenguajes | `fullstack`; `python`; `javascript`; `typescript`; `java`; `c#`; `c++`; `c`; `php`; `ruby`; `rust`; `golang`; `go`; `swift`; `kotlin`; `f#`; `fsharp`; `f sharp`; `dotnet`; `r`; `sql`; `html`; `css`; `react`; `angular`; `vue`; `node.js`; `nodejs`; `django`; `flask`; `spring boot`; `git`; `github`; `apis`; `api rest`; `graphql` |
+| Literal | Literal | Literal | Literal |
+|---|---|---|---|
+| `programacion` | `programming` | `desarrollo de software` | `software development` |
+| `desarrollo web` | `web development` | `desarrollo backend` | `backend development` |
+| `desarrollo frontend` | `frontend development` | `desarrollo movil` | `mobile development` |
+| `desarrollo full stack` | `fullstack` | `python` | `javascript` |
+| `typescript` | `java` | `c#` | `c++` |
+| `lenguaje c` | `programacion en c` | `c programming` | `php` |
+| `ruby` | `rust` | `golang` | `lenguaje go` |
+| `go programming` | `swift` | `kotlin` | `f#` |
+| `fsharp` | `f sharp` | `dotnet` | `lenguaje r` |
+| `r programming` | `rstudio` | `sql` | `html` |
+| `css` | `react` | `angular` | `vue` |
+| `node.js` | `nodejs` | `django` | `flask` |
+| `spring boot` | `git` | `github` | `algoritmos` |
+| `algorithms` | `estructuras de datos` | `data structures` | `arquitectura de software` |
+| `software engineering` | `ingenieria de software` | `apis` | `api rest` |
+| `graphql` | `visual studio code` | `vs code` | `remote development` |
+| `desarrollo remoto` | `pwabuilder` | `progressive web apps` | `aplicaciones web progresivas` |
+| `herencia y polimorfismo` | `inheritance and polymorphism` | `custom app development` | `app development` |
+| `desarrollo de aplicaciones` | `simple coding` | `control de versiones` | `preprocesadores` |
+| `postprocesadores` | `pruebas de software` | `software testing` | `administrador de bases de datos` |
+| `bases de datos` | `desarrollador front-end` | `desarrollador back-end` | `programacion orientada a objetos` |
+| `software architecture` | `arquitectura de microservicios` |  |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -273,13 +320,18 @@ Marketing digital, comercio electrónico, posicionamiento, publicidad en platafo
 - La etiqueta `hubspot` está configurada como disparador de marketing por su función temática, no como proveedor activo.
 - No confundir `analitica web` con analítica/ciencia de datos general (`#01`); gana el patrón más largo coincidente.
 
-#### Sinónimos y disparadores léxicos configurados (`mappings/vocab_map.yml`)
+#### Sin?nimos y disparadores l?xicos configurados (`mappings/vocab_map.yml`)
 
-| Grupo | Literales |
-|---|---|
-| ES | `marketing digital`; `comercio electronico`; `posicionamiento web`; `marketing de contenidos`; `redes sociales`; `analitica web`; `ventas digitales`; `publicidad digital` |
-| EN | `digital marketing`; `inbound marketing`; `content marketing`; `social media marketing`; `email marketing`; `growth hacking` |
-| Técnico / plataformas | `ecommerce`; `e-commerce`; `seo`; `sem`; `google ads`; `meta ads`; `facebook ads`; `google analytics`; `copywriting`; `crm`; `hubspot` |
+| Literal | Literal | Literal | Literal |
+|---|---|---|---|
+| `marketing digital` | `digital marketing` | `comercio electronico` | `ecommerce` |
+| `e-commerce` | `seo` | `sem` | `posicionamiento web` |
+| `inbound marketing` | `content marketing` | `marketing de contenidos` | `redes sociales` |
+| `social media marketing` | `email marketing` | `growth hacking` | `google ads` |
+| `meta ads` | `facebook ads` | `analitica web` | `google analytics` |
+| `copywriting` | `crm` | `hubspot` | `ventas digitales` |
+| `publicidad digital` | `marketing estrategico` | `mkt estrategica` | `marketing sales` |
+| `comercio digital` | `redes sociales para negocios` |  |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -308,13 +360,23 @@ Alfabetización digital, uso básico y productivo de Internet, ofimática, hojas
 - Administración técnica de sistemas o ciberseguridad → `#02`.
 - El literal `productividad personal` aparece tanto aquí como en `#16`; al tener igual longitud, gana `#05` por aparecer antes en el YAML. `personal productivity` (inglés) está configurado en `#16`.
 
-#### Sinónimos y disparadores léxicos configurados (`mappings/vocab_map.yml`)
+#### Sin?nimos y disparadores l?xicos configurados (`mappings/vocab_map.yml`)
 
-| Grupo | Literales |
-|---|---|
-| ES | `competencias digitales`; `alfabetizacion digital`; `ofimatica`; `hojas de calculo`; `productividad personal`; `mecanografia`; `computacion basica`; `uso de internet`; `herramientas colaborativas` |
-| EN | `digital skills`; `digital literacy`; `spreadsheets` |
-| Técnico / aplicaciones | `office`; `microsoft office`; `microsoft 365`; `excel`; `word`; `powerpoint`; `google sheets`; `google docs`; `google workspace`; `zoom`; `teams`; `power platform`; `power apps` |
+| Literal | Literal | Literal | Literal |
+|---|---|---|---|
+| `competencias digitales` | `digital skills` | `alfabetizacion digital` | `digital literacy` |
+| `ofimatica` | `office` | `microsoft office` | `microsoft 365` |
+| `excel` | `word` | `powerpoint` | `hojas de calculo` |
+| `spreadsheets` | `google sheets` | `google docs` | `google workspace` |
+| `productividad personal` | `mecanografia` | `computacion basica` | `uso de internet` |
+| `herramientas colaborativas` | `zoom` | `teams` | `power platform` |
+| `power apps` | `capacitacion digital` | `responsabilidad digital` | `huella digital` |
+| `ciudadania digital` | `tramites por internet` | `banca digital` | `correo electronico` |
+| `almacenamiento digital` | `busqueda de informacion` | `netiqueta` | `trabajo remoto` |
+| `hybrid working` | `gweithio hybrid` | `digital transformation` | `trawsnewid digidol` |
+| `presenting information` | `accessibility fundamentals` | `aspectos basicos de la accesibilidad` | `gaming accessibility` |
+| `accesibilidad en los juegos` | `m365` | `power automate` | `asistentes virtuales` |
+| `dispositivos moviles` | `ser digital` | `digitalizate` | `desarrollo multimedia` |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -346,13 +408,25 @@ Fundamentos de informática, computación, tecnologías de información, sistema
 - No usar esta categoría solo porque el curso se imparta mediante tecnología; debe tratar de TIC como materia.
 - `IT`, `tic`, `technology` e `informatica` son disparadores cortos o amplios: revisar siempre el texto completo y el orden de especificidad.
 
-#### Sinónimos y disparadores léxicos configurados (`mappings/vocab_map.yml`)
+#### Sin?nimos y disparadores l?xicos configurados (`mappings/vocab_map.yml`)
 
-| Grupo | Literales |
-|---|---|
-| ES | `tecnologias de la informacion`; `tic`; `informatica`; `ciencias de la computacion`; `computacion`; `tecnologia`; `sistemas de informacion`; `telecomunicaciones`; `windows 11`; `windows 11 pro`; `windows 10`; `sistema operativo`; `sistemas operativos`; `administracion de dispositivos`; `gestion de dispositivos`; `administracion de sistemas`; `soporte tecnico` |
-| EN | `information technology`; `it`; `computer science`; `technology`; `telecommunications`; `operating system`; `operating systems`; `linux desktop`; `help desk`; `it support`; `device management`; `endpoint management`; `modern desktop` |
-| Técnico / productos | `macos`; `intune`; `microsoft intune` |
+| Literal | Literal | Literal | Literal |
+|---|---|---|---|
+| `tecnologias de la informacion` | `information technology` | `tic` | `informatica` |
+| `computer science` | `ciencias de la computacion` | `computacion` | `tecnologia` |
+| `technology` | `sistemas de informacion` | `telecomunicaciones` | `telecommunications` |
+| `windows 11` | `windows 11 pro` | `windows 10` | `sistema operativo` |
+| `sistemas operativos` | `operating system` | `operating systems` | `linux desktop` |
+| `macos` | `intune` | `microsoft intune` | `administracion de dispositivos` |
+| `gestion de dispositivos` | `administracion de sistemas` | `soporte tecnico` | `soporte ti` |
+| `infraestructura ti` | `help desk` | `it support` | `device management` |
+| `endpoint management` | `modern desktop` | `digital & computing` | `digital computing` |
+| `computer systems` | `sistemas computacionales` | `fundamentos de computadores` | `introduction to computers` |
+| `data and processes in computing` | `digital communications` | `internet of everything` | `systems thinking` |
+| `systems diagramming` | `systems approach` | `sistemas multimedia` | `realidad mixta` |
+| `mixed reality` | `realidad virtual` | `realidad aumentada` | `hololens` |
+| `blockchain` | `usabilidad` | `reparacion de celulares` | `reparacion de computadoras` |
+| `dispositivos electronicos` |  |  |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -381,13 +455,30 @@ Administración, gestión empresarial, emprendimiento, finanzas, contabilidad, e
 - Atención al cliente operativa, servicio al huésped o comedor → `#17`; administración de la función comercial → permanece en `#07`.
 - `financial services` no es un disparador de servicios hosteleros: tampoco aparece como sinónimo configurado. No inferir `#17` por la palabra inglesa *services*.
 
-#### Sinónimos y disparadores léxicos configurados (`mappings/vocab_map.yml`)
+#### Sin?nimos y disparadores l?xicos configurados (`mappings/vocab_map.yml`)
 
-| Grupo | Literales |
-|---|---|
-| ES | `administracion`; `gestion empresarial`; `gestion`; `emprendimiento`; `finanzas`; `contabilidad`; `economia`; `derecho`; `leyes`; `recursos humanos`; `liderazgo`; `negocios`; `comercio`; `gestion de proyectos`; `ventas`; `atencion al cliente` |
-| EN | `business`; `business administration`; `microsoft 365 business`; `management`; `entrepreneurship`; `finance`; `accounting`; `economics`; `law`; `legal`; `human resources`; `leadership`; `project management`; `customer service` |
-| Técnico / metodologías | `pmp`; `scrum`; `agile` |
+| Literal | Literal | Literal | Literal |
+|---|---|---|---|
+| `administracion` | `gestion empresarial` | `business` | `business administration` |
+| `microsoft 365 business` | `management` | `gestion` | `emprendimiento` |
+| `entrepreneurship` | `finanzas` | `finance` | `contabilidad` |
+| `accounting` | `economia` | `economics` | `derecho` |
+| `leyes` | `law` | `legal` | `recursos humanos` |
+| `human resources` | `liderazgo` | `leadership` | `negocios` |
+| `comercio` | `gestion de proyectos` | `project management` | `pmp` |
+| `scrum` | `agile` | `ventas` | `atencion al cliente` |
+| `cajero de banco` | `cajero comercial` | `servicio al cliente` | `atencion telefonica` |
+| `representante telefonico` | `ejecutivo de atencion telefonica` | `cobranza` | `vendedor` |
+| `estrategia de ventas` | `comercializacion` | `micromenudeo` | `compras y pagos` |
+| `control de inventarios` | `almacenista` | `cadena de suministro` | `logistica` |
+| `autoempleo` | `propuesta de valor` | `investigacion empresarial` | `innovacion empresarial` |
+| `fortaleza organizacional` | `mejora de procesos` | `estandares de calidad` | `diseno de indicadores` |
+| `mercados financieros` | `asesor financiero` | `auxiliar contable` | `tarjetas de credito` |
+| `plan de exportacion` | `exportacion` | `microeconomia` | `cultura economica` |
+| `reclutamiento` | `contratacion` | `elaboracion de cv` | `estructura de un cv` |
+| `entrevista de trabajo` | `entrevistas de trabajo` | `informes ejecutivos` | `juntas de trabajo` |
+| `dynamics 365` | `functional consultant` | `legislacion sanitaria` | `customer service` |
+| `autoempleate` |  |  |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -416,12 +507,29 @@ Ingeniería mecánica, eléctrica, electrónica, civil, industrial y química; r
 - Agricultura, silvicultura, pesca y veterinaria → `#10`, no ingeniería, salvo que el curso trate específicamente ingeniería industrial aplicada.
 - Diseño gráfico, artes visuales y humanidades → `#13`.
 
-#### Sinónimos y disparadores léxicos configurados (`mappings/vocab_map.yml`)
+#### Sin?nimos y disparadores l?xicos configurados (`mappings/vocab_map.yml`)
 
-| Grupo | Literales |
-|---|---|
-| ES | `ingenieria`; `ingenieria mecanica`; `ingenieria electrica`; `ingenieria electronica`; `ingenieria civil`; `ingenieria industrial`; `ingenieria quimica`; `robotica`; `automatizacion`; `electronica`; `mecatronica`; `arquitectura`; `construccion`; `diseno industrial`; `fabricacion`; `manufactura`; `electricidad` |
-| EN | `engineering`; `robotics`; `automation`; `architecture`; `construction` |
+| Literal | Literal | Literal | Literal |
+|---|---|---|---|
+| `ingenieria` | `engineering` | `ingenieria mecanica` | `ingenieria electrica` |
+| `ingenieria electronica` | `ingenieria civil` | `ingenieria industrial` | `ingenieria quimica` |
+| `robotica` | `robotics` | `automatizacion` | `automation` |
+| `electronica` | `mecatronica` | `arquitectura` | `architecture` |
+| `construccion` | `construction` | `diseno industrial` | `fabricacion` |
+| `manufactura` | `electricidad` | `industria` | `electricista` |
+| `instalaciones electricas` | `soldador` | `soldadura` | `plomero` |
+| `plomeria` | `fontanero` | `fontaneria` | `carpintero` |
+| `carpinteria` | `albanil` | `albanileria` | `herrero` |
+| `herreria` | `balconero` | `forjador` | `pintor de brocha` |
+| `cimentacion` | `autoconstruccion` | `topografo` | `topografia` |
+| `mantenimiento industrial` | `seguridad industrial` | `trabajos en alturas` | `equipo de proteccion personal` |
+| `senalizacion de tuberias` | `refrigeracion` | `aire acondicionado` | `calentadores solares` |
+| `calentador solar` | `paneles solares` | `instalador de paneles` | `fibra optica` |
+| `instalador de fibra` | `mecanico automotriz` | `mecanico de motocicletas` | `mecanico de bicicletas` |
+| `tecnico minero` | `mineria` | `circuitos impresos` | `arneses electricos` |
+| `materiales compuestos` | `recubrimientos` | `impresion 3d` | `impresoras 3d` |
+| `modelado 3d` | `modelos 3d` | `desmote de algodon` | `montacarguista` |
+| `montacargas` | `manejo manual de cargas` |  |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -450,12 +558,18 @@ Matemáticas, cálculo, álgebra, geometría, probabilidad, estadística, físic
 - Matemáticas o estadística como herramienta dentro de otra disciplina pueden conservarse en `keywords` mientras la categoría principal refleje el objetivo del curso.
 - Salud y ciencias clínicas → `#11`.
 
-#### Sinónimos y disparadores léxicos configurados (`mappings/vocab_map.yml`)
+#### Sin?nimos y disparadores l?xicos configurados (`mappings/vocab_map.yml`)
 
-| Grupo | Literales |
-|---|---|
-| ES | `matematicas`; `estadistica`; `fisica`; `quimica`; `biologia`; `geologia`; `astronomia`; `calculo`; `algebra`; `geometria`; `probabilidad` |
-| EN | `mathematics`; `math`; `statistics`; `physics`; `chemistry`; `biology`; `geology`; `astronomy` |
+| Literal | Literal | Literal | Literal |
+|---|---|---|---|
+| `matematicas` | `mathematics` | `math` | `estadistica` |
+| `statistics` | `fisica` | `physics` | `quimica` |
+| `chemistry` | `biologia` | `biology` | `geologia` |
+| `geology` | `astronomia` | `astronomy` | `calculo` |
+| `algebra` | `geometria` | `probabilidad` | `ciencias naturales` |
+| `ciencias fisicas` | `fisica cuantica` | `introduccion a la fisica` | `introduction to physics` |
+| `genomica` | `biotecnologia` | `circulos matematicos` | `teoria de numeros` |
+| `metagenomics` |  |  |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -484,12 +598,31 @@ Sostenibilidad y desarrollo sostenible; cambio climático, ecología, biodiversi
 - Ciencias naturales generales → `#09`; un curso de biología ambiental o ecología con disparadores específicos se enruta aquí por el patrón más largo/temático.
 - La categoría agrupa campos CINE-F `08` y `052` para fines de catálogo; no implica que agricultura y cambio climático sean equivalentes.
 
-#### Sinónimos y disparadores léxicos configurados (`mappings/vocab_map.yml`)
+#### Sin?nimos y disparadores l?xicos configurados (`mappings/vocab_map.yml`)
 
-| Grupo | Literales |
-|---|---|
-| ES | `sostenibilidad`; `desarrollo sostenible`; `cambio climático`; `ecología`; `biodiversidad`; `medio ambiente`; `medio ambiente y sostenibilidad`; `ciencias ambientales`; `gestion del agua`; `recursos hidricos`; `gestion de residuos`; `residuos`; `reciclaje`; `economía circular`; `energías renovables`; `energía renovable`; `energías limpias`; `agricultura`; `agroalimentación`; `agroalimentaria`; `agropecuario`; `agropecuaria`; `silvicultura`; `pesca`; `veterinaria`; `huertos`; `huerto`; `horticultura`; `permacultura`; `agroecología` |
-| EN | `sustainable development`; `sustainability`; `climate change`; `ecology`; `biodiversity`; `environmental science`; `environmental studies`; `nature & environment`; `nature and environment`; `water management`; `water resources`; `waste management`; `recycling`; `circular economy`; `renewable energy`; `clean energy`; `agriculture`; `farming`; `forestry`; `fishing`; `veterinary`; `horticulture`; `permaculture`; `agroecology` |
+| Literal | Literal | Literal | Literal |
+|---|---|---|---|
+| `sostenibilidad` | `sustainable development` | `sustainability` | `desarrollo sostenible` |
+| `cambio climático` | `climate change` | `ecología` | `ecology` |
+| `biodiversidad` | `biodiversity` | `medio ambiente` | `medio ambiente y sostenibilidad` |
+| `ciencias ambientales` | `environmental science` | `environmental studies` | `nature & environment` |
+| `nature and environment` | `gestion del agua` | `water management` | `recursos hidricos` |
+| `water resources` | `gestion de residuos` | `waste management` | `residuos` |
+| `reciclaje` | `recycling` | `economía circular` | `circular economy` |
+| `energías renovables` | `energía renovable` | `renewable energy` | `clean energy` |
+| `energías limpias` | `agricultura` | `agriculture` | `farming` |
+| `agroalimentación` | `agroalimentaria` | `agropecuario` | `agropecuaria` |
+| `silvicultura` | `forestry` | `fishing` | `pesca` |
+| `veterinary` | `veterinaria` | `huertos` | `huerto` |
+| `horticulture` | `horticultura` | `permacultura` | `permaculture` |
+| `agroecología` | `agroecology` | `cultivos energeticos` | `productor de biomasa` |
+| `biomasa` | `composta` | `siembra y riego` | `germinado` |
+| `germinados` | `apicultor` | `apicultura` | `granjero` |
+| `jardinero` | `jardineria` | `controlador de plagas` | `control de plagas` |
+| `potabilizacion` | `agua residual` | `aguas residuales` | `ahorro de agua` |
+| `cuerpos de agua` | `calidad del aire` | `agentes contaminantes` | `hidroelectrica` |
+| `frutas y verduras` | `productos vegetales` | `huerto urbano` | `huertos urbanos` |
+| `sustentabilidad` | `energia` | `mario molina premio nobel` |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -518,12 +651,25 @@ Salud, medicina, enfermería, farmacia, nutrición, dietética, psicología, sal
 - Seguridad e higiene laboral / prevención de riesgos laborales → `#17` por el anclaje de servicios de higiene/seguridad configurado en CINE-F `102`.
 - Veterinaria → `#10`, conforme al campo CINE-F `08` asignado por el proyecto.
 
-#### Sinónimos y disparadores léxicos configurados (`mappings/vocab_map.yml`)
+#### Sin?nimos y disparadores l?xicos configurados (`mappings/vocab_map.yml`)
 
-| Grupo | Literales |
-|---|---|
-| ES | `salud`; `medicina`; `enfermeria`; `farmacia`; `nutricion`; `dietetica`; `psicologia`; `salud mental`; `fisioterapia`; `primeros auxilios`; `epidemiologia`; `salud publica`; `odontologia`; `bienestar` |
-| EN | `health`; `medicine`; `nursing`; `pharmacy`; `nutrition`; `psychology`; `mental health`; `first aid`; `public health`; `wellness` |
+| Literal | Literal | Literal | Literal |
+|---|---|---|---|
+| `salud` | `health` | `medicina` | `medicine` |
+| `enfermeria` | `nursing` | `farmacia` | `pharmacy` |
+| `nutricion` | `nutrition` | `dietetica` | `psicologia` |
+| `psychology` | `salud mental` | `mental health` | `fisioterapia` |
+| `primeros auxilios` | `first aid` | `epidemiologia` | `salud publica` |
+| `public health` | `odontologia` | `bienestar` | `wellness` |
+| `diabetes` | `hipertension` | `insuficiencia renal` | `enfermedad renal` |
+| `epilepsia` | `cuidados paliativos` | `estimulacion cognitiva` | `autismo` |
+| `sindrome de down` | `dislexia` | `depresion` | `ansiedad` |
+| `prevencion de adicciones` | `adicciones` | `vih` | `colitis` |
+| `gastritis` | `alimentacion saludable` | `lactancia materna` | `embarazo` |
+| `primer respondiente` | `cruz roja` | `donacion de organos` | `trasplante de organos` |
+| `tecnicas quirurgicas` | `mis medicinas` | `cuidador de personas` | `higiene personal` |
+| `relajacion corporal` | `prevencion de accidentes` | `enfermedades` | `cuidado social` |
+| `donacion y trasplante de organos` |  |  |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -551,12 +697,21 @@ Educación, pedagogía, didáctica, docencia, formación docente, e-learning, te
 - Aprender ofimática o herramientas digitales como estudiante → `#05`; formación docente en el uso pedagógico de tecnología → `#12` si ese es el objetivo explícito.
 - Curso sobre una materia (por ejemplo programación) impartido en línea no es automáticamente educación/pedagogía; clasificar por contenido, no por modalidad.
 
-#### Sinónimos y disparadores léxicos configurados (`mappings/vocab_map.yml`)
+#### Sin?nimos y disparadores l?xicos configurados (`mappings/vocab_map.yml`)
 
-| Grupo | Literales |
-|---|---|
-| ES | `educacion`; `pedagogia`; `didactica`; `docencia`; `formacion docente`; `tecnologia educativa`; `evaluacion educativa`; `orientacion educativa`; `educacion infantil`; `educacion primaria`; `educacion secundaria` |
-| EN / técnico | `education`; `pedagogy`; `teaching`; `elearning`; `e-learning`; `edtech` |
+| Literal | Literal | Literal | Literal |
+|---|---|---|---|
+| `educacion` | `education` | `pedagogia` | `pedagogy` |
+| `didactica` | `docencia` | `teaching` | `formacion docente` |
+| `elearning` | `e-learning` | `tecnologia educativa` | `edtech` |
+| `evaluacion educativa` | `orientacion educativa` | `educacion infantil` | `educacion primaria` |
+| `educacion secundaria` | `primera infancia` | `desarrollo infantil` | `desarrollo cerebral` |
+| `crecer juntos` | `docentes` | `educador` | `innovar en el aula` |
+| `contextos educativos` | `estrategias pedagogicas` | `psicopedagogico` | `aprendizaje basado en proyectos` |
+| `aprendizaje basado en problemas` | `aprendizajes fundamentales` | `facilitador de grupos` | `comprension lectora` |
+| `prueba pisa` | `ensena con stem` | `ciencia y los ninos` | `k-12 educator` |
+| `higher ed educator` | `school leader` | `teach access` | `lengua de senas` |
+| `docentes vintage` | `maestro innovador` | `que es aprender` |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -585,13 +740,26 @@ Artes visuales y escénicas, historia, filosofía, filología, lingüística, li
 - La traducción y la interpretación aparecen como disparadores configurados en `#15`; si el curso trata teoría, historia o análisis lingüístico/literario, revisar manualmente el resultado.
 - Ciencias sociales, periodismo e información → `#14`; diseño industrial → `#08`.
 
-#### Sinónimos y disparadores léxicos configurados (`mappings/vocab_map.yml`)
+#### Sin?nimos y disparadores l?xicos configurados (`mappings/vocab_map.yml`)
 
-| Grupo | Literales |
-|---|---|
-| ES | `arte`; `artes visuales`; `historia`; `filosofia`; `filología`; `lingüística`; `literatura`; `crítica literaria`; `estudios literarios`; `musica`; `diseno grafico`; `fotografia`; `cine`; `animacion`; `artes escenicas`; `teatro`; `danza`; `patrimonio`; `arqueologia`; `religion`; `teologia`; `escritura creativa`; `humanidades digitales`; `estudios clásicos`; `dibujo`; `pintura` |
-| EN | `art`; `history`; `philosophy`; `philology`; `linguistics`; `literature`; `literary criticism`; `literary studies`; `music`; `graphic design`; `photography`; `creative writing`; `digital humanities`; `classical studies` |
-| Técnico / internacional | `audiovisual` |
+| Literal | Literal | Literal | Literal |
+|---|---|---|---|
+| `arte` | `art` | `artes visuales` | `historia` |
+| `history` | `filosofia` | `philosophy` | `filología` |
+| `philology` | `lingüística` | `linguistics` | `literatura` |
+| `literature` | `crítica literaria` | `literary criticism` | `estudios literarios` |
+| `literary studies` | `musica` | `music` | `diseno grafico` |
+| `graphic design` | `fotografia` | `photography` | `cine` |
+| `audiovisual` | `animacion` | `artes escenicas` | `teatro` |
+| `danza` | `patrimonio` | `arqueologia` | `religion` |
+| `teologia` | `escritura creativa` | `creative writing` | `humanidades digitales` |
+| `digital humanities` | `estudios clásicos` | `classical studies` | `dibujo` |
+| `pintura` | `segundo imperio` | `porfirio diaz` | `verdad historica` |
+| `ficcion literaria` | `mitologia` | `cultura hindu` | `cultura urbana` |
+| `ecos musicales` | `teatralidades` | `novela` | `amor por la lectura` |
+| `escritura expresiva` | `escritura reflexiva` | `ortografia y redaccion` | `museo soumaya` |
+| `contar historias` | `imagen y lenguaje visual` | `diseno de interiores` | `inclusive design` |
+| `diseno inclusivo` | `pensamiento creativo` |  |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -619,12 +787,20 @@ Ciencias sociales, sociología, ciencia política, relaciones internacionales, a
 - Comunicación interpersonal, hablar en público o pensamiento crítico como habilidades transversales → `#16`; periodismo y sistemas de información pública → `#14`.
 - Sistemas de información empresariales o telecomunicaciones → `#06` si son TIC como materia.
 
-#### Sinónimos y disparadores léxicos configurados (`mappings/vocab_map.yml`)
+#### Sin?nimos y disparadores l?xicos configurados (`mappings/vocab_map.yml`)
 
-| Grupo | Literales |
-|---|---|
-| ES | `ciencias sociales`; `sociologia`; `ciencias politicas`; `politica`; `relaciones internacionales`; `antropologia`; `periodismo`; `comunicacion`; `medios de comunicacion`; `biblioteconomia`; `documentacion`; `archivistica`; `geografia` |
-| EN | `social sciences`; `sociology`; `political science`; `international relations`; `anthropology`; `journalism`; `communication`; `geography` |
+| Literal | Literal | Literal | Literal |
+|---|---|---|---|
+| `ciencias sociales` | `social sciences` | `sociologia` | `sociology` |
+| `ciencias politicas` | `political science` | `politica` | `relaciones internacionales` |
+| `international relations` | `antropologia` | `anthropology` | `periodismo` |
+| `journalism` | `comunicacion` | `communication` | `medios de comunicacion` |
+| `biblioteconomia` | `documentacion` | `archivistica` | `geografia` |
+| `geography` | `civismo` | `cultura civica` | `constructor de paz` |
+| `cultura de paz` | `prevencion de la violencia` | `prevengo la violencia` | `derechos humanos` |
+| `derechos de las ninas` | `gobernanza` | `participacion ciudadana` | `inclusion social` |
+| `discapacidad intelectual` | `sociedad global` | `voz para medios` | `videoblog` |
+| `citas y referencias bibliograficas` | `political and social change` |  |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -653,12 +829,26 @@ Aprendizaje y adquisición de lenguas extranjeras, vocabulario y gramática prá
 - El nombre de la lengua del contenido (`inLanguage`) no basta para clasificar el curso aquí.
 - No confundir un curso de idioma con educación de idiomas para docentes (`#12`) cuando el objetivo sea la metodología de enseñanza.
 
-#### Sinónimos y disparadores léxicos configurados (`mappings/vocab_map.yml`)
+#### Sin?nimos y disparadores l?xicos configurados (`mappings/vocab_map.yml`)
 
-| Grupo | Literales |
-|---|---|
-| ES | `idiomas`; `aprendizaje de idiomas`; `aprendizaje de lenguas`; `aprendizaje de lenguas extranjeras`; `lengua extranjera`; `lenguas extranjeras`; `aprendizaje del inglés`; `aprendizaje del francés`; `aprendizaje del alemán`; `aprendizaje del español`; `francés como lengua extranjera`; `alemán como lengua extranjera`; `español como lengua extranjera`; `vocabulario en ingles`; `vocabulario l2`; `gramática inglesa`; `gramática l2`; `gramática francesa`; `gramática alemana`; `practica de conversacion`; `pronunciacion inglesa`; `ingles`; `espanol`; `frances`; `aleman`; `italiano`; `portugues`; `chino`; `japones`; `traduccion`; `interpretacion`; `gramatica`; `vocabulario`; `pronunciacion` |
-| EN | `languages`; `language learning`; `language acquisition`; `foreign language acquisition`; `second language acquisition`; `foreign language learning`; `foreign languages`; `english language learning`; `learning english`; `learning french`; `learning german`; `learning spanish`; `english vocabulary`; `l2 vocabulary`; `english grammar`; `l2 grammar`; `language practice`; `english pronunciation`; `english`; `spanish`; `french`; `german`; `italian`; `portuguese`; `chinese`; `japanese`; `translation` |
+| Literal | Literal | Literal | Literal |
+|---|---|---|---|
+| `idiomas` | `languages` | `aprendizaje de idiomas` | `language learning` |
+| `aprendizaje de lenguas` | `aprendizaje de lenguas extranjeras` | `language acquisition` | `foreign language acquisition` |
+| `second language acquisition` | `foreign language learning` | `lengua extranjera` | `lenguas extranjeras` |
+| `foreign languages` | `english language learning` | `learning english` | `learning french` |
+| `learning german` | `learning spanish` | `aprendizaje del inglés` | `aprendizaje del francés` |
+| `aprendizaje del alemán` | `aprendizaje del español` | `francés como lengua extranjera` | `alemán como lengua extranjera` |
+| `español como lengua extranjera` | `vocabulario en ingles` | `english vocabulary` | `l2 vocabulary` |
+| `vocabulario l2` | `gramática inglesa` | `english grammar` | `l2 grammar` |
+| `gramática l2` | `gramática francesa` | `gramática alemana` | `practica de conversacion` |
+| `language practice` | `pronunciacion inglesa` | `english pronunciation` | `ingles` |
+| `english` | `espanol` | `spanish` | `frances` |
+| `french` | `aleman` | `german` | `italiano` |
+| `italian` | `portugues` | `portuguese` | `chino` |
+| `chinese` | `japones` | `japanese` | `traduccion` |
+| `translation` | `interpretacion` | `gramatica` | `vocabulario` |
+| `pronunciacion` |  |  |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -687,13 +877,26 @@ Desarrollo y productividad personal, gestión del tiempo, liderazgo personal, in
 - El literal español `productividad personal` aparece en `#05` y `#16`, con igual longitud; por el orden YAML gana `#05`. `personal productivity` está configurado en `#16`.
 - `liderazgo`/`leadership` genéricos aparecen en `#07`; `liderazgo personal`/`personal leadership` son disparadores más específicos de esta categoría.
 
-#### Sinónimos y disparadores léxicos configurados (`mappings/vocab_map.yml`)
+#### Sin?nimos y disparadores l?xicos configurados (`mappings/vocab_map.yml`)
 
-| Grupo | Literales |
-|---|---|
-| ES | `desarrollo personal`; `autoayuda`; `productividad personal`; `gestion del tiempo`; `liderazgo personal`; `inteligencia emocional`; `habilidades blandas`; `comunicacion interpersonal`; `oratoria`; `pensamiento critico`; `tecnicas de estudio`; `aprendizaje autonomo`; `empleabilidad`; `busqueda de empleo`; `deportes` |
-| EN | `personal development`; `personal productivity`; `time management`; `personal leadership`; `emotional intelligence`; `soft skills`; `interpersonal communication`; `public speaking`; `critical thinking`; `study skills`; `self-directed learning`; `employability`; `job search`; `sports`; `fitness` |
-| Técnico / internacional | `coaching`; `curriculum vitae` |
+| Literal | Literal | Literal | Literal |
+|---|---|---|---|
+| `desarrollo personal` | `personal development` | `autoayuda` | `coaching` |
+| `productividad personal` | `personal productivity` | `gestion del tiempo` | `time management` |
+| `liderazgo personal` | `personal leadership` | `inteligencia emocional` | `emotional intelligence` |
+| `soft skills` | `habilidades blandas` | `comunicacion interpersonal` | `interpersonal communication` |
+| `oratoria` | `public speaking` | `pensamiento critico` | `critical thinking` |
+| `tecnicas de estudio` | `study skills` | `aprendizaje autonomo` | `self-directed learning` |
+| `empleabilidad` | `employability` | `curriculum vitae` | `busqueda de empleo` |
+| `job search` | `deportes` | `sports` | `fitness` |
+| `professional skills` | `habilidades de negociacion` | `habilidades de presentacion` | `hablar para transmitir` |
+| `toma de decisiones` | `decisiones complejas` | `manejo de conflictos` | `resolucion de conflictos` |
+| `manejo de crisis` | `autogestion` | `autoestima` | `resiliencia` |
+| `empatia` | `competencias socioemocionales` | `valores humanos` | `juego limpio` |
+| `trabajo en equipo` | `disciplina en el trabajo` | `retroalimentacion en el trabajo` | `actitud de servicio` |
+| `practicas de cortesia` | `crecimiento integral` | `equilibrio de vida` | `vida y familia` |
+| `formacion humana` | `formacion humana aprende` | `lideres del siglo xxi` | `voluntarios` |
+| `dinamica de grupos` | `engaging stakeholders` | `compelling reports` | `aprender a aprender` |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -722,12 +925,28 @@ Turismo, hostelería, gastronomía, cocina, panadería, repostería, coctelería
 - Salud clínica → `#11`; habilidades de comunicación interpersonal → `#16`.
 - Turismo, transporte y seguridad se agrupan por la decisión operativa Cursodex y por campos CINE-F `10`; no se deben concatenar cursos de estos subdominios sin comprobar afinidad y prerrequisitos.
 
-#### Sinónimos y disparadores léxicos configurados (`mappings/vocab_map.yml`)
+#### Sin?nimos y disparadores l?xicos configurados (`mappings/vocab_map.yml`)
 
-| Grupo | Literales |
-|---|---|
-| ES | `turismo`; `hosteleria`; `gastronomia`; `cocina`; `panaderia`; `reposteria`; `cocteleria`; `servicio al huesped`; `servicio de comedor`; `atencion al cliente operativa`; `estetica`; `peluqueria`; `transporte operativo`; `transporte de pasajeros`; `seguridad laboral`; `prevencion de riesgos`; `seguridad e higiene laboral`; `prevencion de riesgos laborales`; `prl` |
-| EN | `tourism`; `hospitality`; `gastronomy`; `cooking`; `baking`; `pastry`; `bartender`; `guest service`; `food service`; `operational customer service`; `beauty services`; `hairdressing`; `passenger transport`; `occupational safety`; `occupational health and safety` |
+| Literal | Literal | Literal | Literal |
+|---|---|---|---|
+| `turismo` | `tourism` | `hosteleria` | `hospitality` |
+| `gastronomia` | `gastronomy` | `cocina` | `cooking` |
+| `panaderia` | `baking` | `reposteria` | `pastry` |
+| `cocteleria` | `bartender` | `servicio al huesped` | `guest service` |
+| `servicio de comedor` | `food service` | `atencion al cliente operativa` | `operational customer service` |
+| `estetica` | `beauty services` | `peluqueria` | `hairdressing` |
+| `transporte operativo` | `transporte de pasajeros` | `passenger transport` | `seguridad laboral` |
+| `prevencion de riesgos` | `seguridad e higiene laboral` | `prevencion de riesgos laborales` | `prl` |
+| `occupational safety` | `occupational health and safety` | `mesero` | `asistente de mesero` |
+| `camarero` | `barista` | `bodeguero` | `manejo higienico de los alimentos` |
+| `manipulacion de alimentos` | `comida rapida` | `cocinas industriales` | `comanda` |
+| `lavaplatos` | `envoltura de regalos` | `corte y confeccion` | `costura` |
+| `planchador` | `tintoreria` | `asesor de belleza` | `barberia` |
+| `estilista` | `maquillaje` | `corte de pelo` | `peinado` |
+| `aseador` | `conductor de transporte` | `transporte publico` | `transporte ejecutivo` |
+| `operador de autotransporte` | `autotransporte` | `formacion para conductores` | `movilidad motorizada` |
+| `seguridad vial` | `transportes` | `alimentos` | `moda y belleza` |
+| `banderero` | `repartidor` |  |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 

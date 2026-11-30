@@ -146,6 +146,12 @@ class AprendeProvider(ProviderBase):
                     labels.append(label)
         return labels
 
+    @staticmethod
+    def _sector_name(item: dict[str, Any]) -> str | None:
+        sector = item.get("sector")
+        raw_name = sector.get("name") if isinstance(sector, dict) else None
+        return clean_text_field(raw_name) if isinstance(raw_name, str) else None
+
     def _map_to_course(self, item: dict[str, Any]) -> Course | None:
         course_id = item.get("id")
         name = item.get("name")
@@ -162,14 +168,13 @@ class AprendeProvider(ProviderBase):
             logger.warning("Skipping Aprende record with invalid id (%s).", course_id)
             return None
 
-        sector = item.get("sector")
-        category = sector.get("name") if isinstance(sector, dict) else None
-        if not isinstance(category, str):
-            category = None
+        sector_name = self._sector_name(item)
 
         keywords: list[str] = []
         for field in ("competences", "catalogs", "linkCourses"):
             keywords.extend(self._labels(item.get(field)))
+        if sector_name:
+            keywords.append(sector_name)
 
         raw_level = item.get("difficultyId")
         difficulty_map = {1: "Beginner", 2: "Intermediate", 3: "Advanced"}
@@ -223,7 +228,7 @@ class AprendeProvider(ProviderBase):
                 educational_level=level,
                 time_required=duration_value,
                 keywords=keywords or None,
-                category=category,
+                category=sector_name,
             )
         except (ValidationError, ValueError) as exc:
             logger.warning("Could not create Aprende Course for id=%s: %s", course_id, exc)
@@ -302,6 +307,8 @@ class AprendeProvider(ProviderBase):
                                 if value is not None
                             },
                         }
+                        if self._sector_name(detail) is None:
+                            merged["sector"] = record.get("sector")
                         course = self._map_to_course(merged) or course
 
                 if is_placeholder_course_title(course.name):

@@ -58,7 +58,7 @@ Cursodex es un catálogo académico abierto, semántico e interoperable que agre
 El repositorio ha superado los **Pasos 1, 2, 3 y 4A–4C**, con validación de pruebas de sistema operativo, lint y tipado:
 
 * **Gestión de Entorno y Gobernanza (`pyproject.toml`, `uv.lock`):**
-  * Entorno totalmente gestionado por `uv` (`link-mode = "copy"`), con paquete instalable y versión de release `0.9.1`.
+  * Entorno totalmente gestionado por `uv` (`link-mode = "copy"`), con paquete instalable y versión de release `0.9.2`.
   * Dependencias fijadas y reproducibles para HTTP (`httpx`, `playwright`), extracción (`extruct`, `beautifulsoup4`, `lxml`, `lxml-html-clean`, `html5lib`), modelo (`pydantic`, `pyyaml`) y CLI (`typer`, `click`, `typing-extensions`).
   * Dependencias de desarrollo completas (`pytest`, `pytest-httpx`, `respx`, `ruff`, `mypy`).
 
@@ -76,7 +76,7 @@ El repositorio ha superado los **Pasos 1, 2, 3 y 4A–4C**, con validación de p
   * Taxonomía de 17 categorías canónicas que cubre los bloques CINE-F 2013 `00`–`10`, incluida la separación de `0232` (Filología, Literatura y Lingüística) frente a `0231` (adquisición de idiomas).
   * Alineación complementaria con DigComp 2.2, DigCompEdu, EntreComp, LifeComp y GreenComp.
   * Resolución léxica por coincidencia más larga con límites de palabra (`match_synonym_boundary`); el orden del vocabulario desempata coincidencias igual de específicas.
-  * Cobertura de sinónimos bilingües con límites estrictos de palabra (`match_synonym_boundary`), evitando falsos positivos con acrónimos cortos (`"ia"`, `"ai"`, `"it"`, `"ti"`, `"r"`, `"c"`).
+  * Cobertura de sinónimos bilingües con límites estrictos de palabra (`match_synonym_boundary`); se retiraron los términos aislados ambiguos `"it"`, `"r"`, `"c"` y `"go"` y se conservan sus formas explícitas.
   * Sinónimos específicos agregados para IoT, Cisco Packet Tracer, Power Platform, Power Apps, Ventas y Atención al Cliente.
 
 * **Contrato de Exportación Dual (`exporters/`):**
@@ -104,13 +104,15 @@ El repositorio ha superado los **Pasos 1, 2, 3 y 4A–4C**, con validación de p
 
 El catálogo v1 queda limitado a cuatro proveedores operativos: `ms_learn`, `openlearn`, `aprende` y `netacad`. HubSpot Academy se movió a `legacy/` y está excluido del tracking: su sitemap ya no publicaba rutas `/courses/` y la shell SPA española no ofrecía metadatos de curso utilizables en estático.
 
-### 2.3 Arquitectura modular de `0.9.1`
+### 2.3 Arquitectura modular de `0.9.2`
 
 `mappings/providers.yml` declara la identidad, los hosts válidos, el idioma y la política de credencial de cada fuente, además de sus estrategias. `core/manifest.py` valida el contrato con Pydantic; `core/drivers.py` registra drivers por nombre e incluye `sitemap_jsonld` para futuros proveedores con sitemaps XML/XML.GZ y Schema.org JSON-LD.
 
 `StrategyRunner` ejecuta las estrategias en orden y aplica fallback ante errores de formato, transporte, calidad o lotes vacíos. Tras un WAF por HTTP solo permite continuar si la alternativa declara `fallback_on_waf` o usa `transport: browser`; un desafío detectado por Chromium detiene el host. `BatchQualityGate` valida el núcleo obligatorio y poda registros inválidos individualmente cuando el lote conserva calidad suficiente. La falta de descripción, categoría, nivel o duración no invalida una ficha. `ResponseGuard` aplica fail-fast a estados definitivos/desafíos, valida HTML inesperado en endpoints JSON/XML y limita reintentos a fallos transitorios.
 
-La clasificación trabaja primero con las señales del proveedor; Aprende consulta su propio endpoint de detalle cuando falte descripción o la clasificación del listado siga pendiente. Como último paso, `Course` puede inferir localmente a partir de título, keywords, slug y descripción con pesos y fronteras léxicas, sin peticiones HTTP ni asignaciones ante empates ambiguos.
+La clasificación trabaja primero con el título, después con keywords y finalmente con una pista estructurada no canónica; las etiquetas paraguas multitemáticas solo aportan un fallback. Aprende conserva `sector.name` como keyword y consulta su endpoint de detalle cuando falte descripción o la clasificación del listado siga pendiente. La inferencia local usa título, keywords, slug y descripción con pesos y fronteras léxicas, ignorando menciones contextuales genéricas como «medio ambiente» y «condición física»; los empates ambiguos permanecen pendientes.
+
+La versión `0.9.2` amplía el vocabulario con señales auditadas de Aprende.org, Microsoft Learn, OpenLearn y Cisco Networking Academy sin cambiar las 17 categorías canónicas. También elimina los sinónimos aislados `it`, `c`, `r` y `go`, prioriza arquitectura cloud/software frente al sentido civil de «arquitectura» y filtra placeholders adicionales de Aprende antes de aplicar `--limit`.
 
 La política `access_type_mode: fixed` asigna `default_access_type` a todos los cursos gratuitos; `detect` infiere cada curso desde metadatos/HTML y usa el default solo cuando faltan señales explícitas. Los cuatro proveedores activos usan `Gratis con certificado` en modo `fixed`. Cursos de pago continúan omitiéndose antes de consumir `--limit`; `BatchQualityGate` acepta cualquier `AccessType` válido si el acceso al curso es gratuito.
 
@@ -120,7 +122,7 @@ La versión 0.9.0 incorpora exportación JSONL/JSONL.GZ compacta con footer veri
 
 ## 3. Especificación Detallada del Paso 4 (Cierre del Hito 1 — Límite: 31/01/2027)
 
-El Paso 4 completa los adaptadores de proveedores reales y la infraestructura semántica primaria de extracción. Los contratos de exportación y CLI se conservan; el vocabulario y la precedencia de categorías se ajustaron para la clasificación observada en Microsoft Learn.
+El Paso 4 completa los adaptadores de proveedores reales y la infraestructura semántica primaria de extracción. Los contratos de exportación y CLI se conservan; el vocabulario y la precedencia de categorías incorporan la clasificación auditada de las cuatro plataformas activas.
 
 ### 3.1 `core/extractor.py` (Nuevo Módulo) y Refactor de `core/parser.py`
 
@@ -177,6 +179,8 @@ La versión `0.5.2` añade configuración declarativa de `default_access_type` y
 La versión `0.9.0` añade `jsonl` y `.jsonl.gz` con verificación de footer y SHA-256, streaming de cursos, `--resume`, `--since`, `--cache-dir`, `--limit 0`, paginación NetAcad, resiliencia por ficha y proveedores *manifest-only* basados en drivers genéricos. El JSONL debe conservar LF en Windows/Linux; el resumen de lote solo declara enumeración completa tras terminar correctamente todos los candidatos.
 
 La versión `0.9.1` responde al bloqueo local de Cloudflare en OpenLearn: tras errores HTTPX de WAF permite rutas alternativas configuradas y un respaldo Chromium con un solo contexto/página. El navegador obtiene el sitemap anunciado por `robots.txt`, recorre cursos con pausa de cortesía y se detiene inmediatamente ante un desafío o CAPTCHA; OpenLearn sigue marcado como sensible a WAF para ejecución en VPS.
+
+La versión `0.9.2` amplía las 17 categorías con vocabulario auditado de los cuatro proveedores, elimina colisiones cortas bilingües, da prioridad a señales específicas del título frente a etiquetas paraguas, conserva sectores estructurados de Aprende.org y amplía el filtro de títulos placeholder. No altera los contratos de exportación.
 
 ### 3.5 Suite offline y criterios de aceptación
 

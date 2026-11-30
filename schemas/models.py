@@ -136,23 +136,18 @@ def resolve_category(
     title: str | None = None,
 ) -> str:
     """
-    Resuelve coincidencias priorizando el sinónimo más específico; el orden del
-    vocabulario desempata coincidencias de igual longitud.
+    Prioriza el título sobre las etiquetas estructuradas; el sinónimo más
+    específico y el orden del vocabulario resuelven coincidencias dentro de
+    cada fuente.
     Si ninguna regla coincide, devuelve 'Pendiente_Categoria'.
     """
     vocab = get_vocab_map()
     categories_list = vocab.get("categories", [])
-
-    sources: list[str] = []
-    if category_hint and category_hint.strip():
-        sources.append(category_hint.strip())
-    if keywords:
-        sources.extend([kw.strip() for kw in keywords if kw and kw.strip()])
-    if title and title.strip():
-        sources.append(title.strip())
-
-    if not sources:
-        return "Pendiente_Categoria"
+    non_classifying_hints = {
+        normalize_text_for_matching(value)
+        for value in vocab.get("non_classifying_sectors", [])
+        if isinstance(value, str)
+    }
 
     if category_hint:
         normalized_hint = normalize_text_for_matching(category_hint)
@@ -161,21 +156,47 @@ def resolve_category(
             if canonical and normalized_hint == normalize_text_for_matching(canonical):
                 return canonical
 
-    best_match: tuple[int, str] | None = None
-    for cat_entry in categories_list:
-        canonical = cat_entry.get("canonical")
-        synonyms = cat_entry.get("synonyms", [])
-        if not canonical:
-            continue
+    def best_match(sources: list[str]) -> str | None:
+        best: tuple[int, str] | None = None
+        for cat_entry in categories_list:
+            canonical = cat_entry.get("canonical")
+            synonyms = cat_entry.get("synonyms", [])
+            if not canonical:
+                continue
+            for synonym in synonyms:
+                for source in sources:
+                    if (
+                        normalize_text_for_matching(source) in non_classifying_hints
+                        or not match_synonym_boundary(synonym, source)
+                    ):
+                        continue
+                    normalized_synonym = normalize_text_for_matching(synonym)
+                    if (
+                        normalized_synonym in {"fisica", "physics"}
+                        and _has_physical_adjective_context(source)
+                    ):
+                        continue
+                    specificity = len(normalized_synonym)
+                    if best is None or specificity > best[0]:
+                        best = (specificity, canonical)
+        return best[1] if best else None
 
-        for syn in synonyms:
-            for text_source in sources:
-                if match_synonym_boundary(syn, text_source):
-                    specificity = len(normalize_text_for_matching(syn))
-                    if best_match is None or specificity > best_match[0]:
-                        best_match = (specificity, canonical)
+    title_match = best_match([title.strip()]) if title and title.strip() else None
+    if title_match:
+        return title_match
 
-    return best_match[1] if best_match else "Pendiente_Categoria"
+    keyword_sources = [kw.strip() for kw in keywords or [] if kw and kw.strip()]
+    keyword_match = best_match(keyword_sources)
+    if keyword_match:
+        return keyword_match
+
+    if (
+        category_hint
+        and category_hint.strip()
+        and normalize_text_for_matching(category_hint) not in non_classifying_hints
+    ):
+        return best_match([category_hint.strip()]) or "Pendiente_Categoria"
+    return "Pendiente_Categoria"
 
 
 _PROGRAMMING_DISAMBIGUATORS = (
@@ -189,14 +210,40 @@ _PROGRAMMING_DISAMBIGUATORS = (
     "html",
     "react",
 )
+_PHYSICAL_ADJECTIVE_CONTEXTS = (
+    "actividad fisica",
+    "condicion fisica",
+    "integridad fisica",
+    "educacion fisica",
+    "salud fisica",
+    "carga fisica",
+)
+
+
+def _has_physical_adjective_context(text: str) -> bool:
+    normalized_text = normalize_text_for_matching(text)
+    return any(
+        match_synonym_boundary(context, normalized_text)
+        for context in _PHYSICAL_ADJECTIVE_CONTEXTS
+    )
+
+
 _GENERIC_INFERENCE_TERMS = {
     "administracion",
     "business",
     "cloud",
     "computacion",
+    "environmental",
+    "fisica",
     "gestion",
+    "health",
+    "historia",
+    "history",
     "informatica",
     "management",
+    "medio ambiente",
+    "physics",
+    "salud",
     "technology",
     "tecnologia",
     "vocabulario",
@@ -221,6 +268,16 @@ def infer_category_from_context(
         sources.append((2, slug_text))
     if description:
         sources.append((1, description[:300]))
+    non_classifying_hints = {
+        normalize_text_for_matching(value)
+        for value in get_vocab_map().get("non_classifying_sectors", [])
+        if isinstance(value, str)
+    }
+    sources = [
+        (weight, text)
+        for weight, text in sources
+        if normalize_text_for_matching(text) not in non_classifying_hints
+    ]
 
     for signal in _PROGRAMMING_DISAMBIGUATORS:
         if any(match_synonym_boundary(signal, text) for _, text in sources):
