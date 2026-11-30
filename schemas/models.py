@@ -112,9 +112,15 @@ def clean_and_dedup_list(items: list[str] | None) -> list[str] | None:
 
 
 def normalize_text_for_matching(text: str) -> str:
-    """Convierte a minúsculas y retira acentos/diacríticos."""
+    """Normalize accents, dotted initials, and punctuation for lexical matching."""
     nfkd = unicodedata.normalize("NFKD", text.lower())
-    return "".join(c for c in nfkd if not unicodedata.combining(c))
+    normalized = "".join(c for c in nfkd if not unicodedata.combining(c))
+    normalized = re.sub(
+        r"(?<![a-z0-9])(?:[a-z]\.\s*)+[a-z]\.?(?![a-z0-9])",
+        lambda match: re.sub(r"[.\s]", "", match.group()),
+        normalized,
+    )
+    return re.sub(r"[^a-z0-9+#&]+", " ", normalized).strip()
 
 
 def match_synonym_boundary(synonym: str, text: str) -> bool:
@@ -156,6 +162,17 @@ def resolve_category(
             if canonical and normalized_hint == normalize_text_for_matching(canonical):
                 return canonical
 
+    title_and_keywords = [
+        source.strip()
+        for source in [title, *(keywords or [])]
+        if source and source.strip()
+    ]
+    has_technical_context = any(
+        match_synonym_boundary(signal, source)
+        for signal in _TECHNICAL_CONTEXT_SIGNALS
+        for source in title_and_keywords
+    )
+
     def best_match(sources: list[str]) -> str | None:
         best: tuple[int, str] | None = None
         for cat_entry in categories_list:
@@ -164,13 +181,19 @@ def resolve_category(
             if not canonical:
                 continue
             for synonym in synonyms:
+                normalized_synonym = normalize_text_for_matching(synonym)
                 for source in sources:
                     if (
                         normalize_text_for_matching(source) in non_classifying_hints
+                        or (
+                            has_technical_context
+                            and canonical == "Ingeniería, Industria y Construcción"
+                            and normalized_synonym
+                            in _AMBIGUOUS_ENGINEERING_SYNONYMS
+                        )
                         or not match_synonym_boundary(synonym, source)
                     ):
                         continue
-                    normalized_synonym = normalize_text_for_matching(synonym)
                     if (
                         normalized_synonym in {"fisica", "physics"}
                         and _has_physical_adjective_context(source)
@@ -210,6 +233,44 @@ _PROGRAMMING_DISAMBIGUATORS = (
     "html",
     "react",
 )
+_TECHNICAL_CONTEXT_SIGNALS = (
+    "azure",
+    "aws",
+    "gcp",
+    "cloud",
+    "nube",
+    "github",
+    "devops",
+    "power apps",
+    "power automate",
+    "power bi",
+    "power platform",
+    "cosmos db",
+    "sql",
+    "nosql",
+    "api",
+    "sitios web",
+    "web applications",
+    "aplicaciones web",
+    "ux",
+    "wireframes",
+    "experiencia de usuario",
+    "data wrangler",
+)
+_AMBIGUOUS_ENGINEERING_SYNONYMS = {
+    "arquitectura",
+    "architecture",
+    "infraestructura",
+    "infrastructure",
+    "automatizacion",
+    "automation",
+    "construccion",
+    "construction",
+    "mineria",
+    "mining",
+    "ingenieria",
+    "engineering",
+}
 _PHYSICAL_ADJECTIVE_CONTEXTS = (
     "actividad fisica",
     "condicion fisica",

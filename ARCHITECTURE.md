@@ -1,6 +1,6 @@
 # ARCHITECTURE.md — Cursodex Extractor
 
-> **Versión:** 0.9.2 · **Streaming JSONL, cosecha incremental y fallback de navegador**
+> **Versión:** 0.9.3 · **Streaming JSONL, cosecha incremental y fallback de navegador**
 > Documento de referencia permanente para el repositorio `cursos`.  
 > Cualquier cambio arquitectónico debe reflejarse aquí antes de implementarse.
 
@@ -224,7 +224,7 @@ name, provider, time_required
 
 ### 5.6 Taxonomía normativa de 17 categorías
 
-`mappings/vocab_map.yml` declara exactamente las siguientes etiquetas canónicas. Para pistas no canónicas, `Course` evalúa primero el título, luego keywords y por último la pista estructurada; dentro de cada fuente, prevalece la coincidencia léxica más larga y el orden del vocabulario desempata. Las etiquetas paraguas multitemáticas no clasifican por sí solas. `Pendiente_Categoria` es un centinela interno y no pertenece a la taxonomía.
+`mappings/vocab_map.yml` declara exactamente las siguientes etiquetas canónicas. Para pistas no canónicas, `Course` evalúa primero el título, luego keywords y por último la pista estructurada; dentro de cada fuente, prevalece la coincidencia léxica más larga y el orden del vocabulario desempata. Las etiquetas paraguas multitemáticas no clasifican por sí solas. Si el título o keywords señalan software, cloud, datos o UX, los términos polisémicos de Ingeniería no secuestran la clasificación tecnológica; las señales físicas específicas siguen disponibles para `#08`. `Pendiente_Categoria` es un centinela interno y no pertenece a la taxonomía.
 
 | # | Código UNESCO CINE-F 2013 | Etiqueta canónica | Marco complementario |
 |---:|---|---|---|
@@ -414,7 +414,7 @@ Los cuatro proveedores activos declaran `default_access_type: Gratis con certifi
 
 `is_placeholder_course_title()` descarta títulos internos exactos como `Dummy`, `Capacitate Assets` y placeholders de staging. Los adaptadores aplican el filtro antes de contar `--limit`, y `BatchQualityGate` lo conserva como red de seguridad. Las expresiones no coinciden con nombres legítimos como `Unit Testing en Python` o `Gestión de Digital Assets`. Aprende.org limpia solo saludos al inicio y frases promocionales al cierre de la descripción; si solo queda la muletilla, conserva `description=None`.
 
-El CLI raíz ofrece `--version` y `-V`: emite `cursodex-extractor 0.9.2` en `stdout`, termina con código `0` y no genera `run_summary`.
+El CLI raíz ofrece `--version` y `-V`: emite `cursodex-extractor 0.9.3` en `stdout`, termina con código `0` y no genera `run_summary`.
 
 El crawler acepta solo HTTPS, rechaza credenciales, destinos locales o direcciones IP no públicas, valida cada salto de redirección y limita respuestas a 64 MiB. Los sitemaps usan `defusedxml`; gzip se lee con límite descomprimido y los índices tienen límites de profundidad y cantidad. Las fichas duplicadas por `canonical_url` se eliminan antes de exportar; CSV elimina controles y saltos de línea rotos.
 

@@ -1,6 +1,6 @@
 # Guía de usuario y operación
 
-Guía práctica para ejecutar Cursodex Extractor v0.9.2, revisar sus resultados y prepararlos para la curaduría en Omeka S. El extractor solo indexa metadatos y enlaza al proveedor: no descarga ni aloja el contenido del curso.
+Guía práctica para ejecutar Cursodex Extractor v0.9.3, revisar sus resultados y prepararlos para la curaduría en Omeka S. El extractor solo indexa metadatos y enlaza al proveedor: no descarga ni aloja el contenido del curso.
 
 ## 1. Instalación desde cero
 
@@ -138,7 +138,7 @@ Una fuente declarada solo en `mappings/providers.yml` puede ejecutarse sin un m�
 
 `--output -` selecciona JSON-LD si no se especifica otro formato. `stdout` se reserva para los datos; `stderr` lleva logs y el resumen estructurado.
 
-El comando raíz `uv run cursodex --version` o `uv run cursodex -V` imprime exactamente `cursodex-extractor 0.9.2` y termina con código `0`, sin logs ni `run_summary`. `uv run cursodex --help` también termina con código `0`.
+El comando raíz `uv run cursodex --version` o `uv run cursodex -V` imprime exactamente `cursodex-extractor 0.9.3` y termina con código `0`, sin logs ni `run_summary`. `uv run cursodex --help` también termina con código `0`.
 
 Los conectores descartan títulos exactos de registros de prueba o contenedores de staging antes de consumir `--limit`; no filtran cursos reales que mencionan pruebas de software o activos digitales. Aprende.org retira únicamente las frases de bienvenida al comienzo y las muletillas promocionales al final de las descripciones. El texto intermedio permanece intacto y, si el recorte deja una descripción vacía, el curso se conserva con `description=None`.
 
@@ -241,7 +241,7 @@ Cuando la categoría queda pendiente:
 
 ## 4. Vocabulario controlado oficial
 
-Fuente normativa: [mappings/vocab_map.yml](../mappings/vocab_map.yml). Hay 17 etiquetas canónicas. Para señales no canónicas se prioriza el título frente a keywords y etiquetas estructuradas; estas últimas solo son fallback. Dentro de cada señal, prevalece la coincidencia léxica más larga y el orden del vocabulario desempata. Las secciones paraguas ambiguas no clasifican por sí solas:
+Fuente normativa: [mappings/vocab_map.yml](../mappings/vocab_map.yml). Hay 17 etiquetas canónicas. Para señales no canónicas se prioriza el título frente a keywords y etiquetas estructuradas; estas últimas solo son fallback. Dentro de cada señal, prevalece la coincidencia léxica más larga y el orden del vocabulario desempata. Las siglas punteadas se compactan (`C.V.` → `cv`); señales tecnológicas en título o keywords impiden que términos industriales genéricos desplacen el curso a `#08`. Las secciones paraguas ambiguas no clasifican por sí solas:
 
 Consulta el [manual maestro de taxonomía](TAXONOMY.md) para el alcance y las exclusiones de cada categoría, los literales configurados y las recomendaciones para rutas de aprendizaje.
 

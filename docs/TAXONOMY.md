@@ -1,6 +1,6 @@
 # Taxonomía normativa y guía semántica de Cursodex
 
-**Versión de referencia:** Cursodex Extractor `v0.9.2`
+**Versión de referencia:** Cursodex Extractor `v0.9.3`
 
 **Fuentes de verdad del comportamiento:** [`mappings/vocab_map.yml`](../mappings/vocab_map.yml) y [`schemas/models.py`](../schemas/models.py).
 **Propósito:** catalogación consistente, auditoría de resultados y base de conocimiento para el futuro generador de rutas `schema:ItemList` (Hito 4).
@@ -124,7 +124,7 @@ Los códigos y etiquetas se transcriben de `mappings/vocab_map.yml`. Las corresp
 La implementación está en [`schemas/models.py`](../schemas/models.py), en `normalize_text_for_matching()`, `match_synonym_boundary()` y `resolve_category()`.
 
 1. **Fuentes analizadas:** si `category_hint` coincide exactamente (sin distinguir mayúsculas ni diacríticos) con una etiqueta `canonical`, esa etiqueta se devuelve directamente. Para pistas no canónicas, se prueban primero el título, después las `keywords` y finalmente la categoría estructurada como fallback; las etiquetas paraguas configuradas como no clasificables se omiten.
-2. **Normalización de sinónimos y texto:** `normalize_text_for_matching()` convierte a minúsculas, aplica Unicode NFKD y elimina caracteres combinantes (diacríticos). No traduce, no lematiza, no convierte sinónimos a conceptos y no elimina puntuación.
+2. **Normalización de sinónimos y texto:** `normalize_text_for_matching()` convierte a minúsculas, aplica Unicode NFKD, elimina diacríticos y compacta siglas punteadas (`C.V.` → `cv`, `I.A.` → `ia`) antes de convertir el resto de la puntuación en espacios. Conserva los símbolos técnicos `+`, `#` y `&`. No traduce, no lematiza ni convierte sinónimos a conceptos.
 3. **Fronteras léxicas:** `match_synonym_boundary()` busca el patrón normalizado con una frontera definida por la ausencia de letras ASCII `a-z` o dígitos `0-9` a ambos lados. Así evita que un sinónimo corto como `ia` coincida dentro de `historia`. Puntuación y espacios pueden servir como fronteras.
 4. **Especificidad:** dentro de cada fuente, prevalece el sinónimo de mayor longitud tras normalización. Por eso `gestión del tiempo` vence a `gestión` cuando ambos aparecen en el título.
 5. **Desempate:** si dos categorías producen patrones de igual longitud en la misma fuente, gana la primera que aparece en `categories` de `vocab_map.yml`; el orden actual corresponde a `01`–`17` de la tabla maestra.
@@ -135,6 +135,7 @@ La implementación está en [`schemas/models.py`](../schemas/models.py), en `nor
 - Una coincidencia indica que una cadena configurada aparece en el texto; no demuestra que esa sea la materia principal del curso.
 - Las keywords también intervienen cuando el título no resuelve categoría; la inferencia contextual posterior usa slug y descripción con pesos menores.
 - La categoría canónica exacta recibida como `category_hint` tiene prioridad absoluta, aunque otras keywords sugieran otra disciplina.
+- Si el título o keywords contienen señales inequívocas de software, cloud, datos o UX, los términos polisémicos `arquitectura`, `infraestructura`, `automatización`, `construcción`, `minería` e `ingeniería` no arrastran el curso a `#08`; los términos físicos específicos de construcción e industria siguen clasificando allí.
 - Se retiraron los sinónimos aislados `it`, `c`, `r` y `go`; se conservan formas explícitas como `it support`, `c++`, `lenguaje r` y `golang`. Las fronteras evitan coincidencias dentro de palabras, pero no resuelven por sí solas la polisemia de expresiones completas.
 - En los listados por categoría de la sección 4, los términos siguen el orden del YAML y no se duplican dentro de una categoría.
 - Se conservan las grafías de configuración, incluso cuando una entrada no lleva tilde. No se deben corregir los literales de este inventario sin modificar y probar `vocab_map.yml`.
@@ -164,7 +165,7 @@ Ciencia e ingeniería de datos, análisis y analítica, minería de datos, Big D
 - Cursos generales de matemáticas/estadística → `#09` cuando no exista una señal de analítica, ciencia de datos o IA.
 - Medio ambiente, agricultura y sostenibilidad → `#10`, aunque el curso use datos como herramienta.
 
-#### Sin?nimos y disparadores l?xicos configurados (`mappings/vocab_map.yml`)
+#### Sinonimos y disparadores lexicos configurados (`mappings/vocab_map.yml`)
 
 | Literal | Literal | Literal | Literal |
 |---|---|---|---|
@@ -179,7 +180,11 @@ Ciencia e ingeniería de datos, análisis y analítica, minería de datos, Big D
 | `ingenieria de datos` | `data engineering` | `pandas` | `scikit-learn` |
 | `tensorflow` | `pytorch` | `copilot studio` | `microsoft copilot` |
 | `power virtual agents` | `agentes virtuales` | `chatbots` | `chatbot` |
-| `microsoft fabric` | `visualizacion de datos` |  |  |
+| `microsoft fabric` | `visualizacion de datos` | `analista de datos` | `curador de datos` |
+| `visualizador de datos` | `proyectos bi` | `soluciones bi` | `integrador de soluciones bi` |
+| `comunicar y presentar datos` | `presentar datos` | `manejo etico de la informacion y datos` | `uso de informacion y datos` |
+| `conceptos sobre los datos` | `mineria de procesos` | `process mining` | `data wrangler` |
+| `plataforma de datos` | `data platform` |  |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -211,7 +216,7 @@ Redes, administración de sistemas, cloud computing, ciberseguridad, seguridad d
 - Gobierno o estrategia empresarial de servicios cloud sin tema técnico puede pertenecer a `#07`; evita clasificar por el nombre del producto sin revisar el objetivo del curso.
 - Sostenibilidad de centros de datos → `#10` solo cuando el objeto de estudio sea sostenibilidad/impacto ambiental, no la infraestructura en sí.
 
-#### Sin?nimos y disparadores l?xicos configurados (`mappings/vocab_map.yml`)
+#### Sinonimos y disparadores lexicos configurados (`mappings/vocab_map.yml`)
 
 | Literal | Literal | Literal | Literal |
 |---|---|---|---|
@@ -236,7 +241,17 @@ Redes, administración de sistemas, cloud computing, ciberseguridad, seguridad d
 | `microsoft entra` | `microsoft defender` | `cyber security` | `cyber aptitude` |
 | `seguridad cibernetica` | `delitos ciberneticos` | `riesgos ciberneticos` | `privacidad digital` |
 | `comunicaciones inalambricas` | `radiofrecuencia` | `microondas` | `red 5g` |
-| `red 4.5g` | `administracion de servidores` |  |  |
+| `red 4.5g` | `administracion de servidores` | `informatica en la nube` | `computo en la nube` |
+| `administrador de la nube` | `administrador de servidores` | `infraestructura en la nube` | `cloud infrastructure` |
+| `seguridad en la nube` | `infraestructura de seguridad` | `arquitectura de azure` | `buena arquitectura` |
+| `well-architected` | `integracion de api` | `azure api management` | `ingenieria de confiabilidad` |
+| `site reliability` | `acciones de github` | `github actions` | `azure load testing` |
+| `recuperacion ante desastres` | `entorno seguro` | `cyber threat` | `threat management` |
+| `threat protection` | `security copilot` | `microsoft sentinel` | `seguros ciberneticos` |
+| `seguridad y privacidad` | `control de accesos` | `tecnico en seguridad` | `conexion a internet` |
+| `protocolos de red` | `tecnologias 4k y ott` | `cableado estructurado` | `cables de cobre` |
+| `planta telefonica` | `telefonia e internet` | `linux essentials` | `linux unhatched` |
+| `maquinas virtuales linux` |  |  |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -266,7 +281,7 @@ Programación, ingeniería y desarrollo de software, desarrollo web/backend/fron
 - Alfabetización digital y uso de aplicaciones de oficina → `#05`; conceptos generales de TIC → `#06`.
 - `web services`, `cloud services`, `Azure services` y `microservicios` no son servicios turísticos; los dos últimos son indicios de software/cloud, según el contenido.
 
-#### Sin?nimos y disparadores l?xicos configurados (`mappings/vocab_map.yml`)
+#### Sinonimos y disparadores lexicos configurados (`mappings/vocab_map.yml`)
 
 | Literal | Literal | Literal | Literal |
 |---|---|---|---|
@@ -291,7 +306,15 @@ Programación, ingeniería y desarrollo de software, desarrollo web/backend/fron
 | `desarrollo de aplicaciones` | `simple coding` | `control de versiones` | `preprocesadores` |
 | `postprocesadores` | `pruebas de software` | `software testing` | `administrador de bases de datos` |
 | `bases de datos` | `desarrollador front-end` | `desarrollador back-end` | `programacion orientada a objetos` |
-| `software architecture` | `arquitectura de microservicios` |  |  |
+| `software architecture` | `arquitectura de microservicios` | `azure cosmos db` | `cosmos db` |
+| `nosql` | `azure sql database` | `automatizacion de tareas de base de datos` | `ingenieria de plataforma` |
+| `platform engineering` | `web applications architecture` | `arquitectura de aplicaciones` | `marco de componentes` |
+| `component framework` | `asistente web` | `aplicaciones en la nube` | `aplicaciones moviles` |
+| `desarrollador de aplicaciones` | `interfaces graficas` | `sitios web responsivos` | `sitios web dinamicos` |
+| `desarrollador de sitios web` | `disenador de sitios web` | `interactivos web` | `desarrollador de videojuegos` |
+| `estructura de datos` | `portafolio como desarrollador` | `lenguaje ensamblador` | `orientado a objetos` |
+| `programador de microcontroladores` | `microcontroladores` | `programador de microordenadores` | `microordenadores` |
+| `tester` |  |  |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -320,7 +343,7 @@ Marketing digital, comercio electrónico, posicionamiento, publicidad en platafo
 - La etiqueta `hubspot` está configurada como disparador de marketing por su función temática, no como proveedor activo.
 - No confundir `analitica web` con analítica/ciencia de datos general (`#01`); gana el patrón más largo coincidente.
 
-#### Sin?nimos y disparadores l?xicos configurados (`mappings/vocab_map.yml`)
+#### Sinonimos y disparadores lexicos configurados (`mappings/vocab_map.yml`)
 
 | Literal | Literal | Literal | Literal |
 |---|---|---|---|
@@ -331,7 +354,8 @@ Marketing digital, comercio electrónico, posicionamiento, publicidad en platafo
 | `meta ads` | `facebook ads` | `analitica web` | `google analytics` |
 | `copywriting` | `crm` | `hubspot` | `ventas digitales` |
 | `publicidad digital` | `marketing estrategico` | `mkt estrategica` | `marketing sales` |
-| `comercio digital` | `redes sociales para negocios` |  |  |
+| `comercio digital` | `redes sociales para negocios` | `mercadotecnia digital` | `mercadotecnia` |
+| `desarrollador de contenido digital` | `contenido digital` | `gestor de imagen web` | `agente de ventas digital` |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -360,7 +384,7 @@ Alfabetización digital, uso básico y productivo de Internet, ofimática, hojas
 - Administración técnica de sistemas o ciberseguridad → `#02`.
 - El literal `productividad personal` aparece tanto aquí como en `#16`; al tener igual longitud, gana `#05` por aparecer antes en el YAML. `personal productivity` (inglés) está configurado en `#16`.
 
-#### Sin?nimos y disparadores l?xicos configurados (`mappings/vocab_map.yml`)
+#### Sinonimos y disparadores lexicos configurados (`mappings/vocab_map.yml`)
 
 | Literal | Literal | Literal | Literal |
 |---|---|---|---|
@@ -377,6 +401,9 @@ Alfabetización digital, uso básico y productivo de Internet, ofimática, hojas
 | `presenting information` | `accessibility fundamentals` | `aspectos basicos de la accesibilidad` | `gaming accessibility` |
 | `accesibilidad en los juegos` | `m365` | `power automate` | `asistentes virtuales` |
 | `dispositivos moviles` | `ser digital` | `digitalizate` | `desarrollo multimedia` |
+| `computo basico` | `transformacion digital` | `banca en linea` | `funcionamiento codi` |
+| `ergonometria digital` | `interaccion digital` | `informacion erronea` | `aplicaciones de emergencia` |
+| `codigo qr` | `codigos qr` |  |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -408,7 +435,7 @@ Fundamentos de informática, computación, tecnologías de información, sistema
 - No usar esta categoría solo porque el curso se imparta mediante tecnología; debe tratar de TIC como materia.
 - `IT`, `tic`, `technology` e `informatica` son disparadores cortos o amplios: revisar siempre el texto completo y el orden de especificidad.
 
-#### Sin?nimos y disparadores l?xicos configurados (`mappings/vocab_map.yml`)
+#### Sinonimos y disparadores lexicos configurados (`mappings/vocab_map.yml`)
 
 | Literal | Literal | Literal | Literal |
 |---|---|---|---|
@@ -426,7 +453,9 @@ Fundamentos de informática, computación, tecnologías de información, sistema
 | `systems diagramming` | `systems approach` | `sistemas multimedia` | `realidad mixta` |
 | `mixed reality` | `realidad virtual` | `realidad aumentada` | `hololens` |
 | `blockchain` | `usabilidad` | `reparacion de celulares` | `reparacion de computadoras` |
-| `dispositivos electronicos` |  |  |  |
+| `dispositivos electronicos` | `computadores` | `equipo de computo` | `reparacion de equipo de computo` |
+| `instalacion y reparacion de equipo de computo` | `reparacion de laptops` | `reparador de celulares` | `celulares y tablets` |
+| `reparador de tv` |  |  |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -455,7 +484,7 @@ Administración, gestión empresarial, emprendimiento, finanzas, contabilidad, e
 - Atención al cliente operativa, servicio al huésped o comedor → `#17`; administración de la función comercial → permanece en `#07`.
 - `financial services` no es un disparador de servicios hosteleros: tampoco aparece como sinónimo configurado. No inferir `#17` por la palabra inglesa *services*.
 
-#### Sin?nimos y disparadores l?xicos configurados (`mappings/vocab_map.yml`)
+#### Sinonimos y disparadores lexicos configurados (`mappings/vocab_map.yml`)
 
 | Literal | Literal | Literal | Literal |
 |---|---|---|---|
@@ -478,7 +507,17 @@ Administración, gestión empresarial, emprendimiento, finanzas, contabilidad, e
 | `reclutamiento` | `contratacion` | `elaboracion de cv` | `estructura de un cv` |
 | `entrevista de trabajo` | `entrevistas de trabajo` | `informes ejecutivos` | `juntas de trabajo` |
 | `dynamics 365` | `functional consultant` | `legislacion sanitaria` | `customer service` |
-| `autoempleate` |  |  |  |
+| `autoempleate` | `exhibicion de productos` | `cajero de tienda` | `tienda de autoservicio` |
+| `cuenta de banco` | `cuenta bancaria` | `inversiones personales` | `analista de inversiones` |
+| `bolsa de valores` | `mercado de valores` | `mercado de capitales` | `impuestos` |
+| `tipos de interes` | `tasas de interes` | `planea tu retiro` | `sal de tus deudas` |
+| `finanzas personales` | `criptomonedas` | `criptomoneda` | `lavado de dinero` |
+| `estrategia de precios` | `identidad de tu negocio` | `cultura empresarial` | `cultura de servicio` |
+| `ganar con tus habilidades` | `la empresa` | `arquitectura organizacional` | `factor humano` |
+| `delegacion de tareas` | `evaluador de procesos` | `indicadores clave` | `kpi` |
+| `plan de produccion` | `supervisor de operaciones` | `auxiliar operativo` | `manejo de riesgos` |
+| `responsabilidad social` | `normalidad laboral` | `curriculum` | `embalado` |
+| `embalador` | `empaquetado` | `empaquetador` | `suministro` |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -507,7 +546,7 @@ Ingeniería mecánica, eléctrica, electrónica, civil, industrial y química; r
 - Agricultura, silvicultura, pesca y veterinaria → `#10`, no ingeniería, salvo que el curso trate específicamente ingeniería industrial aplicada.
 - Diseño gráfico, artes visuales y humanidades → `#13`.
 
-#### Sin?nimos y disparadores l?xicos configurados (`mappings/vocab_map.yml`)
+#### Sinonimos y disparadores lexicos configurados (`mappings/vocab_map.yml`)
 
 | Literal | Literal | Literal | Literal |
 |---|---|---|---|
@@ -529,7 +568,12 @@ Ingeniería mecánica, eléctrica, electrónica, civil, industrial y química; r
 | `tecnico minero` | `mineria` | `circuitos impresos` | `arneses electricos` |
 | `materiales compuestos` | `recubrimientos` | `impresion 3d` | `impresoras 3d` |
 | `modelado 3d` | `modelos 3d` | `desmote de algodon` | `montacarguista` |
-| `montacargas` | `manejo manual de cargas` |  |  |
+| `montacargas` | `manejo manual de cargas` | `envasado` | `etiquetado` |
+| `vivienda rural` | `pisos de loseta` | `instalador de pisos` | `instalador de tejados` |
+| `tejados` | `techos verdes` | `produccion de litio` | `jefe de mantenimiento` |
+| `excavadora` | `operador de excavadora` | `pintor` | `plomeros` |
+| `fontaneros` | `instaladores de tuberia` | `seguridad e higiene` | `detectores de gas` |
+| `ingenieria petrolera` | `mc petroleo` |  |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -558,7 +602,7 @@ Matemáticas, cálculo, álgebra, geometría, probabilidad, estadística, físic
 - Matemáticas o estadística como herramienta dentro de otra disciplina pueden conservarse en `keywords` mientras la categoría principal refleje el objetivo del curso.
 - Salud y ciencias clínicas → `#11`.
 
-#### Sin?nimos y disparadores l?xicos configurados (`mappings/vocab_map.yml`)
+#### Sinonimos y disparadores lexicos configurados (`mappings/vocab_map.yml`)
 
 | Literal | Literal | Literal | Literal |
 |---|---|---|---|
@@ -598,7 +642,7 @@ Sostenibilidad y desarrollo sostenible; cambio climático, ecología, biodiversi
 - Ciencias naturales generales → `#09`; un curso de biología ambiental o ecología con disparadores específicos se enruta aquí por el patrón más largo/temático.
 - La categoría agrupa campos CINE-F `08` y `052` para fines de catálogo; no implica que agricultura y cambio climático sean equivalentes.
 
-#### Sin?nimos y disparadores l?xicos configurados (`mappings/vocab_map.yml`)
+#### Sinonimos y disparadores lexicos configurados (`mappings/vocab_map.yml`)
 
 | Literal | Literal | Literal | Literal |
 |---|---|---|---|
@@ -622,7 +666,10 @@ Sostenibilidad y desarrollo sostenible; cambio climático, ecología, biodiversi
 | `potabilizacion` | `agua residual` | `aguas residuales` | `ahorro de agua` |
 | `cuerpos de agua` | `calidad del aire` | `agentes contaminantes` | `hidroelectrica` |
 | `frutas y verduras` | `productos vegetales` | `huerto urbano` | `huertos urbanos` |
-| `sustentabilidad` | `energia` | `mario molina premio nobel` |  |
+| `sustentabilidad` | `energia` | `mario molina premio nobel` | `cultivo de vegetales` |
+| `vegetales organicos` | `cultivos vegetales` | `productor de grillos` | `productor de traspatio` |
+| `autoconsumo` | `mejora tu suelo` | `cosecha de agua` | `cultivo de agua` |
+| `cultura ambiental` | `embalajes sostenibles` | `florista` | `ecos de la naturaleza` |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -651,7 +698,7 @@ Salud, medicina, enfermería, farmacia, nutrición, dietética, psicología, sal
 - Seguridad e higiene laboral / prevención de riesgos laborales → `#17` por el anclaje de servicios de higiene/seguridad configurado en CINE-F `102`.
 - Veterinaria → `#10`, conforme al campo CINE-F `08` asignado por el proyecto.
 
-#### Sin?nimos y disparadores l?xicos configurados (`mappings/vocab_map.yml`)
+#### Sinonimos y disparadores lexicos configurados (`mappings/vocab_map.yml`)
 
 | Literal | Literal | Literal | Literal |
 |---|---|---|---|
@@ -669,7 +716,11 @@ Salud, medicina, enfermería, farmacia, nutrición, dietética, psicología, sal
 | `primer respondiente` | `cruz roja` | `donacion de organos` | `trasplante de organos` |
 | `tecnicas quirurgicas` | `mis medicinas` | `cuidador de personas` | `higiene personal` |
 | `relajacion corporal` | `prevencion de accidentes` | `enfermedades` | `cuidado social` |
-| `donacion y trasplante de organos` |  |  |  |
+| `donacion y trasplante de organos` | `telemedicina` | `calentamiento antes del ejercicio` | `capsulas para tu cuidado` |
+| `manejo de estres` | `estres` | `vigilo mi azucar` | `comer para estar bien` |
+| `medidas generales de higiene` | `evitar contagios` | `creciendo sanos` | `prevencion a tu alcance` |
+| `obesidad` | `post-covid` | `rehabilitacion` | `cuestiones de peso` |
+| `porque me quiero me muevo` | `y si no me cuido` |  |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -697,7 +748,7 @@ Educación, pedagogía, didáctica, docencia, formación docente, e-learning, te
 - Aprender ofimática o herramientas digitales como estudiante → `#05`; formación docente en el uso pedagógico de tecnología → `#12` si ese es el objetivo explícito.
 - Curso sobre una materia (por ejemplo programación) impartido en línea no es automáticamente educación/pedagogía; clasificar por contenido, no por modalidad.
 
-#### Sin?nimos y disparadores l?xicos configurados (`mappings/vocab_map.yml`)
+#### Sinonimos y disparadores lexicos configurados (`mappings/vocab_map.yml`)
 
 | Literal | Literal | Literal | Literal |
 |---|---|---|---|
@@ -711,7 +762,9 @@ Educación, pedagogía, didáctica, docencia, formación docente, e-learning, te
 | `aprendizaje basado en problemas` | `aprendizajes fundamentales` | `facilitador de grupos` | `comprension lectora` |
 | `prueba pisa` | `ensena con stem` | `ciencia y los ninos` | `k-12 educator` |
 | `higher ed educator` | `school leader` | `teach access` | `lengua de senas` |
-| `docentes vintage` | `maestro innovador` | `que es aprender` |  |
+| `docentes vintage` | `maestro innovador` | `que es aprender` | `learning how to learn` |
+| `study skills` | `atrevete a saber` | `centro escolar` | `cuidador de ninos` |
+| `jugar para crecer` |  |  |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -740,7 +793,7 @@ Artes visuales y escénicas, historia, filosofía, filología, lingüística, li
 - La traducción y la interpretación aparecen como disparadores configurados en `#15`; si el curso trata teoría, historia o análisis lingüístico/literario, revisar manualmente el resultado.
 - Ciencias sociales, periodismo e información → `#14`; diseño industrial → `#08`.
 
-#### Sin?nimos y disparadores l?xicos configurados (`mappings/vocab_map.yml`)
+#### Sinonimos y disparadores lexicos configurados (`mappings/vocab_map.yml`)
 
 | Literal | Literal | Literal | Literal |
 |---|---|---|---|
@@ -759,7 +812,9 @@ Artes visuales y escénicas, historia, filosofía, filología, lingüística, li
 | `ecos musicales` | `teatralidades` | `novela` | `amor por la lectura` |
 | `escritura expresiva` | `escritura reflexiva` | `ortografia y redaccion` | `museo soumaya` |
 | `contar historias` | `imagen y lenguaje visual` | `diseno de interiores` | `inclusive design` |
-| `diseno inclusivo` | `pensamiento creativo` |  |  |
+| `diseno inclusivo` | `pensamiento creativo` | `experiencia de usuario` | `diseno ux` |
+| `wireframes` | `entornos virtuales` | `mc 3d` | `mc creatividad` |
+| `tratamiento de la imagen` | `vislumbraron el pacifico` |  |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -787,7 +842,7 @@ Ciencias sociales, sociología, ciencia política, relaciones internacionales, a
 - Comunicación interpersonal, hablar en público o pensamiento crítico como habilidades transversales → `#16`; periodismo y sistemas de información pública → `#14`.
 - Sistemas de información empresariales o telecomunicaciones → `#06` si son TIC como materia.
 
-#### Sin?nimos y disparadores l?xicos configurados (`mappings/vocab_map.yml`)
+#### Sinonimos y disparadores lexicos configurados (`mappings/vocab_map.yml`)
 
 | Literal | Literal | Literal | Literal |
 |---|---|---|---|
@@ -800,7 +855,7 @@ Ciencias sociales, sociología, ciencia política, relaciones internacionales, a
 | `cultura de paz` | `prevencion de la violencia` | `prevengo la violencia` | `derechos humanos` |
 | `derechos de las ninas` | `gobernanza` | `participacion ciudadana` | `inclusion social` |
 | `discapacidad intelectual` | `sociedad global` | `voz para medios` | `videoblog` |
-| `citas y referencias bibliograficas` | `political and social change` |  |  |
+| `citas y referencias bibliograficas` | `political and social change` | `vida libre de violencia` | `ver para prever` |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -829,7 +884,7 @@ Aprendizaje y adquisición de lenguas extranjeras, vocabulario y gramática prá
 - El nombre de la lengua del contenido (`inLanguage`) no basta para clasificar el curso aquí.
 - No confundir un curso de idioma con educación de idiomas para docentes (`#12`) cuando el objetivo sea la metodología de enseñanza.
 
-#### Sin?nimos y disparadores l?xicos configurados (`mappings/vocab_map.yml`)
+#### Sinonimos y disparadores lexicos configurados (`mappings/vocab_map.yml`)
 
 | Literal | Literal | Literal | Literal |
 |---|---|---|---|
@@ -877,7 +932,7 @@ Desarrollo y productividad personal, gestión del tiempo, liderazgo personal, in
 - El literal español `productividad personal` aparece en `#05` y `#16`, con igual longitud; por el orden YAML gana `#05`. `personal productivity` está configurado en `#16`.
 - `liderazgo`/`leadership` genéricos aparecen en `#07`; `liderazgo personal`/`personal leadership` son disparadores más específicos de esta categoría.
 
-#### Sin?nimos y disparadores l?xicos configurados (`mappings/vocab_map.yml`)
+#### Sinonimos y disparadores lexicos configurados (`mappings/vocab_map.yml`)
 
 | Literal | Literal | Literal | Literal |
 |---|---|---|---|
@@ -886,17 +941,20 @@ Desarrollo y productividad personal, gestión del tiempo, liderazgo personal, in
 | `liderazgo personal` | `personal leadership` | `inteligencia emocional` | `emotional intelligence` |
 | `soft skills` | `habilidades blandas` | `comunicacion interpersonal` | `interpersonal communication` |
 | `oratoria` | `public speaking` | `pensamiento critico` | `critical thinking` |
-| `tecnicas de estudio` | `study skills` | `aprendizaje autonomo` | `self-directed learning` |
-| `empleabilidad` | `employability` | `curriculum vitae` | `busqueda de empleo` |
-| `job search` | `deportes` | `sports` | `fitness` |
-| `professional skills` | `habilidades de negociacion` | `habilidades de presentacion` | `hablar para transmitir` |
-| `toma de decisiones` | `decisiones complejas` | `manejo de conflictos` | `resolucion de conflictos` |
-| `manejo de crisis` | `autogestion` | `autoestima` | `resiliencia` |
-| `empatia` | `competencias socioemocionales` | `valores humanos` | `juego limpio` |
-| `trabajo en equipo` | `disciplina en el trabajo` | `retroalimentacion en el trabajo` | `actitud de servicio` |
-| `practicas de cortesia` | `crecimiento integral` | `equilibrio de vida` | `vida y familia` |
-| `formacion humana` | `formacion humana aprende` | `lideres del siglo xxi` | `voluntarios` |
-| `dinamica de grupos` | `engaging stakeholders` | `compelling reports` | `aprender a aprender` |
+| `tecnicas de estudio` | `aprendizaje autonomo` | `self-directed learning` | `empleabilidad` |
+| `employability` | `curriculum vitae` | `busqueda de empleo` | `job search` |
+| `deportes` | `sports` | `fitness` | `professional skills` |
+| `habilidades de negociacion` | `habilidades de presentacion` | `hablar para transmitir` | `toma de decisiones` |
+| `decisiones complejas` | `manejo de conflictos` | `resolucion de conflictos` | `manejo de crisis` |
+| `autogestion` | `autoestima` | `resiliencia` | `empatia` |
+| `competencias socioemocionales` | `valores humanos` | `juego limpio` | `trabajo en equipo` |
+| `disciplina en el trabajo` | `retroalimentacion en el trabajo` | `actitud de servicio` | `practicas de cortesia` |
+| `crecimiento integral` | `equilibrio de vida` | `vida y familia` | `formacion humana` |
+| `formacion humana aprende` | `lideres del siglo xxi` | `voluntarios` | `dinamica de grupos` |
+| `engaging stakeholders` | `compelling reports` | `aprender a aprender` | `adaptacion al cambio` |
+| `autoconocimiento` | `solucionar problemas` | `integridad` | `manejo de contingencias` |
+| `merito` | `podcast asume` | `relaciones personales` | `solidaridad` |
+| `versatilidad` |  |  |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -925,7 +983,7 @@ Turismo, hostelería, gastronomía, cocina, panadería, repostería, coctelería
 - Salud clínica → `#11`; habilidades de comunicación interpersonal → `#16`.
 - Turismo, transporte y seguridad se agrupan por la decisión operativa Cursodex y por campos CINE-F `10`; no se deben concatenar cursos de estos subdominios sin comprobar afinidad y prerrequisitos.
 
-#### Sin?nimos y disparadores l?xicos configurados (`mappings/vocab_map.yml`)
+#### Sinonimos y disparadores lexicos configurados (`mappings/vocab_map.yml`)
 
 | Literal | Literal | Literal | Literal |
 |---|---|---|---|
@@ -946,7 +1004,8 @@ Turismo, hostelería, gastronomía, cocina, panadería, repostería, coctelería
 | `aseador` | `conductor de transporte` | `transporte publico` | `transporte ejecutivo` |
 | `operador de autotransporte` | `autotransporte` | `formacion para conductores` | `movilidad motorizada` |
 | `seguridad vial` | `transportes` | `alimentos` | `moda y belleza` |
-| `banderero` | `repartidor` |  |  |
+| `banderero` | `repartidor` | `vehiculo seguro` | `movilidad no motorizada` |
+| `operacion de flotas` | `flotas eficientes` | `viajes 2.0` | `herramientas y recursos en linea` |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 

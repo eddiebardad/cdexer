@@ -58,7 +58,7 @@ Cursodex es un catálogo académico abierto, semántico e interoperable que agre
 El repositorio ha superado los **Pasos 1, 2, 3 y 4A–4C**, con validación de pruebas de sistema operativo, lint y tipado:
 
 * **Gestión de Entorno y Gobernanza (`pyproject.toml`, `uv.lock`):**
-  * Entorno totalmente gestionado por `uv` (`link-mode = "copy"`), con paquete instalable y versión de release `0.9.2`.
+  * Entorno totalmente gestionado por `uv` (`link-mode = "copy"`), con paquete instalable y versión de release `0.9.3`.
   * Dependencias fijadas y reproducibles para HTTP (`httpx`, `playwright`), extracción (`extruct`, `beautifulsoup4`, `lxml`, `lxml-html-clean`, `html5lib`), modelo (`pydantic`, `pyyaml`) y CLI (`typer`, `click`, `typing-extensions`).
   * Dependencias de desarrollo completas (`pytest`, `pytest-httpx`, `respx`, `ruff`, `mypy`).
 
@@ -104,7 +104,7 @@ El repositorio ha superado los **Pasos 1, 2, 3 y 4A–4C**, con validación de p
 
 El catálogo v1 queda limitado a cuatro proveedores operativos: `ms_learn`, `openlearn`, `aprende` y `netacad`. HubSpot Academy se movió a `legacy/` y está excluido del tracking: su sitemap ya no publicaba rutas `/courses/` y la shell SPA española no ofrecía metadatos de curso utilizables en estático.
 
-### 2.3 Arquitectura modular de `0.9.2`
+### 2.3 Arquitectura modular de `0.9.3`
 
 `mappings/providers.yml` declara la identidad, los hosts válidos, el idioma y la política de credencial de cada fuente, además de sus estrategias. `core/manifest.py` valida el contrato con Pydantic; `core/drivers.py` registra drivers por nombre e incluye `sitemap_jsonld` para futuros proveedores con sitemaps XML/XML.GZ y Schema.org JSON-LD.
 
@@ -113,6 +113,8 @@ El catálogo v1 queda limitado a cuatro proveedores operativos: `ms_learn`, `ope
 La clasificación trabaja primero con el título, después con keywords y finalmente con una pista estructurada no canónica; las etiquetas paraguas multitemáticas solo aportan un fallback. Aprende conserva `sector.name` como keyword y consulta su endpoint de detalle cuando falte descripción o la clasificación del listado siga pendiente. La inferencia local usa título, keywords, slug y descripción con pesos y fronteras léxicas, ignorando menciones contextuales genéricas como «medio ambiente» y «condición física»; los empates ambiguos permanecen pendientes.
 
 La versión `0.9.2` amplía el vocabulario con señales auditadas de Aprende.org, Microsoft Learn, OpenLearn y Cisco Networking Academy sin cambiar las 17 categorías canónicas. También elimina los sinónimos aislados `it`, `c`, `r` y `go`, prioriza arquitectura cloud/software frente al sentido civil de «arquitectura» y filtra placeholders adicionales de Aprende antes de aplicar `--limit`.
+
+La versión `0.9.3` cierra huecos auditados del vocabulario, normaliza siglas punteadas como `C.V.` y evita que señales técnicas desplacen cursos de software/cloud/datos/UX a Ingeniería. Aprende.org filtra tipos de vacante/panel y hubs exactos, sin descartar cursos legítimos sobre violencia, ASUME o producción de podcasts.
 
 La política `access_type_mode: fixed` asigna `default_access_type` a todos los cursos gratuitos; `detect` infiere cada curso desde metadatos/HTML y usa el default solo cuando faltan señales explícitas. Los cuatro proveedores activos usan `Gratis con certificado` en modo `fixed`. Cursos de pago continúan omitiéndose antes de consumir `--limit`; `BatchQualityGate` acepta cualquier `AccessType` válido si el acceso al curso es gratuito.
 
@@ -166,7 +168,7 @@ El Paso 4 completa los adaptadores de proveedores reales y la infraestructura se
 
 HubSpot Academy se retiró a `legacy/` después de que el sondeo confirmara que su sitemap ya no publicaba rutas `/courses/` y la shell HTML española carecía de datos estáticos de curso.
 
-### 3.4 Evolución modular `0.9.1`
+### 3.4 Evolución modular `0.9.3`
 
 El catálogo `providers.yml` también alimenta `cursodex providers [--format table|json]`, `--provider all` y `--skip-waf-sensitive`. Los cuatro drivers específicos delegan en sus adaptadores existentes; el driver genérico `sitemap_jsonld` soporta `urlset`, `sitemapindex`, compresión gzip, filtro opcional de URL y nodos `Course` dentro de `@graph`.
 
@@ -181,6 +183,8 @@ La versión `0.9.0` añade `jsonl` y `.jsonl.gz` con verificación de footer y S
 La versión `0.9.1` responde al bloqueo local de Cloudflare en OpenLearn: tras errores HTTPX de WAF permite rutas alternativas configuradas y un respaldo Chromium con un solo contexto/página. El navegador obtiene el sitemap anunciado por `robots.txt`, recorre cursos con pausa de cortesía y se detiene inmediatamente ante un desafío o CAPTCHA; OpenLearn sigue marcado como sensible a WAF para ejecución en VPS.
 
 La versión `0.9.2` amplía las 17 categorías con vocabulario auditado de los cuatro proveedores, elimina colisiones cortas bilingües, da prioridad a señales específicas del título frente a etiquetas paraguas, conserva sectores estructurados de Aprende.org y amplía el filtro de títulos placeholder. No altera los contratos de exportación.
+
+La versión `0.9.3` completa sinónimos auditados para cursos de Aprende.org y Microsoft Learn, normaliza siglas con puntos antes del matching, protege categorías tecnológicas frente a términos industriales polisémicos y descarta ofertas, paneles estadísticos y hubs exactos de Aprende.org. Conserva intactos los contratos de exportación y las 17 categorías canónicas.
 
 ### 3.5 Suite offline y criterios de aceptación
 

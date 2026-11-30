@@ -152,7 +152,48 @@ class AprendeProvider(ProviderBase):
         raw_name = sector.get("name") if isinstance(sector, dict) else None
         return clean_text_field(raw_name) if isinstance(raw_name, str) else None
 
+    @classmethod
+    def _is_non_course_item(cls, item: dict[str, Any]) -> bool:
+        name = item.get("name")
+        if isinstance(name, str) and is_placeholder_course_title(name):
+            return True
+
+        raw_course_type_id = item.get("courseTypeId")
+        numeric_course_type = (
+            isinstance(raw_course_type_id, (int, float))
+            and not isinstance(raw_course_type_id, bool)
+            and raw_course_type_id in {8, 9}
+        )
+        string_course_type = (
+            isinstance(raw_course_type_id, str)
+            and raw_course_type_id.strip() in {"8", "9"}
+        )
+        if numeric_course_type or string_course_type:
+            return True
+
+        sector_name = cls._sector_name(item)
+        if sector_name and sector_name.casefold() == "panel":
+            return True
+
+        raw_description = item.get("description")
+        description = (
+            clean_text_field(raw_description)
+            if isinstance(raw_description, str)
+            else None
+        )
+        return bool(
+            description
+            and re.match(r"^panel\s+estad[ií]stico\b", description, re.IGNORECASE)
+        )
+
     def _map_to_course(self, item: dict[str, Any]) -> Course | None:
+        if self._is_non_course_item(item):
+            logger.debug(
+                "Skipping Aprende non-course record id=%s",
+                item.get("id"),
+            )
+            return None
+
         course_id = item.get("id")
         name = item.get("name")
         if not isinstance(name, str) or not name.strip():
@@ -307,6 +348,12 @@ class AprendeProvider(ProviderBase):
                                 if value is not None
                             },
                         }
+                        if self._is_non_course_item(merged):
+                            logger.debug(
+                                "Skipping Aprende detail non-course record id=%s",
+                                course_id,
+                            )
+                            continue
                         if self._sector_name(detail) is None:
                             merged["sector"] = record.get("sector")
                         course = self._map_to_course(merged) or course

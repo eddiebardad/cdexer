@@ -31,6 +31,7 @@ from schemas.models import (
     clean_and_truncate_description,
     get_vocab_map,
     match_synonym_boundary,
+    normalize_text_for_matching,
     parse_and_normalize_duration,
 )
 
@@ -129,6 +130,24 @@ def test_synonym_boundary_accents_and_symbols():
     assert match_synonym_boundary("español", "Material didactico en espanol")
     assert match_synonym_boundary("c++", "Aprende c++ y estructuras de datos")
     assert match_synonym_boundary("c#", "Desarrollo empresarial con c# y .net")
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("C.V.", "cv"),
+        ("B.I.", "bi"),
+        ("T.I.", "ti"),
+        ("I.A.", "ia"),
+        ("U.X.", "ux"),
+        ("Estructura de un C.V.", "estructura de un cv"),
+    ],
+)
+def test_dotted_initials_normalize_before_punctuation(
+    text: str,
+    expected: str,
+) -> None:
+    assert normalize_text_for_matching(text) == expected
 
 
 @pytest.mark.parametrize(
@@ -409,7 +428,11 @@ def test_category_specificity_ordering():
     ("title", "description", "expected"),
     [
         ("How it works", "A sufficiently detailed course description.", "Pendiente_Categoria"),
-        ("Elaboración de C.V.", "A sufficiently detailed course description.", "Pendiente_Categoria"),
+        (
+            "Elaboración de C.V.",
+            "A sufficiently detailed course description.",
+            "Administración de Empresas y Derecho",
+        ),
         (
             "Electricista",
             "Aprende seguridad y condición física durante el trabajo.",
@@ -498,6 +521,102 @@ def test_audited_provider_vocabulary_and_ambiguous_collections(
         url="https://example.com/courses/audited-vocabulary",
         description="A sufficiently detailed course description for category validation.",
         in_language="en",
+    )
+
+    assert course.category == expected
+
+
+@pytest.mark.parametrize(
+    ("title", "keywords", "expected"),
+    [
+        (
+            "Arquitectura de una plataforma de datos en Azure",
+            [],
+            "Ciencia de Datos e Inteligencia Artificial",
+        ),
+        ("Arquitectura de plataforma", ["Azure"], "Redes, Cloud y Ciberseguridad"),
+        (
+            "Automatización del flujo de trabajo con Acciones de GitHub",
+            [],
+            "Redes, Cloud y Ciberseguridad",
+        ),
+        (
+            "An introduction to web applications architecture",
+            [],
+            "Programación y Desarrollo de Software",
+        ),
+        (
+            "Diseñador de experiencia de usuario (UX)",
+            [],
+            "Artes, Diseño y Humanidades",
+        ),
+        ("MC Arquitectura organizacional", [], "Administración de Empresas y Derecho"),
+        ("Instalador de techos verdes", [], "Ingeniería, Industria y Construcción"),
+        ("Cimentación de una obra", [], "Ingeniería, Industria y Construcción"),
+        ("Técnico minero", [], "Ingeniería, Industria y Construcción"),
+        ("Técnico en electrónica", [], "Ingeniería, Industria y Construcción"),
+        (
+            "Diseñador de circuitos impresos (PCB)",
+            [],
+            "Ingeniería, Industria y Construcción",
+        ),
+        ("Mecánico automotriz", [], "Ingeniería, Industria y Construcción"),
+        ("Estructura de un C.V.", [], "Administración de Empresas y Derecho"),
+        (
+            "Exhibición de productos",
+            ["posicionamiento", "producto", "psicología", "consumidor"],
+            "Administración de Empresas y Derecho",
+        ),
+        ("Cyber Threat Management", [], "Redes, Cloud y Ciberseguridad"),
+        ("Agente de ventas digital", [], "Marketing Digital y Comercio Electrónico"),
+        (
+            "Introducción a Azure Cosmos DB for NoSQL",
+            [],
+            "Programación y Desarrollo de Software",
+        ),
+        ("Learning how to learn", [], "Educación y Pedagogía"),
+    ],
+)
+def test_audited_context_and_vocabulary_classification(
+    title: str,
+    keywords: list[str],
+    expected: str,
+) -> None:
+    course = Course(
+        name=title,
+        url="https://example.com/courses/audited-context",
+        description="A sufficiently detailed course description for category validation.",
+        in_language="en",
+        keywords=keywords,
+    )
+
+    assert course.category == expected
+
+
+@pytest.mark.parametrize(
+    ("title", "expected"),
+    [
+        ("Azure Cosmos DB", "Programación y Desarrollo de Software"),
+        ("SQL", "Programación y Desarrollo de Software"),
+        ("Conceptos sobre los datos", "Ciencia de Datos e Inteligencia Artificial"),
+        ("Linux", "Redes, Cloud y Ciberseguridad"),
+    ],
+)
+def test_technical_title_precedes_generic_business_keywords(
+    title: str,
+    expected: str,
+) -> None:
+    course = Course(
+        name=title,
+        url="https://learn.microsoft.com/courses/technical-title",
+        description="A sufficiently detailed technical course description.",
+        in_language="en",
+        keywords=[
+            "business owner",
+            "business user",
+            "business applications",
+            "data management",
+        ],
     )
 
     assert course.category == expected

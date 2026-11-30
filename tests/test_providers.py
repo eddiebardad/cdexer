@@ -345,6 +345,34 @@ def test_ms_learn_uses_roles_only_when_content_signals_are_unclassified() -> Non
     assert category == "Administración de Empresas y Derecho"
 
 
+@pytest.mark.parametrize(
+    ("title", "expected_category"),
+    [
+        ("Azure Cosmos DB", "Programación y Desarrollo de Software"),
+        ("SQL", "Programación y Desarrollo de Software"),
+        ("Conceptos sobre los datos", "Ciencia de Datos e Inteligencia Artificial"),
+        ("Linux", "Redes, Cloud y Ciberseguridad"),
+    ],
+)
+def test_ms_learn_technical_titles_override_generic_business_roles(
+    title: str,
+    expected_category: str,
+) -> None:
+    category = MicrosoftLearnProvider._category_for_signals(
+        subjects=[],
+        products=[],
+        roles=[
+            "business owner",
+            "business user",
+            "business applications",
+            "data management",
+        ],
+        title=title,
+    )
+
+    assert category == expected_category
+
+
 def test_ms_learn_can_include_modules_and_uses_duration_fallback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -924,6 +952,129 @@ def test_aprende_maps_catalog_course_and_uses_repository_user_agent(
 
 
 @pytest.mark.parametrize(
+    "changes",
+    [
+        {"courseTypeId": 8},
+        {"courseTypeId": 9},
+        {"courseTypeId": "8"},
+        {"sector": {"name": "pAnEl"}},
+        {"description": " Panel estadístico mensual de indicadores."},
+        {"name": "Vacante | Cajero"},
+        {"name": "Vacante: Desarrollador Inbursa"},
+        {"name": "Educación Inicial (panel)"},
+        {"name": "Asume panel"},
+        {"name": "PakiniCourse"},
+        {"name": "MITOPENCOURSEWARE"},
+        {"name": "Zjuntos"},
+        {"name": "Z ver para Prever"},
+        {"name": "Videos"},
+        {"name": "Finder"},
+    ],
+)
+def test_aprende_rejects_non_course_catalog_records(
+    changes: dict[str, Any],
+) -> None:
+    item = _aprende_item(104)
+    item.update(changes)
+
+    assert AprendeProvider()._map_to_course(item) is None
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Prevención de la violencia",
+        "Ver para Prever",
+        "Podcast",
+        "Guatemala",
+        "Telcel: herramientas digitales",
+        "ASUME: prevención de violencia",
+    ],
+)
+def test_aprende_keeps_legitimate_titles_outside_panel_and_vacancy_filters(
+    title: str,
+) -> None:
+    item = _aprende_item(105)
+    item["name"] = title
+    item["courseTypeId"] = 1
+
+    assert AprendeProvider()._map_to_course(item) is not None
+
+
+def test_aprende_filters_non_course_records_before_applying_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(config, "COURTESY_DELAY", 0.0)
+    records = []
+    excluded: list[dict[str, Any]] = [
+        {"courseTypeId": 8, "name": "Vacante | Cajero"},
+        {"courseTypeId": 9, "name": "Panel de indicadores"},
+        {"sector": {"name": "Panel"}, "name": "Curso estadístico"},
+        {"description": "Panel estadístico mensual", "name": "Curso de datos"},
+        {"name": "MITOPENCOURSEWARE"},
+        {"name": "PakiniCourse"},
+    ]
+    for course_id, overrides in enumerate(excluded, start=106):
+        item = _aprende_item(course_id)
+        item.update(overrides)
+        records.append(item)
+    for course_id, title in enumerate(
+        ("Prevención de la violencia", "Ver para Prever", "Podcast"),
+        start=112,
+    ):
+        item = _aprende_item(course_id)
+        item["name"] = title
+        item["courseTypeId"] = 1
+        records.append(item)
+
+    with respx.mock:
+        respx.get(_APRENDE_CATALOG_URL).mock(
+            return_value=httpx.Response(200, json=records)
+        )
+        courses = list(AprendeProvider().scrape(AprendeProvider.default_url, limit=3))
+
+    assert [course.name for course in courses] == [
+        "Prevención de la violencia",
+        "Ver para Prever",
+        "Podcast",
+    ]
+
+
+@pytest.mark.parametrize(
+    "detail",
+    [
+        {"courseTypeId": 9},
+        {"sector": {"name": "Panel"}},
+        {"description": "Panel estadístico de seguimiento"},
+    ],
+)
+def test_aprende_discards_non_course_detail_instead_of_falling_back(
+    monkeypatch: pytest.MonkeyPatch,
+    detail: dict[str, Any],
+) -> None:
+    monkeypatch.setattr(config, "COURTESY_DELAY", 0.0)
+    item = _aprende_item(118, description=None)
+    item["courseTypeId"] = 1
+    detail_url = "https://besvc.capacitateparaelempleo.org/api/Courses/118?platformId=2"
+    detail_payload = {
+        "id": 118,
+        "description": "A complete detail description.",
+        **detail,
+    }
+
+    with respx.mock:
+        respx.get(_APRENDE_CATALOG_URL).mock(
+            return_value=httpx.Response(200, json=[item])
+        )
+        respx.get(detail_url).mock(
+            return_value=httpx.Response(200, json=detail_payload)
+        )
+        courses = list(AprendeProvider().scrape(AprendeProvider.default_url))
+
+    assert courses == []
+
+
+@pytest.mark.parametrize(
     ("sector_name", "expected_category"),
     [
         ("Docentes", "Educación y Pedagogía"),
@@ -1012,7 +1163,6 @@ def test_aprende_specific_title_precedes_structured_sector(
         "Nearshoring",
         "Superior",
         "Profesionalización",
-        "Panel",
         "Cursos prácticos",
         "Cursos en línea",
         "Alianzas",

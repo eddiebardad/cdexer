@@ -1,4 +1,4 @@
-# Cursodex Extractor — Guardrails Permanentes del Agente (v0.9.2)
+# Cursodex Extractor — Guardrails Permanentes del Agente (v0.9.3)
 
 > Este archivo define las reglas inquebrantables para cualquier agente de IA
 > que trabaje sobre el repositorio `cursos` (cursodex-extractor).
@@ -88,6 +88,8 @@ Nunca usar `sys.exit()` directamente: siempre `raise typer.Exit(code=N)`.
 - Las 17 categorías canónicas (CINE-F 2013 + DigComp 2.2, DigCompEdu, EntreComp, LifeComp y GreenComp) se definen únicamente en `mappings/vocab_map.yml`.
 - Para pistas no canónicas, priorizar el título frente a keywords y categoría estructurada; las etiquetas paraguas multitemáticas solo son fallback. Dentro de cada señal, prevalece la coincidencia léxica más larga y el orden del vocabulario desempata.
 - El matching de sinónimos **debe usar límites de palabra (`\b...\b` / caracteres no alfanuméricos)**. No añadir sinónimos aislados ambiguos como `"it"`, `"r"`, `"c"` o `"go"`; usar formas explícitas (`"it support"`, `"c++"`, `"r programming"`, `"golang"`).
+- Normalizar siglas punteadas antes de convertir puntuación en espacios, preservando `+`, `#` y `&`. Si título o keywords contienen señales tecnológicas, impedir que sustantivos industriales polisémicos deriven a `#08`, sin suprimir términos físicos específicos.
+- Aprende.org descarta por tipo `8`/`9`, sector `Panel`, descripción que empieza por `Panel estadístico`, vacantes y hubs/títulos placeholder exactos antes de consumir `--limit`. No filtrar `Podcast`, `Ver para Prever` ni cursos legítimos sobre violencia, países, Telcel o ASUME.
 - Si ningún sinónimo coincide → `category = "Pendiente_Categoria"` + `needs_review = True`.
 - Prohibido hardcodear mapeos de categorías dentro de los providers o parsers.
 
@@ -134,9 +136,9 @@ Cursos de pago o pruebas temporales ("7 días gratis") deben **rechazarse con `V
 
 ## Proveedores activos v1
 
-Los Pasos 1–4C están completados y el catálogo modular v0.9.2 está implementado. `mappings/providers.yml` es la fuente única de IDs, hosts, opciones, políticas de credencial y estrategias de los proveedores activos (`ms_learn`, `openlearn`, `aprende`, `netacad`). No duplicar esa configuración en el CLI ni reactivar proveedores retirados sin actualizar manifiesto, documentación y pruebas.
+Los Pasos 1–4C están completados y el catálogo modular v0.9.3 está implementado. `mappings/providers.yml` es la fuente única de IDs, hosts, opciones, políticas de credencial y estrategias de los proveedores activos (`ms_learn`, `openlearn`, `aprende`, `netacad`). No duplicar esa configuración en el CLI ni reactivar proveedores retirados sin actualizar manifiesto, documentación y pruebas.
 
-## Arquitectura modular v0.9.2
+## Arquitectura modular v0.9.3
 
 - Validar las entradas del manifiesto mediante Pydantic en `core/manifest.py`; registrar drivers reutilizables en `core/drivers.py`. Mantener disponible `sitemap_jsonld` para futuros proveedores que publiquen sitemaps XML/XML.GZ y Schema.org JSON-LD.
 - Ejecutar estrategias mediante `StrategyRunner`: continuar ante errores upstream, calidad fallida o listas limpias vacías. Tras un WAF por HTTP solo puede probarse una alternativa declarada con `fallback_on_waf` o `transport: browser`; si Chromium recibe un desafío, no volver a golpear ese host.
@@ -145,7 +147,7 @@ Los Pasos 1–4C están completados y el catálogo modular v0.9.2 está implemen
 - `ProviderDefinition` valida `default_access_type` y `access_type_mode` (`fixed`/`detect`). En `fixed`, todos los cursos gratuitos heredan el valor por defecto; en `detect`, se conserva la inferencia explícita y se usa el default solo sin señales. `BatchQualityGate` no filtra credenciales: todos los `AccessType` son válidos si `is_accessible_for_free is True`.
 - `is_placeholder_course_title()` detecta únicamente títulos internos de prueba/staging; los proveedores y drivers lo aplican antes de consumir `--limit`, y `BatchQualityGate` lo repite como red de seguridad. No filtrar títulos legítimos que mencionen testing o digital assets.
 - Aprende.org solo elimina muletillas de bienvenida al inicio y promocionales al final de `description`; el texto intermedio no se toca y el resultado vacío permanece como `None`, sin descartar el curso.
-- `--version` / `-V` imprime `cursodex-extractor 0.9.2` en `stdout`, sale con código `0` y no emite `run_summary`.
+- `--version` / `-V` imprime `cursodex-extractor 0.9.3` en `stdout`, sale con código `0` y no emite `run_summary`.
 - JSONL usa líneas UTF-8 con LF, un footer `_cursodex_batch_eof` con conteo/hash/completitud y verificación previa a publicación atómica; `.jsonl.gz` y `.jsonld.gz` son extensiones admitidas.
 - `--limit 0` solicita el catálogo completo; `--resume` conserva un staging plano validable, `--since` filtra sitemaps por `<lastmod>` y `--cache-dir` guarda detalles opcionales de Aprende.org.
 - Los manifiestos sin adaptador Python se admiten cuando todas sus estrategias usan drivers genéricos registrados. APIs específicas, navegación no estándar y transformaciones particulares requieren conector dedicado.

@@ -42,10 +42,17 @@ _PLACEHOLDER_TITLE_PATTERNS = (
         re.IGNORECASE,
     ),
     re.compile(r"(?:capacitate|aprende)\s+assets", re.IGNORECASE),
-    re.compile(r"pakini\s+course", re.IGNORECASE),
     re.compile(
         r"(?:test(?:\s+alex)?|testing|prueba|curso\s+de\s+prueba|sample\s+course|sandbox|"
         r"lorem\s+ipsum|sin\s+t[ií]tulo|untitled)(?:[\s._#-]*\d+)?",
+        re.IGNORECASE,
+    ),
+    re.compile(r"pakini\s*course", re.IGNORECASE),
+    re.compile(r"vacante\s*[\|:-].*", re.IGNORECASE),
+    re.compile(r".*\(panel\)", re.IGNORECASE),
+    re.compile(r".*\basume panel", re.IGNORECASE),
+    re.compile(
+        r"(?:mitopencourseware|videos|zjuntos|z ver para prever|finder)",
         re.IGNORECASE,
     ),
 )

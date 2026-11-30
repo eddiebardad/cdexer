@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Manual visual de Cursodex Extractor v0.9.2: streaming JSONL, cosecha incremental, proveedores y contratos semánticos.">
-  <title>Cursodex Extractor · Manual visual v0.9.2</title>
+  <meta name="description" content="Manual visual de Cursodex Extractor v0.9.3: streaming JSONL, cosecha incremental, proveedores y contratos semánticos.">
+  <title>Cursodex Extractor · Manual visual v0.9.3</title>
   <style>
     :root {
       color-scheme: light dark;
@@ -207,7 +207,7 @@
 <body>
   <div class="layout">
     <aside class="sidebar" aria-label="Navegación del manual">
-      <a class="brand" href="#inicio">CURSODEX      <span>Manual visual · v0.9.2</span></a>
+      <a class="brand" href="#inicio">CURSODEX      <span>Manual visual · v0.9.3</span></a>
       <nav>
         <a href="#arquitectura">Arquitectura</a>
         <a href="#proveedores">Proveedores</a>
@@ -223,7 +223,7 @@
 
     <main>
       <header class="hero" id="inicio">
-        <div class="eyebrow">Cursodex Extractor · versión estable 0.9.2</div>
+        <div class="eyebrow">Cursodex Extractor · versión estable 0.9.3</div>
         <h1>Un catálogo abierto.<br>Datos que se entienden.</h1>
         <p class="lead">
           Manual ilustrado del CLI stateless que extrae metadatos de cursos gratuitos,
@@ -448,7 +448,7 @@ uv run cursodex run --url "https://example.org/catalog" --enable-bfs --max-pages
             <thead><tr><th>Opción</th><th>Propósito</th></tr></thead>
             <tbody>
               <tr><td><code>--url, -u</code></td><td>URL de catálogo o curso; el dominio detecta el proveedor.</td></tr>
-              <tr><td><code>--version, -V</code></td><td>Muestra <code>cursodex-extractor 0.9.2</code> y sale limpiamente.</td></tr>
+              <tr><td><code>--version, -V</code></td><td>Muestra <code>cursodex-extractor 0.9.3</code> y sale limpiamente.</td></tr>
               <tr><td><code>--provider, -p</code></td><td>Un ID del manifiesto o <code>all</code>.</td></tr>
               <tr><td><code>--output, -o</code></td><td>Archivo de destino o <code>-</code> para stdout (JSON-LD por defecto).</td></tr>
               <tr><td><code>--format, -f</code></td><td><code>csv</code>, <code>jsonld</code> o <code>jsonl</code>; si se omite, se infiere por extensión y <code>-</code> usa JSON-LD.</td></tr>
@@ -515,7 +515,7 @@ uv run cursodex run --url "https://example.org/catalog" --enable-bfs --max-pages
 
       <section id="vocabulario">
         <h2>7. Catálogo de categorías y niveles</h2>
-        <p>El vocabulario fuente se mantiene en <a href="../mappings/vocab_map.yml">mappings/vocab_map.yml</a> y define 17 etiquetas canónicas. Para pistas no canónicas se prioriza el título, después keywords y finalmente una categoría estructurada como fallback; dentro de cada señal prevalece la coincidencia léxica más larga y el orden del vocabulario desempata.</p>
+        <p>El vocabulario fuente se mantiene en <a href="../mappings/vocab_map.yml">mappings/vocab_map.yml</a> y define 17 etiquetas canónicas. Para pistas no canónicas se prioriza el título, después keywords y finalmente una categoría estructurada como fallback; dentro de cada señal prevalece la coincidencia léxica más larga. Las siglas punteadas se compactan y las señales tecnológicas protegen frente a coincidencias industriales ambiguas.</p>
         <div class="table-wrap">
           <table>
             <thead><tr><th>#</th><th>CINE-F 2013</th><th>Etiqueta canónica</th><th>Marco complementario</th></tr></thead>
@@ -594,7 +594,7 @@ uv run cursodex run --url "https://example.org/catalog" --enable-bfs --max-pages
       </section>
 
       <footer>
-        <p>Manual autocontenido de Cursodex Extractor v0.9.2. No necesita JavaScript ni recursos externos para navegar, imprimir o guardarse como PDF.</p>
+        <p>Manual autocontenido de Cursodex Extractor v0.9.3. No necesita JavaScript ni recursos externos para navegar, imprimir o guardarse como PDF.</p>
         <p><a href="../README.md">README</a> · <a href="../ARCHITECTURE.md">Arquitectura</a> · <a href="../PLAN.md">Plan técnico</a> · <a href="USER_GUIDE.md">Guía de usuario</a> · <a href="TAXONOMY.md">Taxonomía</a></p>
       </footer>
     </main>

@@ -137,6 +137,16 @@ def test_cli_lists_declarative_providers(output_format: str) -> None:
         "Lorem Ipsum",
         "Sin título",
         "Untitled",
+        "PakiniCourse",
+        "Vacante | Cajero",
+        "Vacante | Desarrollador Inbursa",
+        "Educación Inicial (panel)",
+        "Asume panel",
+        "MITOPENCOURSEWARE",
+        "Videos",
+        "Zjuntos",
+        "Z ver para Prever",
+        "Finder",
     ],
 )
 def test_placeholder_title_filter_matches_staging_titles(title: str) -> None:
@@ -153,6 +163,12 @@ def test_placeholder_title_filter_matches_staging_titles(title: str) -> None:
         "Test-Driven Development",
         "Gestión de Digital Assets y Multimedia",
         "Gestión de Digital Assets",
+        "Prevención de la violencia",
+        "Ver para Prever",
+        "Podcast",
+        "Guatemala",
+        "Telcel: herramientas digitales",
+        "ASUME: prevención de violencia",
     ],
 )
 def test_placeholder_title_filter_preserves_real_course_titles(title: str) -> None:
