@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Manual visual de Cursodex Extractor v0.9.4: matching taxonómico optimizado, streaming JSONL, cosecha incremental y seguridad.">
-  <title>Cursodex Extractor · Manual visual v0.9.4</title>
+  <meta name="description" content="Manual visual de Cursodex Extractor v0.9.5: matching taxonómico optimizado, streaming JSONL, cosecha incremental y seguridad.">
+  <title>Cursodex Extractor · Manual visual v0.9.5</title>
   <style>
     :root {
       color-scheme: light dark;
@@ -207,7 +207,7 @@
 <body>
   <div class="layout">
     <aside class="sidebar" aria-label="Navegación del manual">
-      <a class="brand" href="#inicio">CURSODEX      <span>Manual visual · v0.9.4</span></a>
+      <a class="brand" href="#inicio">CURSODEX      <span>Manual visual · v0.9.5</span></a>
       <nav>
         <a href="#arquitectura">Arquitectura</a>
         <a href="#proveedores">Proveedores</a>
@@ -223,11 +223,11 @@
 
     <main>
       <header class="hero" id="inicio">
-        <div class="eyebrow">Cursodex Extractor · versión estable 0.9.4</div>
+        <div class="eyebrow">Cursodex Extractor · versión estable 0.9.5</div>
         <h1>Un catálogo abierto.<br>Datos que se entienden.</h1>
         <p class="lead">
           Manual ilustrado del CLI stateless que extrae metadatos de cursos gratuitos,
-          los normaliza con Pydantic v2 y los entrega en JSON-LD o CSV para la
+          los normaliza con Pydantic v2 y los entrega en JSONL, JSON-LD o CSV para la
           curaduría en Omeka S. El extractor enlaza a los proveedores: no aloja sus cursos.
         </p>
         <span class="pill">Schema.org</span>
@@ -260,7 +260,7 @@
             <text class="svg-text" x="382" y="121" text-anchor="middle">cursodex-extractor</text>
             <text class="svg-small" x="382" y="153" text-anchor="middle">Python · uv · stateless</text>
             <text class="svg-small" x="382" y="181" text-anchor="middle">Course · Pydantic v2</text>
-            <text class="svg-small" x="382" y="209" text-anchor="middle">JSON-LD · CSV</text>
+            <text class="svg-small" x="382" y="209" text-anchor="middle">JSONL · JSON-LD · CSV</text>
 
             <rect class="svg-box" x="545" y="85" width="190" height="155" rx="18"/>
             <text class="svg-text" x="640" y="121" text-anchor="middle">n8n</text>
@@ -325,7 +325,7 @@
         <figure class="diagram">
           <svg viewBox="0 0 960 300" role="img" aria-labelledby="unix-title unix-desc">
             <title id="unix-title">Canales stdout y stderr, más códigos de salida</title>
-            <desc id="unix-desc">stdout contiene exclusivamente JSON-LD o CSV; stderr contiene logs y run_summary; el proceso termina con código cero, uno o dos según el resultado.</desc>
+            <desc id="unix-desc">stdout contiene exclusivamente JSONL, JSON-LD o CSV; stderr contiene logs y run_summary; el proceso termina con código cero, uno o dos según el resultado.</desc>
             <defs>
               <marker id="arrow2" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="var(--brand)"/></marker>
               <marker id="arrow-muted2" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="var(--muted)"/></marker>
@@ -337,7 +337,7 @@
             <path d="M228 163 H450" stroke="var(--muted)" stroke-width="4" stroke-dasharray="7 6" marker-end="url(#arrow-muted2)"/>
             <rect class="svg-box-green" x="465" y="57" width="250" height="75" rx="14"/>
             <text class="svg-text" x="590" y="87" text-anchor="middle">stdout · datos</text>
-            <text class="svg-small" x="590" y="113" text-anchor="middle">JSON-LD array / CSV</text>
+            <text class="svg-small" x="590" y="113" text-anchor="middle">JSONL / JSON-LD / CSV</text>
             <rect class="svg-box" x="465" y="143" width="250" height="75" rx="14"/>
             <text class="svg-text" x="590" y="173" text-anchor="middle">stderr · diagnóstico</text>
             <text class="svg-small" x="590" y="199" text-anchor="middle">logs + run_summary</text>
@@ -427,10 +427,10 @@ uv run cursodex run --provider all --skip-waf-sensitive --limit 20 --output -</c
           <p>La lista procede del manifiesto. El filtro omite proveedores marcados como sensibles a WAF, actualmente OpenLearn.</p>
         </details>
         <details>
-          <summary>CSV para importación o JSON-LD a archivo</summary>
+          <summary>JSONL, CSV para importación o JSON-LD a archivo</summary>
           <pre><code>uv run cursodex run -p aprende --limit 100 --output cursos.csv --format csv
 uv run cursodex run -p openlearn --limit 20 --output cursos.jsonld</code></pre>
-          <p>El CSV es UTF-8 sin BOM; usa `;` para valores multivalor. JSON-LD es adecuado para el flujo de ingesta de n8n.</p>
+          <p>El CSV es UTF-8 sin BOM; usa `;` para valores multivalor. JSONL ofrece streaming con footer verificable y JSON-LD es adecuado para el flujo de ingesta de n8n.</p>
         </details>
         <details>
           <summary>Microsoft Learn: añadir módulos</summary>
@@ -448,7 +448,7 @@ uv run cursodex run --url "https://example.org/catalog" --enable-bfs --max-pages
             <thead><tr><th>Opción</th><th>Propósito</th></tr></thead>
             <tbody>
               <tr><td><code>--url, -u</code></td><td>URL de catálogo o curso; el dominio detecta el proveedor.</td></tr>
-              <tr><td><code>--version, -V</code></td><td>Muestra <code>cursodex-extractor 0.9.4</code> y sale limpiamente.</td></tr>
+              <tr><td><code>--version, -V</code></td><td>Muestra <code>cursodex-extractor 0.9.5</code> y sale limpiamente.</td></tr>
               <tr><td><code>--provider, -p</code></td><td>Un ID del manifiesto o <code>all</code>.</td></tr>
               <tr><td><code>--output, -o</code></td><td>Archivo de destino o <code>-</code> para stdout (JSON-LD por defecto).</td></tr>
               <tr><td><code>--format, -f</code></td><td><code>csv</code>, <code>jsonld</code> o <code>jsonl</code>; si se omite, se infiere por extensión y <code>-</code> usa JSON-LD.</td></tr>
@@ -594,7 +594,7 @@ uv run cursodex run --url "https://example.org/catalog" --enable-bfs --max-pages
       </section>
 
       <footer>
-        <p>Manual autocontenido de Cursodex Extractor v0.9.4. No necesita JavaScript ni recursos externos para navegar, imprimir o guardarse como PDF.</p>
+        <p>Manual autocontenido de Cursodex Extractor v0.9.5. No necesita JavaScript ni recursos externos para navegar, imprimir o guardarse como PDF.</p>
         <p><a href="../README.md">README</a> · <a href="../ARCHITECTURE.md">Arquitectura</a> · <a href="../PLAN.md">Plan técnico</a> · <a href="USER_GUIDE.md">Guía de usuario</a> · <a href="TAXONOMY.md">Taxonomía</a></p>
       </footer>
     </main>

@@ -1,4 +1,4 @@
-# Cursodex Extractor — Guardrails Permanentes del Agente (v0.9.4)
+# Cursodex Extractor — Guardrails Permanentes del Agente (v0.9.5)
 
 > Este archivo define las reglas inquebrantables para cualquier agente de IA
 > que trabaje sobre el repositorio `cursos` (cursodex-extractor).
@@ -21,7 +21,7 @@
 - **`print()` está PROHIBIDO** en `cli.py`, `core/`, `providers/`, `exporters/` y `schemas/`.
   La única excepción es código de demostración o scripts en `legacy/` (que no se publican).
 - **`sys.stdout`** queda reservado exclusivamente para datos estructurados limpios
-  (JSON-LD cuando se invoca `--output -` por defecto; CSV solo si se indica `--format csv`).
+  (JSON-LD cuando se invoca `--output -` por defecto; JSONL o CSV si se indica su formato).
 - **`sys.stderr`** recibe el 100% de los logs, warnings, mensajes de ayuda y el resumen estructurado de ejecución.
 - Todo log pasa por `utils.logger.get_logger(__name__)` → nunca instanciar
   `logging.getLogger()` directamente fuera de `utils/logger.py`.
@@ -60,8 +60,8 @@ Nunca usar `sys.exit()` directamente: siempre `raise typer.Exit(code=N)`.
 
 ## G7 · Extracción semántica: `extruct` primero, `bs4` solo como fallback
 
-- En cualquier página HTML, el extractor primario es `extruct.extract()` con
-  `syntaxes=["json-ld", "microdata", "opengraph"]`.
+- En páginas HTML, `core/extractor.py` usa extruct para JSON-LD, Microdata y OpenGraph;
+  JSON-LD se procesa desde sus bloques script y Microdata/OpenGraph desde la página.
 - `BeautifulSoup4` solo se usa para:
   1. Extraer links internos (crawling).
   2. Limpiar HTML residual en `description`.
@@ -136,9 +136,9 @@ Cursos de pago o pruebas temporales ("7 días gratis") deben **rechazarse con `V
 
 ## Proveedores activos v1
 
-Los Pasos 1–4C están completados y el catálogo modular v0.9.4 está implementado. `mappings/providers.yml` es la fuente única de IDs, hosts, opciones, políticas de credencial y estrategias de los proveedores activos (`ms_learn`, `openlearn`, `aprende`, `netacad`). No duplicar esa configuración en el CLI ni reactivar proveedores retirados sin actualizar manifiesto, documentación y pruebas.
+Los Pasos 1–4C están completados y el catálogo modular v0.9.5 está implementado. `mappings/providers.yml` es la fuente única de IDs, hosts, opciones, políticas de credencial y estrategias de los proveedores activos (`ms_learn`, `openlearn`, `aprende`, `netacad`). No duplicar esa configuración en el CLI ni reactivar proveedores retirados sin actualizar manifiesto, documentación y pruebas.
 
-## Arquitectura modular v0.9.4
+## Arquitectura modular v0.9.5
 
 - Validar las entradas del manifiesto mediante Pydantic en `core/manifest.py`; registrar drivers reutilizables en `core/drivers.py`. Mantener disponible `sitemap_jsonld` para futuros proveedores que publiquen sitemaps XML/XML.GZ y Schema.org JSON-LD.
 - Ejecutar estrategias mediante `StrategyRunner`: continuar ante errores upstream, calidad fallida o listas limpias vacías. Tras un WAF por HTTP solo puede probarse una alternativa declarada con `fallback_on_waf` o `transport: browser`; si Chromium recibe un desafío, no volver a golpear ese host.
@@ -147,7 +147,7 @@ Los Pasos 1–4C están completados y el catálogo modular v0.9.4 está implemen
 - `ProviderDefinition` valida `default_access_type` y `access_type_mode` (`fixed`/`detect`). En `fixed`, todos los cursos gratuitos heredan el valor por defecto; en `detect`, se conserva la inferencia explícita y se usa el default solo sin señales. `BatchQualityGate` no filtra credenciales: todos los `AccessType` son válidos si `is_accessible_for_free is True`.
 - `is_placeholder_course_title()` detecta únicamente títulos internos de prueba/staging; los proveedores y drivers lo aplican antes de consumir `--limit`, y `BatchQualityGate` lo repite como red de seguridad. No filtrar títulos legítimos que mencionen testing o digital assets.
 - Aprende.org solo elimina muletillas de bienvenida al inicio y promocionales al final de `description`; el texto intermedio no se toca y el resultado vacío permanece como `None`, sin descartar el curso.
-- `--version` / `-V` imprime `cursodex-extractor 0.9.4` en `stdout`, sale con código `0` y no emite `run_summary`.
+- `--version` / `-V` imprime `cursodex-extractor 0.9.5` en `stdout`, sale con código `0` y no emite `run_summary`.
 - JSONL usa líneas UTF-8 con LF, un footer `_cursodex_batch_eof` con conteo/hash/completitud y verificación previa a publicación atómica; `.jsonl.gz` y `.jsonld.gz` son extensiones admitidas.
 - `--limit 0` solicita el catálogo completo; `--resume` conserva un staging plano validable, `--since` filtra sitemaps por `<lastmod>` y `--cache-dir` guarda detalles opcionales de Aprende.org.
 - El footer JSONL marca `full_catalog` solo para enumeraciones completas sin límites, `--since` ni omisión WAF de proveedores; lectores deben aceptar footers históricos sin esa clave.
@@ -158,6 +158,13 @@ Los Pasos 1–4C están completados y el catálogo modular v0.9.4 está implemen
 - La categoría prioriza el título frente a keywords y pistas estructuradas no canónicas; las etiquetas paraguas multitemáticas son solo fallback. Conserva los sectores de Aprende.org como keywords y aplica una inferencia contextual conservadora desde slug y descripción, sin solicitudes HTTP; menciones adjetivales genéricas y los empates ambiguos no fuerzan categoría.
 
 La referencia normativa, el inventario de sinónimos y los límites de las 17 categorías se documentan en [docs/TAXONOMY.md](../../docs/TAXONOMY.md). Al modificar `mappings/vocab_map.yml`, actualizar también ese manual y su prueba de consistencia.
+
+## Línea base de release v0.9.5
+
+- Cuatro proveedores activos: `ms_learn`, `openlearn`, `aprende` y `netacad`.
+- Taxonomía controlada de 17 categorías, 3 niveles educativos y 3 valores `AccessType`.
+- Tres formatos de salida: JSONL streaming con footer `_cursodex_batch_eof`, JSON-LD y CSV.
+- La suite actual recoge 517+ casos parametrizados en siete módulos; los tests de proveedores usan respuestas simuladas.
 
 ## G16 · Contenido de `content_hash` y `canonical_url`
 

@@ -1,6 +1,6 @@
 # ARCHITECTURE.md — Cursodex Extractor
 
-> **Versión:** 0.9.4 · **Matching taxonómico precompilado, JSONL íntegro y conectores endurecidos**
+> **Versión:** 0.9.5 · **Matching taxonómico precompilado, JSONL íntegro y conectores endurecidos**
 > Documento de referencia permanente para el repositorio `cursos`.  
 > Cualquier cambio arquitectónico debe reflejarse aquí antes de implementarse.
 
@@ -13,11 +13,12 @@ Cursodex es un índice abierto e interoperable de cursos gratuitos en línea que
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │  1. Este repositorio (Python CLI — cursodex-extractor)      │
-│     • Extracción, normalización, exportación (CSV / JSON-LD)│
+│     • Extracción y normalización de cursos                  │
+│     • Exportación: JSONL / JSON-LD / CSV                    │
 │     • Sin estado (stateless) · Sin DB local · Sin servidor  │
 │     • Ejecutado en runner desacoplado (GHA / contenedor SSH)│
 └──────────────────────────┬──────────────────────────────────┘
-                           │ stdout → JSON-LD array
+                           │ JSONL / JSON-LD array / CSV
                            ▼
 ┌─────────────────────────────────────────────────────────────┐
 │  2. Orquestador (n8n Community Edition)                     │
@@ -68,7 +69,7 @@ cursos/
 ├── core/
 │   ├── crawler.py           # Clase Crawler (httpx + Playwright) y crawl_site() BFS
 │   ├── drivers.py           # Drivers reutilizables y sitemap_jsonld
-│   ├── extractor.py         # Integración extruct (JSON-LD, Microdata, OpenGraph, RDFa)
+│   ├── extractor.py         # extruct: JSON-LD, Microdata y OpenGraph
 │   ├── manifest.py          # Validación Pydantic de mappings/providers.yml
 │   ├── parser.py            # Orquestador: extruct primario + bs4 fallback
 │   ├── quality.py           # BatchQualityGate: metadatos obligatorios y poda
@@ -93,6 +94,7 @@ cursos/
 │
 ├── exporters/
 │   ├── base.py              # BaseExporter ABC
+│   ├── jsonl_exporter.py    # Streaming JSON-LD por línea + footer _cursodex_batch_eof
 │   ├── csv_exporter.py      # CSV compatible con Omeka S Bulk Import
 │   ├── jsonld_exporter.py   # JSON-LD compatible con Omeka S REST API v4+
 │   └── __init__.py
@@ -102,11 +104,13 @@ cursos/
 │   └── __init__.py
 │
 ├── tests/
+│   ├── test_audit_hardening.py
+│   ├── test_core_architecture.py
 │   ├── test_exporters_and_cli.py
 │   ├── test_extractor_and_crawler.py
-│   ├── test_core_architecture.py
 │   ├── test_models.py
-│   └── test_providers.py
+│   ├── test_providers.py
+│   └── test_v094_regressions.py
 │
 ├── docs/
 │   ├── TAXONOMY.md          # Manual normativo y semántico de las 17 categorías
@@ -116,13 +120,15 @@ cursos/
 └── legacy/                  # Scripts obsoletos (en .gitignore — no se publican en Git)
 ```
 
+`core/extractor.py` extrae JSON-LD, Microdata y OpenGraph con extruct; `core/parser.py` aporta el fallback DOM con BeautifulSoup. La suite contiene actualmente **517+ casos parametrizados** distribuidos en los siete módulos de prueba listados arriba.
+
 ---
 
 ## 3. Contrato Unix: stdout / stderr
 
 | Canal | Contenido | Nunca |
 |-------|-----------|-------|
-| `stdout` | Datos estructurados limpios: JSON-LD array cuando `--output -` (o CSV si `--format csv`) | Logs, warnings, mensajes de progreso, help text |
+| `stdout` | Datos estructurados limpios: JSON-LD por defecto, JSONL o CSV según formato | Logs, warnings, mensajes de progreso, help text |
 | `stderr` | 100% de logs (`INFO`, `WARNING`, `ERROR`) + resumen estructurado de ejecución | Datos estructurados del catálogo |
 
 **Regla absoluta:** Prohibido usar `print()` para mensajes informativos en `cli.py`, `core/`, `providers/`, `exporters/` o `schemas/`. Toda salida informativa pasa por `utils/logger.py` → `sys.stderr`. Cuando se invoque help o errores de validación CLI, emitir a `stderr`.
@@ -414,7 +420,7 @@ Los cuatro proveedores activos declaran `default_access_type: Gratis con certifi
 
 `is_placeholder_course_title()` descarta títulos internos exactos como `Dummy`, `Capacitate Assets` y placeholders de staging. Los adaptadores aplican el filtro antes de contar `--limit`, y `BatchQualityGate` lo conserva como red de seguridad. Las expresiones no coinciden con nombres legítimos como `Unit Testing en Python` o `Gestión de Digital Assets`. Aprende.org limpia solo saludos al inicio y frases promocionales al cierre de la descripción; si solo queda la muletilla, conserva `description=None`.
 
-El CLI raíz ofrece `--version` y `-V`: emite `cursodex-extractor 0.9.4` en `stdout`, termina con código `0` y no genera `run_summary`.
+El CLI raíz ofrece `--version` y `-V`: emite `cursodex-extractor 0.9.5` en `stdout`, termina con código `0` y no genera `run_summary`.
 
 El crawler acepta solo HTTPS, rechaza credenciales, destinos locales o direcciones IP no públicas, valida cada salto de redirección y limita respuestas a 64 MiB. Los sitemaps usan `defusedxml`; gzip se lee con límite descomprimido y los índices tienen límites de profundidad y cantidad. Las fichas duplicadas por `canonical_url` se eliminan antes de exportar; CSV elimina controles y saltos de línea rotos.
 

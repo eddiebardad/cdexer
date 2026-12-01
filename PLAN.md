@@ -4,7 +4,7 @@
 **Proyecto:** Cursodex — Repositorio Semántico e Índice de Cursos Gratuitos en Línea  
 **Versión:** 1.1.0 (Pasos 4A–4C completados)
 **Fecha de corte:** Noviembre 2026 | **Hito Final:** 30 de abril de 2027  
-**Referencias normativas:** [ARCHITECTURE.md](file:///c:/Users/Eddie%20Barillas/OneDrive%20-%20Veeva%20Systems,%20Inc/Documents/GitHub/cursos/ARCHITECTURE.md), [.agent/rules/cursodex.md](file:///c:/Users/Eddie%20Barillas/OneDrive%20-%20Veeva%20Systems,%20Inc/Documents/GitHub/cursos/.agent/rules/cursodex.md)
+**Referencias normativas:** [ARCHITECTURE.md](./ARCHITECTURE.md), [.agent/rules/cursodex.md](./.agent/rules/cursodex.md)
 
 ---
 
@@ -12,7 +12,7 @@
 
 Cursodex es un catálogo académico abierto, semántico e interoperable que agrega, normaliza y expone cursos gratuitos en línea sin alojar el contenido educativo en servidores propios. Para maximizar la mantenibilidad, escalabilidad y rigor científico, el ecosistema se divide estrictamente en 3 capas desacopladas:
 
-1. **Extractor CLI Stateless (`cursos` — este repositorio):** Motor ligero en Python sin base de datos local ni servidor web, gestionado con `uv`. Se invoca vía cron o webhook, procesa fuentes externas y emite registros limpios y validados hacia `stdout` (o archivo) en formatos duales (`JSON-LD` para Omeka S / `CSV` para importación masiva).
+1. **Extractor CLI Stateless (`cursos` — este repositorio):** Motor ligero en Python sin base de datos local ni servidor web, gestionado con `uv`. Se invoca vía cron o webhook, procesa fuentes externas y emite registros limpios y validados hacia `stdout` (o archivo) en JSONL streaming (`.jsonl.gz`), JSON-LD o CSV.
 2. **Orquestador de Integración (`n8n` Community Edition):** Recibe o desencadena las ejecuciones del CLI, consulta el índice existente de Omeka S mediante su API REST v4+, detecta cambios basándose en `canonical_url` y `content_hash`, inyecta altas (`POST`) y actualizaciones seguras (**Read-Merge-PUT**) hacia la bandeja de curaduría de Omeka S.
 3. **Repositorio Semántico y Bandeja de Curaduría (`Omeka S` en `cursodex.com/omekas/`):** Única fuente de la verdad en producción. Aloja los datos mapeados bajo estándares internacionales (`Schema.org` + `Dublin Core`), expone navegación por facetas (`Faceted Browse`), cosechado académico mediante `OAI-PMH` (`oai_dc`) y gestiona la moderación humana antes de publicar (`o:is_public: true`).
 
@@ -26,11 +26,11 @@ Cursodex es un catálogo académico abierto, semántico e interoperable que agre
 | 1. EXTRACTOR CLI STATELESS (Este Repositorio: cursos)                                 |
 |    - httpx / Playwright + extruct + BeautifulSoup4                                    |
 |    - Normalizador Pydantic v2 (schemas/models.py) + Vocabulario (vocab_map.yml)       |
-|    - Exporters duales (JSON-LD con property_id:"auto" / CSV UTF-8 sin BOM)            |
+|    - Exporters: JSONL / JSON-LD / CSV (Omeka S v4+)                               |
 |    - Salida limpia a stdout / logs y métricas estructuradas a stderr (exit codes 0/1/2) |
 +---------------------------------------------------------------------------------------+
                                            |
-                                           v  (JSON-LD / Exit Codes / run_summary)
+                                           v  (JSONL / JSON-LD / CSV / status)
 +---------------------------------------------------------------------------------------+
 | 2. ORQUESTADOR n8n (Docker en VPS o GitHub Actions Worker)                            |
 |    - Change Detection: canonical_url + urn:cursodex:sha256:<content_hash>             |
@@ -58,7 +58,7 @@ Cursodex es un catálogo académico abierto, semántico e interoperable que agre
 El repositorio ha superado los **Pasos 1, 2, 3 y 4A–4C**, con validación de pruebas de sistema operativo, lint y tipado:
 
 * **Gestión de Entorno y Gobernanza (`pyproject.toml`, `uv.lock`):**
-  * Entorno totalmente gestionado por `uv` (`link-mode = "copy"`), con paquete instalable y versión de release `0.9.4`.
+  * Entorno totalmente gestionado por `uv` (`link-mode = "copy"`), con paquete instalable y versión de release `0.9.5`.
   * Dependencias fijadas y reproducibles para HTTP (`httpx`, `playwright`), extracción (`extruct`, `beautifulsoup4`, `lxml`, `lxml-html-clean`, `html5lib`), modelo (`pydantic`, `pyyaml`) y CLI (`typer`, `click`, `typing-extensions`).
   * Dependencias de desarrollo completas (`pytest`, `pytest-httpx`, `respx`, `ruff`, `mypy`).
 
@@ -79,10 +79,11 @@ El repositorio ha superado los **Pasos 1, 2, 3 y 4A–4C**, con validación de p
   * Cobertura de sinónimos bilingües con límites estrictos de palabra (`match_synonym_boundary`); se retiraron los términos aislados ambiguos `"it"`, `"r"`, `"c"` y `"go"` y se conservan sus formas explícitas.
   * Sinónimos específicos agregados para IoT, Cisco Packet Tracer, Power Platform, Power Apps, Ventas y Atención al Cliente.
 
-* **Contrato de Exportación Dual (`exporters/`):**
+* **Contrato de Exportación JSONL, JSON-LD y CSV (`exporters/`):**
   * `JSONLDExporter`: Genera estructura compatible con la API REST de Omeka S v4+. Inyecta `"property_id": "auto"` en cada nodo, `"o:is_public": false`, propiedades de auditoría privadas (`"is_public": false`), espejo Dublin Core para OAI-PMH (`dcterms:*`) y bloque privado `_cursodex_meta`.
   * **Regla anti-polución semántica:** Si `category == "Pendiente_Categoria"`, se omiten `schema:about` y `dcterms:subject` en el grafo público tanto en JSON-LD como en CSV para no ensuciar las facetas públicas ni OAI-PMH, preservándose en `_cursodex_meta["category"]`.
   * `CSVExporter`: Formato UTF-8 sin BOM con separador `;` para listas internas, con escape automático de puntos y comas internos a comas antes de concatenar.
+  * `JSONLExporter`: Un objeto Omeka por línea y footer `_cursodex_batch_eof` con conteo, SHA-256 y estado de enumeración; verifica y publica los lotes completos de forma atómica.
 
 * **Punto de Entrada CLI Unix (`cli.py`):**
   * Contrato Unix estricto: `stdout` exclusivo para datos estructurados limpios (`--output -`), `stderr` para 100% de logs, avisos y resumen estructurado `run_summary`.
@@ -90,7 +91,7 @@ El repositorio ha superado los **Pasos 1, 2, 3 y 4A–4C**, con validación de p
   * Control de excepciones Click/Typer: captura `click.ClickException` para evitar la colisión nativa de código 2 de Click y anula el markup Rich (`rich_markup_mode=None`) para prevenir escapes ANSI en tuberías.
   * Invocación sin argumentos: emite mensaje a `stderr` con código 1 sin escribir en `stdout`.
 
-* **Calidad y Tests:** Suite de modelos, proveedores, exportadores y subprocesos del CLI, con verificación de Ruff y mypy incluyendo `tests/`.
+* **Calidad y Tests:** 517+ casos parametrizados collectados entre siete módulos de pruebas, con mocks para proveedores y validación de Ruff/mypy incluyendo `tests/`.
 
 ---
 
@@ -104,7 +105,7 @@ El repositorio ha superado los **Pasos 1, 2, 3 y 4A–4C**, con validación de p
 
 El catálogo v1 queda limitado a cuatro proveedores operativos: `ms_learn`, `openlearn`, `aprende` y `netacad`. HubSpot Academy se movió a `legacy/` y está excluido del tracking: su sitemap ya no publicaba rutas `/courses/` y la shell SPA española no ofrecía metadatos de curso utilizables en estático.
 
-### 2.3 Arquitectura modular de `0.9.4`
+### 2.3 Arquitectura modular de `0.9.5`
 
 `mappings/providers.yml` declara la identidad, los hosts válidos, el idioma y la política de credencial de cada fuente, además de sus estrategias. `core/manifest.py` valida el contrato con Pydantic; `core/drivers.py` registra drivers por nombre e incluye `sitemap_jsonld` para futuros proveedores con sitemaps XML/XML.GZ y Schema.org JSON-LD.
 
@@ -170,7 +171,7 @@ El Paso 4 completa los adaptadores de proveedores reales y la infraestructura se
 
 HubSpot Academy se retiró a `legacy/` después de que el sondeo confirmara que su sitemap ya no publicaba rutas `/courses/` y la shell HTML española carecía de datos estáticos de curso.
 
-### 3.4 Evolución modular `0.9.3`
+### 3.4 Evolución modular `0.9.3`–`0.9.5`
 
 El catálogo `providers.yml` también alimenta `cursodex providers [--format table|json]`, `--provider all` y `--skip-waf-sensitive`. Los cuatro drivers específicos delegan en sus adaptadores existentes; el driver genérico `sitemap_jsonld` soporta `urlset`, `sitemapindex`, compresión gzip, filtro opcional de URL y nodos `Course` dentro de `@graph`.
 
@@ -187,6 +188,8 @@ La versión `0.9.1` responde al bloqueo local de Cloudflare en OpenLearn: tras e
 La versión `0.9.2` amplía las 17 categorías con vocabulario auditado de los cuatro proveedores, elimina colisiones cortas bilingües, da prioridad a señales específicas del título frente a etiquetas paraguas, conserva sectores estructurados de Aprende.org y amplía el filtro de títulos placeholder. No altera los contratos de exportación.
 
 La versión `0.9.3` completa sinónimos auditados para cursos de Aprende.org y Microsoft Learn, normaliza siglas con puntos antes del matching, protege categorías tecnológicas frente a términos industriales polisémicos y descarta ofertas, paneles estadísticos y hubs exactos de Aprende.org. Conserva intactos los contratos de exportación y las 17 categorías canónicas.
+
+La versión `0.9.5` alinea la documentación y las instrucciones de agentes con la salida real JSONL/JSON-LD/CSV, registra los siete módulos y los 517+ casos parametrizados de prueba, publica el marcador vacío `docs/.nojekyll` y elimina el artefacto de comandos mal ubicado. No cambia la lógica de negocio ni el vocabulario controlado.
 
 ### 3.5 Suite offline y criterios de aceptación
 

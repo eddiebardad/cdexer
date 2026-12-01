@@ -1,7 +1,7 @@
 [project]
 name = "cursodex-extractor"
-version = "0.9.4"
-description = "CLI sin estado para extraer y normalizar cursos gratuitos con JSON-LD/CSV para Omeka S; stateless course extractor with Schema.org and Dublin Core exports."
+version = "0.9.5"
+description = "CLI sin estado para extraer y normalizar cursos gratuitos con JSONL, JSON-LD y CSV para Omeka S; stateless course extractor with JSONL, JSON-LD, CSV, Schema.org, and Dublin Core exports."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
@@ -19,7 +19,7 @@ dependencies = [
     "lxml-html-clean>=0.4.0",   # requerido por extruct en tiempo de ejecución con lxml>=5
     "defusedxml>=0.7.1",        # parsing XML seguro para sitemaps no confiables
     "html5lib>=1.1",
-    "extruct>=0.16.0",          # extracción primaria de JSON-LD, Microdata, OpenGraph, RDFa
+    "extruct>=0.16.0",          # extracción primaria de JSON-LD, Microdata y OpenGraph
 
     # --- Validación y modelo de datos ---
     "pydantic>=2.9.0",

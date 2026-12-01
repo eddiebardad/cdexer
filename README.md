@@ -1,6 +1,6 @@
 # Cursodex Extractor
 
-**Cursodex Extractor 0.9.4** es el CLI de extracción, normalización y serialización semántica del proyecto académico Cursodex (TFM). Construye un índice abierto e interoperable de cursos gratuitos: enlaza a los proveedores originales sin alojar sus contenidos, descarta cursos que requieren pago y deja los registros incompletos señalados para curaduría humana.
+**Cursodex Extractor 0.9.5** es el CLI de extracción, normalización y serialización semántica del proyecto académico Cursodex (TFM). Construye un índice abierto e interoperable de cursos gratuitos: enlaza a los proveedores originales sin alojar sus contenidos, descarta cursos que requieren pago y deja los registros incompletos señalados para curaduría humana.
 
 El extractor es stateless y no contiene base de datos ni cliente de Omeka S. Emite JSON-LD, CSV o JSONL/JSONL.GZ; **n8n** coordina la deduplicación y las escrituras seguras, mientras **Omeka S v4+** conserva el catálogo como fuente de verdad y expone Schema.org y Dublin Core para cosecha OAI-PMH.
 
@@ -9,7 +9,7 @@ El extractor es stateless y no contiene base de datos ni cliente de Omeka S. Emi
 ```mermaid
 flowchart LR
     P["4 proveedores<br/>ms_learn · openlearn<br/>aprende · netacad"] --> CLI["cursodex-extractor<br/>Python · uv · stateless"]
-    CLI -->|"stdout: JSON-LD / CSV"| N8N["n8n<br/>canonical_url + content_hash<br/>Read-Merge-PUT"]
+    CLI -->|"JSONL / JSON-LD / CSV"| N8N["n8n<br/>canonical_url + content_hash<br/>Read-Merge-PUT"]
     CLI -.->|"stderr: logs + run_summary"| LOG["Observabilidad"]
     N8N -->|"REST API · altas privadas<br/>y PUT completo"| O["Omeka S v4+"]
     O --> SC["schema:Course<br/>+ espejo dcterms:*"]
@@ -18,7 +18,7 @@ flowchart LR
 
 En n8n, `canonical_url` identifica el curso y `content_hash` permite detectar cambios descriptivos. Las actualizaciones siguen **Read-Merge-PUT**: leer el recurso, combinar los campos y enviar el recurso completo mediante `PUT`. Los datos nunca se escriben directamente en Omeka S desde este CLI.
 
-## Proveedores activos en v0.9.4
+## Proveedores activos en v0.9.5
 
 | Identificador | Fuente y motor | Idioma predominante | Política de acceso |
 |---|---|---|---|
@@ -67,7 +67,7 @@ Ayuda verificada con `uv run cursodex run --help`:
 
 | Opción | Descripción | Valor por defecto |
 |---|---|---|
-| `--version`, `-V` | Muestra `cursodex-extractor 0.9.4` y sale con código `0` | — |
+| `--version`, `-V` | Muestra `cursodex-extractor 0.9.5` y sale con código `0` | — |
 | `--url`, `-u` | URL de catálogo o curso; el dominio detecta el proveedor | — |
 | `--provider`, `-p` | Identificador del manifiesto o `all` | — |
 | `--output`, `-o` | Archivo CSV/JSON-LD/JSONL o `-` para `stdout` (JSON-LD por defecto) | `results.csv` |
@@ -115,9 +115,15 @@ uv run cursodex run -p openlearn --limit 0 --format jsonl --output openlearn.jso
 - **Streaming y reanudación**: JSONL procesa lotes con memoria acotada; `--resume` mantiene el staging plano `.resume.jsonl`, y `--since` aplica el filtro de `<lastmod>` en sitemaps. `--cache-dir` habilita caché de detalles de Aprende.org.
 - **Códigos**: `0` = al menos un curso; `1` = error técnico o de argumentos; `2` = cero cursos sin error técnico.
 
+## Integración con Pipeline Automatizado (Omeka S)
+
+El CLI sigue siendo autónomo: extrae y valida registros, pero no llama a la API de Omeka S. Para una ingesta incremental, el orquestador consume JSONL y verifica `_cursodex_batch_eof` (conteo, SHA-256 y enumeración completa) antes de procesar el lote. `canonical_url` identifica cada curso y `urn:cursodex:sha256:<content_hash>` permite detectar cambios de contenido.
+
+Los objetos JSON-LD llevan `property_id: "auto"`, un espejo `schema:*` ↔ `dcterms:*` y omiten `schema:about`/`dcterms:subject` cuando la categoría es `Pendiente_Categoria`. El orquestador puede aplicar **Read-Merge-PUT**: leer el recurso existente, combinar campos nuevos con los campos curatoriales y enviar el recurso completo mediante `PUT`; no debe sobrescribir ediciones manuales ni usar `PATCH` parcial. Los cursos nuevos permanecen privados hasta su revisión. Después, una tabla de curación como **DexGrid** puede priorizar altas y cambios para revisión humana.
+
 ## Taxonomía Cursodex
 
-El vocabulario de [mappings/vocab_map.yml](mappings/vocab_map.yml) contiene **17 etiquetas canónicas** basadas en UNESCO CINE-F 2013 y complementadas por DigComp 2.2, DigCompEdu, EntreComp, LifeComp y GreenComp. La versión 0.9.4 conserva categorías y hashes de cursos ya clasificados, elimina colisiones cruzadas de sinónimos y precompila el matching taxonómico. JSONL incorpora un indicador retrocompatible de catálogo completo y protege los destinos ante lotes vacíos o truncados.
+El vocabulario de [mappings/vocab_map.yml](mappings/vocab_map.yml) contiene **17 etiquetas canónicas** basadas en UNESCO CINE-F 2013 y complementadas por DigComp 2.2, DigCompEdu, EntreComp, LifeComp y GreenComp. La versión 0.9.5 conserva las categorías y los contratos de exportación; JSONL incorpora un indicador retrocompatible de catálogo completo y protege los destinos ante lotes vacíos o truncados.
 
 | # | Código CINE-F | Categoría |
 |---:|---|---|
@@ -159,14 +165,15 @@ schemas/
 mappings/
   vocab_map.yml · providers.yml
 exporters/
-  base.py · jsonld_exporter.py · csv_exporter.py · __init__.py
+  base.py · jsonl_exporter.py · jsonld_exporter.py · csv_exporter.py · __init__.py
 utils/
   logger.py · __init__.py
 tests/
-  test_models.py · test_providers.py · test_extractor_and_crawler.py
-  test_core_architecture.py · test_exporters_and_cli.py · __init__.py
+  conftest.py · test_audit_hardening.py · test_core_architecture.py
+  test_exporters_and_cli.py · test_extractor_and_crawler.py · test_models.py
+  test_providers.py · test_v094_regressions.py · __init__.py
 docs/
-  TAXONOMY.md · USER_GUIDE.md · index.html
+  .nojekyll · TAXONOMY.md · USER_GUIDE.md · index.html
 legacy/
   scripts retirados, ignorados por Git
 ```
@@ -182,6 +189,8 @@ legacy/
 - [Instrucciones de Copilot](.github/copilot-instructions.md)
 
 ## Desarrollo y verificación
+
+La suite actual contiene **517+ casos parametrizados** y usa respuestas simuladas; la verificación de release no debe hacer solicitudes reales a proveedores.
 
 ```bash
 uv run pytest -v

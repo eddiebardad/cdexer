@@ -10,6 +10,8 @@ Cualquier agente de IA o desarrollador que trabaje en este proyecto en Visual St
 
 El repositorio completó los Pasos 1, 2, 3 y 4A–4C. Los cuatro proveedores v1 activos son `ms_learn`, `openlearn`, `aprende` y `netacad`.
 
+La release actual es `v0.9.5`: exporta JSONL con footer verificable, JSON-LD y CSV; conserva 17 categorías, 3 niveles educativos y 3 tipos de credencial/acceso. La suite contiene 517+ casos parametrizados en siete módulos de prueba.
+
 Antes de realizar cambios, diagnosticar errores o planificar tareas, consulta en este orden:
 
 1. [ARCHITECTURE.md](./ARCHITECTURE.md): modelo semántico `Course`, ontologías Schema.org y Dublin Core, contratos de exportación y Omeka S v4+.
@@ -22,7 +24,7 @@ Antes de realizar cambios, diagnosticar errores o planificar tareas, consulta en
 ## 2. Los 17 Guardrails Críticos del Proyecto (G1 a G17)
 
 * **G1 (Gestor `uv` exclusivo):** Prohibido usar `pip`, `conda` o `poetry`. Instalar entorno con `uv sync --frozen --link-mode=copy`. Ejecutar comandos con `uv run ...`.
-* **G2 (Contrato Unix absoluto):** **Prohibido `print()`** en runtime. `sys.stdout` queda reservado para datos estructurados limpios: JSON-LD con `--output -` por defecto o CSV si se especifica `--format csv`. `sys.stderr` recibe 100% de logs y `run_summary` estructurado.
+* **G2 (Contrato Unix absoluto):** **Prohibido `print()`** en runtime. `sys.stdout` queda reservado para datos estructurados limpios: JSON-LD con `--output -` por defecto, o JSONL/CSV si se especifica el formato. `sys.stderr` recibe 100% de logs y `run_summary` estructurado.
 * **G3 (Códigos de salida semánticos):**
   * `0`: $\ge 1$ cursos extraídos con éxito.
   * `2`: 0 cursos extraídos sin error técnico (alerta temprana para n8n).
@@ -31,7 +33,7 @@ Antes de realizar cambios, diagnosticar errores o planificar tareas, consulta en
 * **G4 (Herramienta Unix Stateless):** Prohibido añadir frameworks web (FastAPI, Flask, Django), bases de datos locales (SQLite, PostgreSQL, MongoDB, Redis) o clientes HTTP que apunten directamente a Omeka S. Esa orquestación le corresponde a `n8n`.
 * **G5 (Sin `rdflib`):** Prohibido añadir `rdflib` como dependencia directa o importarlo. Toda validación y serialización se efectúa con Pydantic v2 y diccionarios nativos.
 * **G6 (Pydantic v2 estático):** El modelo `Course` en `schemas/models.py` debe ser estático. Prohibido `create_model()` dinámico o monkey-patching.
-* **G7 (Extracción semántica primaria):** Usar `extruct` (`json-ld`, `microdata`, `opengraph`) priorizando `schema:Course`. `BeautifulSoup4` solo actúa como fallback DOM.
+* **G7 (Extracción semántica primaria):** Usar `extruct` para JSON-LD, Microdata y OpenGraph, priorizando `schema:Course`; `BeautifulSoup4` solo actúa como fallback DOM.
 * **G8 (Crawler BFS desactivado por defecto):** `crawl_site()` requiere `--enable-bfs` explícito. Si una URL carece de adaptador y no se pasó el flag, emitir error a `stderr` y salir con código `1`.
 * **G9 (Cortesía y User-Agent):** Pausa entre requests `config.COURTESY_DELAY` (1.0s) y User-Agent obligatorio: `CursodexBot/1.0 (+https://cursodex.com; academic research index)`.
 * **G10 (Vocabulario controlado CINE-F + marcos JRC):** Las 17 categorías se declaran en `mappings/vocab_map.yml`; prevalece la coincidencia léxica más larga y el orden del vocabulario desempata. Matching con límites de palabra (`match_synonym_boundary`). Si no hay coincidencia $\to$ `category = "Pendiente_Categoria"` y `needs_review = True`.
