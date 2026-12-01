@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import time
 import urllib.parse
 from collections.abc import Iterator
 from pathlib import Path
@@ -25,6 +26,7 @@ from .base import ProviderBase
 
 logger = get_logger(__name__)
 
+DETAIL_CACHE_TTL_SECONDS = 30 * 24 * 3600
 _API_ROOT = "https://besvc.capacitateparaelempleo.org"
 _COURSES_URL = f"{_API_ROOT}/api/Courses?platformId=2"
 _API_HOSTS = ("besvc.capacitateparaelempleo.org",)
@@ -391,12 +393,14 @@ class AprendeProvider(ProviderBase):
             cache_path = cache_root / f"aprende-{course_id}-{fingerprint}.json"
             if cache_path.is_file():
                 try:
-                    cached = json.loads(cache_path.read_text(encoding="utf-8"))
+                    if time.time() - cache_path.stat().st_mtime <= DETAIL_CACHE_TTL_SECONDS:
+                        cached = json.loads(cache_path.read_text(encoding="utf-8"))
+                        if isinstance(cached, dict):
+                            return cached
+                    else:
+                        logger.info("Aprende detail cache expired for id=%s", course_id)
                 except (OSError, json.JSONDecodeError) as exc:
                     logger.warning("Aprende detail cache read failed for id=%s: %s", course_id, exc)
-                else:
-                    if isinstance(cached, dict):
-                        return cached
 
         try:
             detail = self._fetch_detail(crawler, course_id)
@@ -417,6 +421,10 @@ class AprendeProvider(ProviderBase):
                     stream.flush()
                     os.fsync(stream.fileno())
                 os.replace(temporary_path, cache_path)
+                if cache_root is not None:
+                    for sibling in cache_root.glob(f"aprende-{course_id}-*.json"):
+                        if sibling != cache_path:
+                            sibling.unlink()
             except OSError as exc:
                 logger.warning("Aprende detail cache write failed for id=%s: %s", course_id, exc)
         return detail

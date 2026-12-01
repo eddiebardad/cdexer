@@ -49,12 +49,14 @@ CSV_HEADERS: list[str] = [
     "last_seen_at",
 ]
 _CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]+")
+_FORMULA_PREFIX = re.compile(r"^\s*[=+\-@]")
 
 
 def _clean_cell(value: Any) -> Any:
     if not isinstance(value, str):
         return value
-    return re.sub(r"\s+", " ", _CONTROL_CHARACTERS.sub(" ", value)).strip()
+    cleaned = re.sub(r"\s+", " ", _CONTROL_CHARACTERS.sub(" ", value)).strip()
+    return f"'{cleaned}" if _FORMULA_PREFIX.match(cleaned) else cleaned
 
 
 def _join_list(items: list[str] | None) -> str:

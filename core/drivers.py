@@ -90,14 +90,15 @@ def _adapter_scrape(
     enable_modules: bool,
 ) -> Iterable[Course]:
     del provider
-    return adapter.scrape(
-        url,
-        limit=limit,
-        enable_modules=enable_modules,
-        since=params.get("_since"),
-        skip_urls=params.get("_skip_urls"),
-        cache_dir=params.get("_cache_dir"),
-    )
+    scrape_options: dict[str, Any] = {
+        "limit": limit,
+        "enable_modules": enable_modules,
+    }
+    for option in ("_since", "_skip_urls", "_cache_dir"):
+        value = params.get(option)
+        if value is not None:
+            scrape_options[option.removeprefix("_")] = value
+    return adapter.scrape(url, **scrape_options)
 
 
 @register_driver("ms_learn_api")
@@ -146,14 +147,15 @@ def _openlearn_strategy(
     strategy: str,
 ) -> Iterable[Course]:
     del provider, enable_modules
-    return adapter.scrape_strategy(
-        url,
-        strategy=strategy,
-        limit=limit,
-        since=params.get("_since"),
-        skip_urls=params.get("_skip_urls"),
-        cache_dir=params.get("_cache_dir"),
-    )
+    scrape_options: dict[str, Any] = {
+        "strategy": strategy,
+        "limit": limit,
+    }
+    for option in ("_since", "_skip_urls", "_cache_dir"):
+        value = params.get(option)
+        if value is not None:
+            scrape_options[option.removeprefix("_")] = value
+    return adapter.scrape_strategy(url, **scrape_options)
 
 
 @register_driver("openlearn_sitemap")
@@ -425,7 +427,12 @@ class SitemapJsonLdDriver:
 
     def _allowed_course_url(self, url: str) -> bool:
         try:
-            Crawler.validate_safe_url(
+            validator = getattr(
+                self.crawler,
+                "_validate_safe_url",
+                getattr(self.crawler, "validate_safe_url", Crawler.validate_safe_url),
+            )
+            validator(
                 url,
                 self.provider.allowed_hosts,
                 reject_login_path=True,
@@ -437,7 +444,12 @@ class SitemapJsonLdDriver:
 
     def _allowed_sitemap_url(self, url: str) -> bool:
         try:
-            Crawler.validate_safe_url(url, self.provider.allowed_hosts)
+            validator = getattr(
+                self.crawler,
+                "_validate_safe_url",
+                getattr(self.crawler, "validate_safe_url", Crawler.validate_safe_url),
+            )
+            validator(url, self.provider.allowed_hosts)
         except NetworkError:
             return False
         path = urlsplit(url).path.casefold()

@@ -26,6 +26,8 @@ class ProviderBase(ABC):
     provider_name: str = "Base"
     provider_aliases: ClassVar[tuple[str, ...]] = ()
     default_url: str | None = None  # URL de entrada por defecto para el proveedor
+    url_error_count: int = 0
+    enumeration_complete: bool = True
 
     # Registry to store all adapter subclasses
     _registry: ClassVar[list[type[ProviderBase]]] = []
@@ -38,6 +40,8 @@ class ProviderBase(ABC):
     def __init__(self):
         self.crawler = Crawler()
         self.parser = Parser()
+        self.url_error_count = 0
+        self.enumeration_complete = True
 
     @classmethod
     @abstractmethod

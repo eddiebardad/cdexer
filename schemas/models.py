@@ -1,7 +1,7 @@
 """
 schemas/models.py
 ==============================================================================
-Modelo estático Pydantic v2 para Cursodex (v0.5.2).
+Modelo estático Pydantic v2 para Cursodex.
 
 Cumple estrictamente los contratos de normalización semántica, detección de cambios
 (content_hash SHA-256), canonización de URLs (anti-redirección de portada),
@@ -85,7 +85,7 @@ def clean_text_field(text: str | None) -> str | None:
     """
     if not text or not str(text).strip():
         return None
-    t = html.unescape(str(text))
+    t = unicodedata.normalize("NFC", html.unescape(str(text)))
     t = re.sub(r"<[^>]+>", " ", t)
     t = re.sub(r"\s+", " ", t).strip()
     return t if t else None
@@ -130,10 +130,100 @@ def match_synonym_boundary(synonym: str, text: str) -> bool:
     (ej. 'ia', 'ai', 'it', 'ti', 'r', 'c') dentro de palabras como
     'historia', 'literatura' o 'arquitectura'.
     """
-    norm_syn = normalize_text_for_matching(synonym)
-    norm_text = normalize_text_for_matching(text)
-    pattern = rf"(?<![a-z0-9]){re.escape(norm_syn)}(?![a-z0-9])"
-    return bool(re.search(pattern, norm_text))
+    return bool(_compiled_synonym_pattern(synonym).search(normalize_text_for_matching(text)))
+
+
+@functools.lru_cache(maxsize=4096)
+def _compiled_synonym_pattern(synonym: str) -> re.Pattern[str]:
+    normalized = normalize_text_for_matching(synonym)
+    return re.compile(rf"(?<![a-z0-9]){re.escape(normalized)}(?![a-z0-9])")
+
+
+def _category_match_index(
+    vocab: dict[str, Any],
+) -> tuple[tuple[str, str, int, re.Pattern[str]], ...]:
+    global _CATEGORY_INDEX_SOURCE, _CATEGORY_INDEX
+    if _CATEGORY_INDEX_SOURCE is vocab:
+        return _CATEGORY_INDEX
+
+    entries: list[tuple[str, str, int, re.Pattern[str]]] = []
+    for category in vocab.get("categories", []):
+        canonical = category.get("canonical")
+        if not isinstance(canonical, str) or not canonical:
+            continue
+        for synonym in category.get("synonyms", []):
+            if not isinstance(synonym, str):
+                continue
+            normalized = normalize_text_for_matching(synonym)
+            if normalized:
+                pattern = re.compile(
+                    rf"(?<![a-z0-9]){re.escape(normalized)}(?![a-z0-9])"
+                )
+                entries.append((canonical, normalized, len(normalized), pattern))
+    _CATEGORY_INDEX_SOURCE = vocab
+    _CATEGORY_INDEX = tuple(entries)
+    return _CATEGORY_INDEX
+
+
+def _category_token_index(
+    vocab: dict[str, Any],
+) -> dict[str, tuple[tuple[str, str, int, re.Pattern[str], tuple[str, ...], int], ...]]:
+    global _CATEGORY_TOKEN_SOURCE, _CATEGORY_TOKEN_INDEX
+    if _CATEGORY_TOKEN_SOURCE is vocab:
+        return _CATEGORY_TOKEN_INDEX
+
+    token_entries: dict[
+        str, list[tuple[str, str, int, re.Pattern[str], tuple[str, ...], int]]
+    ] = {}
+    for order, (canonical, normalized, specificity, pattern) in enumerate(
+        _category_match_index(vocab)
+    ):
+        tokens = tuple(normalized.split())
+        if tokens:
+            token_entries.setdefault(tokens[0], []).append(
+                (canonical, normalized, specificity, pattern, tokens, order)
+            )
+    _CATEGORY_TOKEN_SOURCE = vocab
+    _CATEGORY_TOKEN_INDEX = {
+        first: tuple(entries) for first, entries in token_entries.items()
+    }
+    return _CATEGORY_TOKEN_INDEX
+
+
+_CATEGORY_INDEX_SOURCE: dict[str, Any] | None = None
+_CATEGORY_INDEX: tuple[tuple[str, str, int, re.Pattern[str]], ...] = ()
+_CATEGORY_TOKEN_SOURCE: dict[str, Any] | None = None
+_CATEGORY_TOKEN_INDEX: dict[
+    str, tuple[tuple[str, str, int, re.Pattern[str], tuple[str, ...], int], ...]
+] = {}
+
+
+def _has_boundary_match(pattern: re.Pattern[str], normalized_text: str) -> bool:
+    return bool(pattern.search(normalized_text))
+
+
+def _matching_category_entries(
+    normalized_text: str,
+    token_index: dict[
+        str, tuple[tuple[str, str, int, re.Pattern[str], tuple[str, ...], int], ...]
+    ],
+) -> list[tuple[str, str, int, re.Pattern[str], tuple[str, ...], int]]:
+    text_tokens = normalized_text.split()
+    matches: list[tuple[str, str, int, re.Pattern[str], tuple[str, ...], int]] = []
+    seen_orders: set[int] = set()
+    for start, first_token in enumerate(text_tokens):
+        for entry in token_index.get(first_token, ()):
+            _, _, _, pattern, tokens, order = entry
+            if order in seen_orders:
+                continue
+            end = start + len(tokens)
+            if text_tokens[start:end] == list(tokens) and _has_boundary_match(
+                pattern,
+                normalized_text,
+            ):
+                matches.append(entry)
+                seen_orders.add(order)
+    return matches
 
 
 def resolve_category(
@@ -149,66 +239,92 @@ def resolve_category(
     """
     vocab = get_vocab_map()
     categories_list = vocab.get("categories", [])
+    token_index = _category_token_index(vocab)
     non_classifying_hints = {
         normalize_text_for_matching(value)
         for value in vocab.get("non_classifying_sectors", [])
         if isinstance(value, str)
     }
 
+    normalized_hint = (
+        normalize_text_for_matching(category_hint)
+        if category_hint
+        else ""
+    )
     if category_hint:
-        normalized_hint = normalize_text_for_matching(category_hint)
         for cat_entry in categories_list:
             canonical = cat_entry.get("canonical")
             if canonical and normalized_hint == normalize_text_for_matching(canonical):
                 return canonical
 
-    title_and_keywords = [
-        source.strip()
-        for source in [title, *(keywords or [])]
-        if source and source.strip()
+    title_source: tuple[str, str] | None = (
+        (title.strip(), normalize_text_for_matching(title.strip()))
+        if title and title.strip()
+        else None
+    )
+    keyword_sources = [
+        (kw.strip(), normalize_text_for_matching(kw.strip()))
+        for kw in keywords or []
+        if kw and kw.strip()
     ]
+    normalized_title_and_keywords = list(keyword_sources)
+    if title_source is not None:
+        normalized_title_and_keywords.insert(0, title_source)
+    technical_patterns = tuple(_compiled_synonym_pattern(signal) for signal in _TECHNICAL_CONTEXT_SIGNALS)
     has_technical_context = any(
-        match_synonym_boundary(signal, source)
-        for signal in _TECHNICAL_CONTEXT_SIGNALS
-        for source in title_and_keywords
+        _has_boundary_match(pattern, normalized_source)
+        for pattern in technical_patterns
+        for _, normalized_source in normalized_title_and_keywords
     )
 
-    def best_match(sources: list[str]) -> str | None:
+    def best_match(sources: list[tuple[str, str]]) -> str | None:
         best: tuple[int, str] | None = None
-        for cat_entry in categories_list:
-            canonical = cat_entry.get("canonical")
-            synonyms = cat_entry.get("synonyms", [])
-            if not canonical:
+        physical_contexts = {
+            normalized_source: any(
+                _has_boundary_match(
+                    _compiled_synonym_pattern(context),
+                    normalized_source,
+                )
+                for context in _PHYSICAL_ADJECTIVE_CONTEXTS
+            )
+            for _, normalized_source in sources
+        }
+        for _source, normalized_source in sources:
+            if normalized_source in non_classifying_hints:
                 continue
-            for synonym in synonyms:
-                normalized_synonym = normalize_text_for_matching(synonym)
-                for source in sources:
-                    if (
-                        normalize_text_for_matching(source) in non_classifying_hints
-                        or (
-                            has_technical_context
-                            and canonical == "Ingeniería, Industria y Construcción"
-                            and normalized_synonym
-                            in _AMBIGUOUS_ENGINEERING_SYNONYMS
-                        )
-                        or not match_synonym_boundary(synonym, source)
-                    ):
-                        continue
-                    if (
-                        normalized_synonym in {"fisica", "physics"}
-                        and _has_physical_adjective_context(source)
-                    ):
-                        continue
-                    specificity = len(normalized_synonym)
-                    if best is None or specificity > best[0]:
-                        best = (specificity, canonical)
+            matching_entries = _matching_category_entries(
+                normalized_source,
+                token_index,
+            )
+            matching_entries.sort(key=lambda entry: entry[5])
+            for (
+                canonical,
+                normalized_synonym,
+                specificity,
+                _,
+                _,
+                _,
+            ) in matching_entries:
+                if (
+                    has_technical_context
+                    and canonical == "Ingeniería, Industria y Construcción"
+                    and normalized_synonym in _AMBIGUOUS_ENGINEERING_SYNONYMS
+                ):
+                    continue
+                if (
+                    normalized_synonym in {"fisica", "physics"}
+                    and physical_contexts.get(normalized_source, False)
+                ):
+                    continue
+                if best is None or specificity > best[0]:
+                    best = (specificity, canonical)
         return best[1] if best else None
 
-    title_match = best_match([title.strip()]) if title and title.strip() else None
+    title_sources = [title_source] if title_source is not None else []
+    title_match = best_match(title_sources) if title_sources else None
     if title_match:
         return title_match
 
-    keyword_sources = [kw.strip() for kw in keywords or [] if kw and kw.strip()]
     keyword_match = best_match(keyword_sources)
     if keyword_match:
         return keyword_match
@@ -216,9 +332,9 @@ def resolve_category(
     if (
         category_hint
         and category_hint.strip()
-        and normalize_text_for_matching(category_hint) not in non_classifying_hints
+        and normalized_hint not in non_classifying_hints
     ):
-        return best_match([category_hint.strip()]) or "Pendiente_Categoria"
+        return best_match([(category_hint.strip(), normalized_hint)]) or "Pendiente_Categoria"
     return "Pendiente_Categoria"
 
 
@@ -319,7 +435,8 @@ def infer_category_from_context(
     description: str | None,
 ) -> str:
     """Conservatively infer an otherwise unknown category from local course context."""
-    vocab_categories = get_vocab_map().get("categories", [])
+    vocab = get_vocab_map()
+    token_index = _category_token_index(vocab)
     programming_category = "Programación y Desarrollo de Software"
     sources: list[tuple[int, str]] = [(3, title)]
     sources.extend((3, keyword) for keyword in (keywords or []))
@@ -329,40 +446,47 @@ def infer_category_from_context(
         sources.append((2, slug_text))
     if description:
         sources.append((1, description[:300]))
+    normalized_sources = [
+        (weight, text, normalize_text_for_matching(text))
+        for weight, text in sources
+    ]
     non_classifying_hints = {
         normalize_text_for_matching(value)
-        for value in get_vocab_map().get("non_classifying_sectors", [])
+        for value in vocab.get("non_classifying_sectors", [])
         if isinstance(value, str)
     }
-    sources = [
-        (weight, text)
-        for weight, text in sources
-        if normalize_text_for_matching(text) not in non_classifying_hints
+    normalized_sources = [
+        (weight, text, normalized_text)
+        for weight, text, normalized_text in normalized_sources
+        if normalized_text not in non_classifying_hints
     ]
 
-    for signal in _PROGRAMMING_DISAMBIGUATORS:
-        if any(match_synonym_boundary(signal, text) for _, text in sources):
+    disambiguator_patterns = tuple(
+        _compiled_synonym_pattern(signal) for signal in _PROGRAMMING_DISAMBIGUATORS
+    )
+    for pattern in disambiguator_patterns:
+        if any(
+            _has_boundary_match(pattern, normalized_text)
+            for _, _, normalized_text in normalized_sources
+        ):
             return programming_category
 
     scores: dict[str, int] = {}
-    for weight, text in sources:
-        for category_entry in vocab_categories:
-            canonical = category_entry.get("canonical")
-            if not isinstance(canonical, str):
+    for weight, _, normalized_text in normalized_sources:
+        for (
+            canonical,
+            normalized_synonym,
+            specificity,
+            _,
+            _,
+            _,
+        ) in _matching_category_entries(normalized_text, token_index):
+            if (
+                normalized_synonym in _GENERIC_INFERENCE_TERMS
+                or specificity < 6
+            ):
                 continue
-            for synonym in category_entry.get("synonyms", []):
-                if not isinstance(synonym, str):
-                    continue
-                normalized_synonym = normalize_text_for_matching(synonym)
-                if (
-                    normalized_synonym in _GENERIC_INFERENCE_TERMS
-                    or len(normalized_synonym) < 6
-                    or not match_synonym_boundary(synonym, text)
-                ):
-                    continue
-                scores[canonical] = scores.get(canonical, 0) + (
-                    weight * len(normalized_synonym)
-                )
+            scores[canonical] = scores.get(canonical, 0) + weight * specificity
 
     if not scores:
         return "Pendiente_Categoria"
@@ -472,7 +596,8 @@ def canonicalize_url(raw_url: str) -> str:
             f"La URL canónica carece de ruta de recurso (redirección a portada detectada): '{raw_url}'"
         )
 
-    clean_path = "/" + path.strip("/")
+    collapsed_path = re.sub(r"/+", "/", path)
+    clean_path = "/" + collapsed_path.strip("/")
 
     qsl = urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
     clean_qsl: list[tuple[str, str]] = []
@@ -577,7 +702,7 @@ def clean_and_truncate_description(raw_desc: str | None, max_chars: int = 350) -
     if not raw_desc or not raw_desc.strip():
         return None
 
-    text = html.unescape(raw_desc)
+    text = unicodedata.normalize("NFC", html.unescape(raw_desc))
     text = re.sub(r"<[^>]+>", " ", text)
     text = re.sub(r"\s+", " ", text).strip()
 

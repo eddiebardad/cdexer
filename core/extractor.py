@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
+from decimal import Decimal, InvalidOperation
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
@@ -17,6 +18,12 @@ logger = get_logger(__name__)
 
 _TEXT_KEYS = ("name", "targetName", "description", "@value", "alternateName", "headline")
 _SCHEMA_NAMESPACES = ("http://schema.org/", "https://schema.org/")
+_PRICE_PATTERN = re.compile(
+    r"^\s*(?:(?:[A-Z]{3}|[$€£¥])\s*)?"
+    r"([+-]?\d[\d\s.,]*)"
+    r"(?:\s*(?:[A-Z]{3}|[$€£¥]))?\s*$",
+    re.IGNORECASE,
+)
 
 
 def _is_course_type(type_value: Any) -> bool:
@@ -165,11 +172,41 @@ def _offer_prices(value: Any) -> list[float]:
         price = offer.get("price")
         if isinstance(price, dict):
             price = price.get("@value")
-        try:
-            if price is not None:
-                prices.append(float(price))
-        except (TypeError, ValueError):
+        if isinstance(price, (int, float)):
+            prices.append(float(price))
             continue
+        if isinstance(price, str):
+            cleaned = price.strip()
+            if cleaned.casefold() in {"free", "gratis", "gratuito"}:
+                prices.append(0.0)
+                continue
+            match = _PRICE_PATTERN.fullmatch(cleaned)
+            if match is None:
+                continue
+            numeric = re.sub(r"\s+", "", match.group(1))
+            if "," in numeric and "." in numeric:
+                decimal_separator = "," if numeric.rfind(",") > numeric.rfind(".") else "."
+                grouping_separator = "." if decimal_separator == "," else ","
+                numeric = numeric.replace(grouping_separator, "")
+                if decimal_separator == ",":
+                    numeric = numeric.replace(",", ".")
+            elif "," in numeric:
+                if numeric.count(",") == 1 and len(numeric.rsplit(",", 1)[1]) in {1, 2}:
+                    numeric = numeric.replace(",", ".")
+                else:
+                    numeric = numeric.replace(",", "")
+            try:
+                amount = Decimal(numeric)
+            except InvalidOperation:
+                continue
+            if amount.is_finite():
+                prices.append(float(amount))
+        else:
+            try:
+                if price is not None:
+                    prices.append(float(price))
+            except (TypeError, ValueError):
+                continue
     return prices
 
 

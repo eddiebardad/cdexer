@@ -1,6 +1,6 @@
 # ARCHITECTURE.md — Cursodex Extractor
 
-> **Versión:** 0.9.3 · **Streaming JSONL, cosecha incremental y fallback de navegador**
+> **Versión:** 0.9.4 · **Matching taxonómico precompilado, JSONL íntegro y conectores endurecidos**
 > Documento de referencia permanente para el repositorio `cursos`.  
 > Cualquier cambio arquitectónico debe reflejarse aquí antes de implementarse.
 
@@ -414,15 +414,17 @@ Los cuatro proveedores activos declaran `default_access_type: Gratis con certifi
 
 `is_placeholder_course_title()` descarta títulos internos exactos como `Dummy`, `Capacitate Assets` y placeholders de staging. Los adaptadores aplican el filtro antes de contar `--limit`, y `BatchQualityGate` lo conserva como red de seguridad. Las expresiones no coinciden con nombres legítimos como `Unit Testing en Python` o `Gestión de Digital Assets`. Aprende.org limpia solo saludos al inicio y frases promocionales al cierre de la descripción; si solo queda la muletilla, conserva `description=None`.
 
-El CLI raíz ofrece `--version` y `-V`: emite `cursodex-extractor 0.9.3` en `stdout`, termina con código `0` y no genera `run_summary`.
+El CLI raíz ofrece `--version` y `-V`: emite `cursodex-extractor 0.9.4` en `stdout`, termina con código `0` y no genera `run_summary`.
 
 El crawler acepta solo HTTPS, rechaza credenciales, destinos locales o direcciones IP no públicas, valida cada salto de redirección y limita respuestas a 64 MiB. Los sitemaps usan `defusedxml`; gzip se lee con límite descomprimido y los índices tienen límites de profundidad y cantidad. Las fichas duplicadas por `canonical_url` se eliminan antes de exportar; CSV elimina controles y saltos de línea rotos.
 
+En `0.9.4`, el matching de categorías usa un índice tokenizado y patrones de frontera precompilados, conservando el desempate histórico por especificidad y orden. Las colisiones entre categorías se retiran de las apariciones posteriores; el texto del modelo se normaliza a NFC y la ruta canónica colapsa barras repetidas. El clasificador debe mantenerse por debajo de 2.5 segundos para 2.000 llamadas en la prueba de regresión.
+
 ### 8.2 Streaming JSONL y recuperación
 
-`-f jsonl` escribe cada curso como JSON compacto en una línea UTF-8 terminada en LF. `.jsonl.gz` usa gzip y `.jsonld.gz` comprime JSON-LD; los lotes JSONL finalizan con un único `_cursodex_batch_eof` que incluye versión de esquema, proveedor, UUID de corrida, cantidad, errores de URL, SHA-256 de las líneas de cursos y `enumeration_complete`. `verify_jsonl_batch()` valida el contenido en streaming y rechaza lotes incompletos o alterados. Las salidas a archivo se validan en `<output>.part` y se publican atómicamente.
+`-f jsonl` escribe cada curso como JSON compacto en una línea UTF-8 terminada en LF. `.jsonl.gz` usa gzip y `.jsonld.gz` comprime JSON-LD; los lotes JSONL finalizan con un único `_cursodex_batch_eof` que incluye versión de esquema, proveedor, UUID de corrida, cantidad, errores de URL, SHA-256 de las líneas de cursos, `enumeration_complete` y `full_catalog`. El último es opcional al leer lotes históricos y solo es verdadero para una enumeración completa sin filtros. `verify_jsonl_batch()` valida el contenido en streaming y rechaza lotes incompletos o alterados. Las salidas a archivo se validan en `<output>.part` y se publican atómicamente; el CLI no sustituye un destino previo por un lote vacío o de enumeración incompleta.
 
-Para JSONL, los drivers y `StrategyRunner.run_streaming()` procesan cursos iterativamente, validan el lote con memoria acotada y aíslan el staging de cada estrategia; un intento fallido no se mezcla con la siguiente estrategia. `--limit 0` representa el catálogo completo. `--resume` conserva registros completos en `<output>.resume.jsonl`, recorta una última línea incompleta y salta URLs ya procesadas; solo publica el lote final cuando la enumeración y la validación terminan. `--since` omite entradas de sitemap cuyo `<lastmod>` válido sea anterior a la fecha solicitada, mientras entradas sin fecha válida se incluyen conservadoramente. `--cache-dir` permite reutilizar los detalles de Aprende.org.
+Para JSONL, los drivers y `StrategyRunner.run_streaming()` procesan cursos iterativamente, validan el lote con memoria acotada y aíslan el staging de cada estrategia; un intento fallido no se mezcla con la siguiente estrategia. El curso ya validado se reconstruye desde el staging sin volver a ejecutar el clasificador. `--limit 0` representa el catálogo completo. `--resume` conserva registros completos en `<output>.resume.jsonl`, recorta una última línea incompleta y salta URLs ya procesadas; el control de calidad usa el lote acumulado y cada archivo se lee/trunca una sola vez. `--since` omite entradas de sitemap cuyo `<lastmod>` válido sea anterior a la fecha solicitada, mientras entradas sin fecha válida se incluyen conservadoramente. `--cache-dir` permite reutilizar los detalles de Aprende.org.
 
 Las fuentes declaradas solo en `mappings/providers.yml` funcionan sin clase Python cuando sus estrategias usan drivers genéricos registrados, como `sitemap_jsonld`. Una fuente que requiere una API específica, navegación propia, transformación particular o lógica de paginación necesita un conector dedicado.
 

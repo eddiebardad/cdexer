@@ -1,6 +1,6 @@
 # Cursodex Extractor
 
-**Cursodex Extractor 0.9.3** es el CLI de extracción, normalización y serialización semántica del proyecto académico Cursodex (TFM). Construye un índice abierto e interoperable de cursos gratuitos: enlaza a los proveedores originales sin alojar sus contenidos, descarta cursos que requieren pago y deja los registros incompletos señalados para curaduría humana.
+**Cursodex Extractor 0.9.4** es el CLI de extracción, normalización y serialización semántica del proyecto académico Cursodex (TFM). Construye un índice abierto e interoperable de cursos gratuitos: enlaza a los proveedores originales sin alojar sus contenidos, descarta cursos que requieren pago y deja los registros incompletos señalados para curaduría humana.
 
 El extractor es stateless y no contiene base de datos ni cliente de Omeka S. Emite JSON-LD, CSV o JSONL/JSONL.GZ; **n8n** coordina la deduplicación y las escrituras seguras, mientras **Omeka S v4+** conserva el catálogo como fuente de verdad y expone Schema.org y Dublin Core para cosecha OAI-PMH.
 
@@ -18,7 +18,7 @@ flowchart LR
 
 En n8n, `canonical_url` identifica el curso y `content_hash` permite detectar cambios descriptivos. Las actualizaciones siguen **Read-Merge-PUT**: leer el recurso, combinar los campos y enviar el recurso completo mediante `PUT`. Los datos nunca se escriben directamente en Omeka S desde este CLI.
 
-## Proveedores activos en v0.9.3
+## Proveedores activos en v0.9.4
 
 | Identificador | Fuente y motor | Idioma predominante | Política de acceso |
 |---|---|---|---|
@@ -67,7 +67,7 @@ Ayuda verificada con `uv run cursodex run --help`:
 
 | Opción | Descripción | Valor por defecto |
 |---|---|---|
-| `--version`, `-V` | Muestra `cursodex-extractor 0.9.3` y sale con código `0` | — |
+| `--version`, `-V` | Muestra `cursodex-extractor 0.9.4` y sale con código `0` | — |
 | `--url`, `-u` | URL de catálogo o curso; el dominio detecta el proveedor | — |
 | `--provider`, `-p` | Identificador del manifiesto o `all` | — |
 | `--output`, `-o` | Archivo CSV/JSON-LD/JSONL o `-` para `stdout` (JSON-LD por defecto) | `results.csv` |
@@ -117,7 +117,7 @@ uv run cursodex run -p openlearn --limit 0 --format jsonl --output openlearn.jso
 
 ## Taxonomía Cursodex
 
-El vocabulario de [mappings/vocab_map.yml](mappings/vocab_map.yml) contiene **17 etiquetas canónicas** basadas en UNESCO CINE-F 2013 y complementadas por DigComp 2.2, DigCompEdu, EntreComp, LifeComp y GreenComp. La versión 0.9.3 cierra huecos auditados, normaliza siglas punteadas como `C.V.`, desambigua términos industriales en títulos tecnológicos y filtra vacantes, paneles y hubs exactos de Aprende.org, sin cambiar las categorías ni los contratos de exportación.
+El vocabulario de [mappings/vocab_map.yml](mappings/vocab_map.yml) contiene **17 etiquetas canónicas** basadas en UNESCO CINE-F 2013 y complementadas por DigComp 2.2, DigCompEdu, EntreComp, LifeComp y GreenComp. La versión 0.9.4 conserva categorías y hashes de cursos ya clasificados, elimina colisiones cruzadas de sinónimos y precompila el matching taxonómico. JSONL incorpora un indicador retrocompatible de catálogo completo y protege los destinos ante lotes vacíos o truncados.
 
 | # | Código CINE-F | Categoría |
 |---:|---|---|

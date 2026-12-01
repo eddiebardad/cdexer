@@ -93,6 +93,7 @@ class Crawler:
         self._playwright: Playwright | None = None
         self._browser: Browser | None = None
         self._browser_context: BrowserContext | None = None
+        self._validated_public_hosts: set[str] = set()
 
     def __enter__(self) -> Crawler:
         if self._client is None:
@@ -162,7 +163,7 @@ class Crawler:
         allowed_hosts: Collection[str] | None = None,
         reject_login_path: bool = False,
     ) -> Iterator[Page]:
-        self.validate_safe_url(url, allowed_hosts, reject_login_path)
+        self._validate_safe_url(url, allowed_hosts, reject_login_path)
         self._wait_for_courtesy_delay()
         context = self._ensure_browser_context()
         page = context.new_page()
@@ -175,7 +176,7 @@ class Crawler:
                 main_navigation = (
                     request.is_navigation_request() and request.frame == page.main_frame
                 )
-                self.validate_safe_url(
+                self._validate_safe_url(
                     request_url,
                     allowed_hosts if main_navigation else None,
                     reject_login_path and main_navigation,
@@ -203,7 +204,7 @@ class Crawler:
                     ) from exc
                 raise
             final_url = page.url if isinstance(page.url, str) else url
-            self.validate_safe_url(final_url, allowed_hosts, reject_login_path)
+            self._validate_safe_url(final_url, allowed_hosts, reject_login_path)
             status = getattr(response, "status", None)
             if response is not None and isinstance(status, int) and status >= 400:
                 challenged = (
@@ -370,7 +371,7 @@ class Crawler:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise NetworkError(f"Request exceeded its time budget for {url}")
-            self.validate_safe_url(current_url, allowed_hosts, reject_login_path)
+            self._validate_safe_url(current_url, allowed_hosts, reject_login_path)
             self._wait_for_courtesy_delay(deadline)
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -383,7 +384,7 @@ class Crawler:
                 follow_redirects=False,
                 **request_kwargs,
             ) as response:
-                self.validate_safe_url(
+                self._validate_safe_url(
                     str(response.url),
                     allowed_hosts,
                     reject_login_path,
@@ -395,7 +396,7 @@ class Crawler:
                     if redirect_count == _MAX_REDIRECTS:
                         raise NetworkError(f"Too many redirects while requesting {url}")
                     current_url = urljoin(str(response.url), location)
-                    self.validate_safe_url(current_url, allowed_hosts, reject_login_path)
+                    self._validate_safe_url(current_url, allowed_hosts, reject_login_path)
                     continue
 
                 content_length = response.headers.get("content-length")
@@ -435,6 +436,28 @@ class Crawler:
         allowed_hosts: Collection[str] | None = None,
         reject_login_path: bool = False,
     ) -> None:
+        Crawler._validate_url(url, allowed_hosts, reject_login_path)
+
+    def _validate_safe_url(
+        self,
+        url: str,
+        allowed_hosts: Collection[str] | None = None,
+        reject_login_path: bool = False,
+    ) -> None:
+        Crawler._validate_url(
+            url,
+            allowed_hosts,
+            reject_login_path,
+            self._validated_public_hosts,
+        )
+
+    @staticmethod
+    def _validate_url(
+        url: str,
+        allowed_hosts: Collection[str] | None,
+        reject_login_path: bool,
+        validated_public_hosts: set[str] | None = None,
+    ) -> None:
         try:
             parsed = urlsplit(url)
             host = (parsed.hostname or "").casefold().rstrip(".")
@@ -461,7 +484,9 @@ class Crawler:
             permitted = {entry.casefold().rstrip(".") for entry in allowed_hosts}
             if host not in permitted:
                 raise NetworkError(f"URL host is not allowed: {host}")
-        if address is None:
+        if address is None and (
+            validated_public_hosts is None or host not in validated_public_hosts
+        ):
             try:
                 addresses = socket.getaddrinfo(
                     host,
@@ -487,6 +512,8 @@ class Crawler:
                     raise NetworkError(
                         f"URL host resolves to a non-public IP address: {host}"
                     )
+            if validated_public_hosts is not None:
+                validated_public_hosts.add(host)
         if reject_login_path and any(
             segment.casefold() in _LOGIN_SEGMENTS
             for segment in parsed.path.split("/")

@@ -1,4 +1,4 @@
-# Cursodex Extractor — Guardrails Permanentes del Agente (v0.9.3)
+# Cursodex Extractor — Guardrails Permanentes del Agente (v0.9.4)
 
 > Este archivo define las reglas inquebrantables para cualquier agente de IA
 > que trabaje sobre el repositorio `cursos` (cursodex-extractor).
@@ -136,9 +136,9 @@ Cursos de pago o pruebas temporales ("7 días gratis") deben **rechazarse con `V
 
 ## Proveedores activos v1
 
-Los Pasos 1–4C están completados y el catálogo modular v0.9.3 está implementado. `mappings/providers.yml` es la fuente única de IDs, hosts, opciones, políticas de credencial y estrategias de los proveedores activos (`ms_learn`, `openlearn`, `aprende`, `netacad`). No duplicar esa configuración en el CLI ni reactivar proveedores retirados sin actualizar manifiesto, documentación y pruebas.
+Los Pasos 1–4C están completados y el catálogo modular v0.9.4 está implementado. `mappings/providers.yml` es la fuente única de IDs, hosts, opciones, políticas de credencial y estrategias de los proveedores activos (`ms_learn`, `openlearn`, `aprende`, `netacad`). No duplicar esa configuración en el CLI ni reactivar proveedores retirados sin actualizar manifiesto, documentación y pruebas.
 
-## Arquitectura modular v0.9.3
+## Arquitectura modular v0.9.4
 
 - Validar las entradas del manifiesto mediante Pydantic en `core/manifest.py`; registrar drivers reutilizables en `core/drivers.py`. Mantener disponible `sitemap_jsonld` para futuros proveedores que publiquen sitemaps XML/XML.GZ y Schema.org JSON-LD.
 - Ejecutar estrategias mediante `StrategyRunner`: continuar ante errores upstream, calidad fallida o listas limpias vacías. Tras un WAF por HTTP solo puede probarse una alternativa declarada con `fallback_on_waf` o `transport: browser`; si Chromium recibe un desafío, no volver a golpear ese host.
@@ -147,9 +147,12 @@ Los Pasos 1–4C están completados y el catálogo modular v0.9.3 está implemen
 - `ProviderDefinition` valida `default_access_type` y `access_type_mode` (`fixed`/`detect`). En `fixed`, todos los cursos gratuitos heredan el valor por defecto; en `detect`, se conserva la inferencia explícita y se usa el default solo sin señales. `BatchQualityGate` no filtra credenciales: todos los `AccessType` son válidos si `is_accessible_for_free is True`.
 - `is_placeholder_course_title()` detecta únicamente títulos internos de prueba/staging; los proveedores y drivers lo aplican antes de consumir `--limit`, y `BatchQualityGate` lo repite como red de seguridad. No filtrar títulos legítimos que mencionen testing o digital assets.
 - Aprende.org solo elimina muletillas de bienvenida al inicio y promocionales al final de `description`; el texto intermedio no se toca y el resultado vacío permanece como `None`, sin descartar el curso.
-- `--version` / `-V` imprime `cursodex-extractor 0.9.3` en `stdout`, sale con código `0` y no emite `run_summary`.
+- `--version` / `-V` imprime `cursodex-extractor 0.9.4` en `stdout`, sale con código `0` y no emite `run_summary`.
 - JSONL usa líneas UTF-8 con LF, un footer `_cursodex_batch_eof` con conteo/hash/completitud y verificación previa a publicación atómica; `.jsonl.gz` y `.jsonld.gz` son extensiones admitidas.
 - `--limit 0` solicita el catálogo completo; `--resume` conserva un staging plano validable, `--since` filtra sitemaps por `<lastmod>` y `--cache-dir` guarda detalles opcionales de Aprende.org.
+- El footer JSONL marca `full_catalog` solo para enumeraciones completas sin límites, `--since` ni omisión WAF de proveedores; lectores deben aceptar footers históricos sin esa clave.
+- En salidas a archivo, nunca sustituir un destino existente por un lote vacío o de enumeración incompleta. `--resume` debe leer/sanear el staging una sola vez y evaluar la calidad contra los registros previos solo tras observar progreso.
+- Las validaciones DNS cacheadas viven en la instancia `Crawler`; no añadir cachés DNS globales que interfieran con las pruebas SSRF.
 - Los manifiestos sin adaptador Python se admiten cuando todas sus estrategias usan drivers genéricos registrados. APIs específicas, navegación no estándar y transformaciones particulares requieren conector dedicado.
 - OpenLearn puede declarar rutas alternativas HTTP mediante `fallback_on_waf` y estrategias Chromium mediante `transport: browser`. Después de un desafío WAF en Chromium no se prueban más estrategias del host. El contexto y la página del navegador se reutilizan durante toda la cosecha.
 - La categoría prioriza el título frente a keywords y pistas estructuradas no canónicas; las etiquetas paraguas multitemáticas son solo fallback. Conserva los sectores de Aprende.org como keywords y aplica una inferencia contextual conservadora desde slug y descripción, sin solicitudes HTTP; menciones adjetivales genéricas y los empates ambiguos no fuerzan categoría.

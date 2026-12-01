@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import tempfile
 from collections.abc import Iterator
+from datetime import datetime
+from typing import Any
 from urllib.parse import urlsplit
 
 from core.drivers import run_driver
@@ -17,10 +20,36 @@ from core.exceptions import (
 )
 from core.manifest import ProviderDefinition, StrategyDefinition, load_provider_manifest
 from core.quality import BatchQualityGate
-from schemas.models import Course
+from schemas.models import AccessType, Course
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
+
+
+class _ObservedSkipUrls(set[str]):
+    """Track whether a strategy actually encountered a previously exported URL."""
+
+    observed = False
+
+    def __contains__(self, value: object) -> bool:
+        found = super().__contains__(value)
+        if found:
+            self.observed = True
+        return found
+
+
+def _restore_validated_course(line: str) -> Course:
+    """Rebuild a course from our validated stage without running model validators again."""
+    data = json.loads(line)
+    if not isinstance(data, dict):
+        raise ValueError("Staged course record must be a JSON object")
+    access_type = data.get("access_type")
+    last_seen_at = data.get("last_seen_at")
+    if not isinstance(access_type, str) or not isinstance(last_seen_at, str):
+        raise ValueError("Staged course is missing typed access or timestamp data")
+    data["access_type"] = AccessType(access_type)
+    data["last_seen_at"] = datetime.fromisoformat(last_seen_at.replace("Z", "+00:00"))
+    return Course.model_construct(**data)
 
 
 class StrategyRunner:
@@ -38,6 +67,8 @@ class StrategyRunner:
         *,
         limit: int = 0,
         enable_modules: bool = False,
+        since: str | None = None,
+        cache_dir: str | None = None,
     ) -> list[Course]:
         provider = self.manifest[provider_id]
         blocked_hosts: set[str] = set()
@@ -62,6 +93,11 @@ class StrategyRunner:
                 continue
 
             try:
+                driver_options: dict[str, Any] = {}
+                if since is not None:
+                    driver_options["since"] = since
+                if cache_dir is not None:
+                    driver_options["cache_dir"] = cache_dir
                 raw_courses = run_driver(
                     strategy.driver,
                     adapter,
@@ -70,6 +106,7 @@ class StrategyRunner:
                     strategy.params,
                     limit,
                     enable_modules,
+                    **driver_options,
                 )
                 normalized_courses = [
                     Course.model_validate(
@@ -174,6 +211,7 @@ class StrategyRunner:
                     target_host,
                 )
                 continue
+            observed_skip_urls = _ObservedSkipUrls(skip_urls or ())
             try:
                 with tempfile.TemporaryFile(
                     mode="w+",
@@ -189,7 +227,7 @@ class StrategyRunner:
                         limit,
                         enable_modules,
                         since,
-                        skip_urls,
+                        observed_skip_urls,
                         cache_dir,
                     )
 
@@ -216,8 +254,12 @@ class StrategyRunner:
                         normalized_courses(),
                         provider,
                         stage,
+                        prior_valid_count=len(skip_urls or ()),
+                        observed_skip_urls=observed_skip_urls,
                     )
                     if count == 0:
+                        if observed_skip_urls.observed:
+                            return
                         logger.warning(
                             "StrategyRunner warning provider=%s driver=%s reason=zero_courses",
                             provider_id,
@@ -226,7 +268,7 @@ class StrategyRunner:
                         continue
                     stage.seek(0)
                     for line in stage:
-                        yield Course.model_validate_json(line)
+                        yield _restore_validated_course(line)
                 return
             except HTTPStatusError as exc:
                 last_error = exc

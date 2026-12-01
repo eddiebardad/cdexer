@@ -1,6 +1,6 @@
 # Taxonomía normativa y guía semántica de Cursodex
 
-**Versión de referencia:** Cursodex Extractor `v0.9.3`
+**Versión de referencia:** Cursodex Extractor `v0.9.4`
 
 **Fuentes de verdad del comportamiento:** [`mappings/vocab_map.yml`](../mappings/vocab_map.yml) y [`schemas/models.py`](../schemas/models.py).
 **Propósito:** catalogación consistente, auditoría de resultados y base de conocimiento para el futuro generador de rutas `schema:ItemList` (Hito 4).
@@ -382,7 +382,7 @@ Alfabetización digital, uso básico y productivo de Internet, ofimática, hojas
 - TIC generales o fundamentos de sistemas/telecomunicaciones → `#06`.
 - Desarrollo de software, programación o automatización codificada → `#03`.
 - Administración técnica de sistemas o ciberseguridad → `#02`.
-- El literal `productividad personal` aparece tanto aquí como en `#16`; al tener igual longitud, gana `#05` por aparecer antes en el YAML. `personal productivity` (inglés) está configurado en `#16`.
+- `productividad personal` se reserva para `#05`; `personal productivity` (inglés) identifica `#16`.
 
 #### Sinonimos y disparadores lexicos configurados (`mappings/vocab_map.yml`)
 
@@ -430,7 +430,7 @@ Fundamentos de informática, computación, tecnologías de información, sistema
 - Datos/IA → `#01`; redes/cloud/seguridad → `#02`; programación y desarrollo → `#03`; marketing digital → `#04`; competencias digitales/ofimática → `#05`.
 - No clasificar como ofimática (`#05`) la administración/soporte de Windows, Intune o endpoints: esos temas técnicos quedan en `#06`. El uso básico de Word, Excel y Microsoft 365 continúa en `#05`.
 - Infraestructura cloud, redes, ciberseguridad, Purview y observabilidad cloud → `#02`.
-- `administracion de sistemas` está configurado tanto en `#02` como aquí. Al empatar su longitud, el orden YAML conserva la resolución en `#02`; una señal de escritorio/endpoint más específica como `windows 11 pro` o `endpoint management` resuelve `#06`.
+- Administración técnica de sistemas, cloud y ciberseguridad se asignan a `#02`; una señal de escritorio/endpoint más específica como `windows 11 pro` o `endpoint management` resuelve `#06`.
 - La descripción no participa en la clasificación primaria. Solo aporta evidencia de bajo peso en la inferencia final cuando pista, título y keywords no bastan; el slug canónico aporta evidencia intermedia. Se aplican fronteras de palabra y reglas explícitas de desambiguación para lenguajes de programación.
 - No usar esta categoría solo porque el curso se imparta mediante tecnología; debe tratar de TIC como materia.
 - `IT`, `tic`, `technology` e `informatica` son disparadores cortos o amplios: revisar siempre el texto completo y el orden de especificidad.
@@ -444,18 +444,17 @@ Fundamentos de informática, computación, tecnologías de información, sistema
 | `technology` | `sistemas de informacion` | `telecomunicaciones` | `telecommunications` |
 | `windows 11` | `windows 11 pro` | `windows 10` | `sistema operativo` |
 | `sistemas operativos` | `operating system` | `operating systems` | `linux desktop` |
-| `macos` | `intune` | `microsoft intune` | `administracion de dispositivos` |
-| `gestion de dispositivos` | `administracion de sistemas` | `soporte tecnico` | `soporte ti` |
-| `infraestructura ti` | `help desk` | `it support` | `device management` |
-| `endpoint management` | `modern desktop` | `digital & computing` | `digital computing` |
-| `computer systems` | `sistemas computacionales` | `fundamentos de computadores` | `introduction to computers` |
-| `data and processes in computing` | `digital communications` | `internet of everything` | `systems thinking` |
-| `systems diagramming` | `systems approach` | `sistemas multimedia` | `realidad mixta` |
-| `mixed reality` | `realidad virtual` | `realidad aumentada` | `hololens` |
-| `blockchain` | `usabilidad` | `reparacion de celulares` | `reparacion de computadoras` |
-| `dispositivos electronicos` | `computadores` | `equipo de computo` | `reparacion de equipo de computo` |
-| `instalacion y reparacion de equipo de computo` | `reparacion de laptops` | `reparador de celulares` | `celulares y tablets` |
-| `reparador de tv` |  |  |  |
+| `macos` | `intune` | `administracion de dispositivos` | `gestion de dispositivos` |
+| `soporte tecnico` | `soporte ti` | `infraestructura ti` | `help desk` |
+| `it support` | `device management` | `endpoint management` | `modern desktop` |
+| `digital & computing` | `digital computing` | `computer systems` | `sistemas computacionales` |
+| `fundamentos de computadores` | `introduction to computers` | `data and processes in computing` | `digital communications` |
+| `internet of everything` | `systems thinking` | `systems diagramming` | `systems approach` |
+| `sistemas multimedia` | `realidad mixta` | `mixed reality` | `realidad virtual` |
+| `realidad aumentada` | `hololens` | `blockchain` | `usabilidad` |
+| `reparacion de celulares` | `reparacion de computadoras` | `dispositivos electronicos` | `computadores` |
+| `equipo de computo` | `reparacion de equipo de computo` | `instalacion y reparacion de equipo de computo` | `reparacion de laptops` |
+| `reparador de celulares` | `celulares y tablets` | `reparador de tv` |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -929,7 +928,7 @@ Desarrollo y productividad personal, gestión del tiempo, liderazgo personal, in
 
 - Gestión empresarial, liderazgo organizativo, gestión de proyectos y administración → `#07`; `#16` se centra en el desarrollo individual/transversal.
 - Atención al cliente operativa, hostelería, transporte y seguridad laboral → `#17`.
-- El literal español `productividad personal` aparece en `#05` y `#16`, con igual longitud; por el orden YAML gana `#05`. `personal productivity` está configurado en `#16`.
+- El literal español `productividad personal` se reserva para `#05`; esta categoría usa `personal productivity`.
 - `liderazgo`/`leadership` genéricos aparecen en `#07`; `liderazgo personal`/`personal leadership` son disparadores más específicos de esta categoría.
 
 #### Sinonimos y disparadores lexicos configurados (`mappings/vocab_map.yml`)
@@ -937,17 +936,17 @@ Desarrollo y productividad personal, gestión del tiempo, liderazgo personal, in
 | Literal | Literal | Literal | Literal |
 |---|---|---|---|
 | `desarrollo personal` | `personal development` | `autoayuda` | `coaching` |
-| `productividad personal` | `personal productivity` | `gestion del tiempo` | `time management` |
-| `liderazgo personal` | `personal leadership` | `inteligencia emocional` | `emotional intelligence` |
-| `soft skills` | `habilidades blandas` | `comunicacion interpersonal` | `interpersonal communication` |
-| `oratoria` | `public speaking` | `pensamiento critico` | `critical thinking` |
-| `tecnicas de estudio` | `aprendizaje autonomo` | `self-directed learning` | `empleabilidad` |
-| `employability` | `curriculum vitae` | `busqueda de empleo` | `job search` |
-| `deportes` | `sports` | `fitness` | `professional skills` |
-| `habilidades de negociacion` | `habilidades de presentacion` | `hablar para transmitir` | `toma de decisiones` |
-| `decisiones complejas` | `manejo de conflictos` | `resolucion de conflictos` | `manejo de crisis` |
-| `autogestion` | `autoestima` | `resiliencia` | `empatia` |
-| `competencias socioemocionales` | `valores humanos` | `juego limpio` | `trabajo en equipo` |
+| `personal productivity` | `gestion del tiempo` | `time management` | `liderazgo personal` |
+| `personal leadership` | `inteligencia emocional` | `emotional intelligence` | `soft skills` |
+| `habilidades blandas` | `comunicacion interpersonal` | `interpersonal communication` | `oratoria` |
+| `public speaking` | `pensamiento critico` | `critical thinking` | `tecnicas de estudio` |
+| `aprendizaje autonomo` | `self-directed learning` | `empleabilidad` | `employability` |
+| `curriculum vitae` | `busqueda de empleo` | `job search` | `deportes` |
+| `sports` | `fitness` | `professional skills` | `habilidades de negociacion` |
+| `habilidades de presentacion` | `hablar para transmitir` | `toma de decisiones` | `decisiones complejas` |
+| `manejo de conflictos` | `resolucion de conflictos` | `manejo de crisis` | `autogestion` |
+| `autoestima` | `resiliencia` | `empatia` | `competencias socioemocionales` |
+| `valores humanos` | `juego limpio` | `trabajo en equipo` |  |
 | `disciplina en el trabajo` | `retroalimentacion en el trabajo` | `actitud de servicio` | `practicas de cortesia` |
 | `crecimiento integral` | `equilibrio de vida` | `vida y familia` | `formacion humana` |
 | `formacion humana aprende` | `lideres del siglo xxi` | `voluntarios` | `dinamica de grupos` |

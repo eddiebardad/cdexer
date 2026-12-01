@@ -141,6 +141,9 @@ class BatchQualityGate:
         raw_courses: Iterable[Course | dict[str, Any]],
         provider: ProviderDefinition,
         output: TextWriter,
+        *,
+        prior_valid_count: int = 0,
+        observed_skip_urls: object | None = None,
     ) -> int:
         """Validate one strategy into an isolated JSONL stage using bounded memory."""
         seen_urls: set[str] = set()
@@ -202,12 +205,18 @@ class BatchQualityGate:
                 provider.id,
                 reason,
             )
-        if total == 0:
+        prior_context_observed = bool(
+            getattr(observed_skip_urls, "observed", False)
+        )
+        include_prior = prior_valid_count > 0 and (total > 0 or prior_context_observed)
+        total_effective = total + (prior_valid_count if include_prior else 0)
+        valid_effective = valid + (prior_valid_count if include_prior else 0)
+        if total_effective == 0:
             return 0
-        if valid == 0 or rejected / total > 0.5:
+        if valid_effective == 0 or rejected / total_effective > 0.5:
             raise QualityGateError(
                 f"Quality gate rejected provider={provider.id}: "
-                f"{valid} valid, {rejected}/{total} rejected; "
+                f"{valid_effective} valid, {rejected}/{total_effective} rejected; "
                 f"causes: {'; '.join(rejection_samples)}"
             )
         if total >= 5 and all_descriptions_missing:

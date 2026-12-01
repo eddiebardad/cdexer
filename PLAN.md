@@ -58,7 +58,7 @@ Cursodex es un catálogo académico abierto, semántico e interoperable que agre
 El repositorio ha superado los **Pasos 1, 2, 3 y 4A–4C**, con validación de pruebas de sistema operativo, lint y tipado:
 
 * **Gestión de Entorno y Gobernanza (`pyproject.toml`, `uv.lock`):**
-  * Entorno totalmente gestionado por `uv` (`link-mode = "copy"`), con paquete instalable y versión de release `0.9.3`.
+  * Entorno totalmente gestionado por `uv` (`link-mode = "copy"`), con paquete instalable y versión de release `0.9.4`.
   * Dependencias fijadas y reproducibles para HTTP (`httpx`, `playwright`), extracción (`extruct`, `beautifulsoup4`, `lxml`, `lxml-html-clean`, `html5lib`), modelo (`pydantic`, `pyyaml`) y CLI (`typer`, `click`, `typing-extensions`).
   * Dependencias de desarrollo completas (`pytest`, `pytest-httpx`, `respx`, `ruff`, `mypy`).
 
@@ -104,7 +104,7 @@ El repositorio ha superado los **Pasos 1, 2, 3 y 4A–4C**, con validación de p
 
 El catálogo v1 queda limitado a cuatro proveedores operativos: `ms_learn`, `openlearn`, `aprende` y `netacad`. HubSpot Academy se movió a `legacy/` y está excluido del tracking: su sitemap ya no publicaba rutas `/courses/` y la shell SPA española no ofrecía metadatos de curso utilizables en estático.
 
-### 2.3 Arquitectura modular de `0.9.3`
+### 2.3 Arquitectura modular de `0.9.4`
 
 `mappings/providers.yml` declara la identidad, los hosts válidos, el idioma y la política de credencial de cada fuente, además de sus estrategias. `core/manifest.py` valida el contrato con Pydantic; `core/drivers.py` registra drivers por nombre e incluye `sitemap_jsonld` para futuros proveedores con sitemaps XML/XML.GZ y Schema.org JSON-LD.
 
@@ -115,6 +115,8 @@ La clasificación trabaja primero con el título, después con keywords y finalm
 La versión `0.9.2` amplía el vocabulario con señales auditadas de Aprende.org, Microsoft Learn, OpenLearn y Cisco Networking Academy sin cambiar las 17 categorías canónicas. También elimina los sinónimos aislados `it`, `c`, `r` y `go`, prioriza arquitectura cloud/software frente al sentido civil de «arquitectura» y filtra placeholders adicionales de Aprende antes de aplicar `--limit`.
 
 La versión `0.9.3` cierra huecos auditados del vocabulario, normaliza siglas punteadas como `C.V.` y evita que señales técnicas desplacen cursos de software/cloud/datos/UX a Ingeniería. Aprende.org filtra tipos de vacante/panel y hubs exactos, sin descartar cursos legítimos sobre violencia, ASUME o producción de podcasts.
+
+La versión `0.9.4` precompila el índice taxonómico y conserva la precedencia histórica de los sinónimos sin colisiones; normaliza texto Unicode a NFC y evita validar dos veces el staging. JSONL identifica catálogos completos, protege destinos ante lotes vacíos/incompletos y reanuda con control de calidad acumulado. También endurece redirecciones del navegador, neutraliza fórmulas CSV, acota la caché DNS por sesión, expira detalles de Aprende.org y reconoce precios con divisa.
 
 La política `access_type_mode: fixed` asigna `default_access_type` a todos los cursos gratuitos; `detect` infiere cada curso desde metadatos/HTML y usa el default solo cuando faltan señales explícitas. Los cuatro proveedores activos usan `Gratis con certificado` en modo `fixed`. Cursos de pago continúan omitiéndose antes de consumir `--limit`; `BatchQualityGate` acepta cualquier `AccessType` válido si el acceso al curso es gratuito.
 

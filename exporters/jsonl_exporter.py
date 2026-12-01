@@ -74,6 +74,11 @@ def verify_jsonl_batch(path: Path) -> dict[str, Any]:
         raise ValueError("JSONL footer sha256 does not match the batch")
     if footer.get("enumeration_complete") is not True:
         raise ValueError("JSONL batch enumeration is incomplete")
+    if "full_catalog" in footer:
+        if not isinstance(footer["full_catalog"], bool):
+            raise ValueError("JSONL footer full_catalog must be a boolean")
+        if footer["full_catalog"] and footer["enumeration_complete"] is not True:
+            raise ValueError("A full_catalog batch must have complete enumeration")
     return footer
 
 
@@ -114,13 +119,17 @@ class JSONLExporter(BaseExporter):
         url_error_count: int = 0,
         enumeration_complete: bool = True,
         resume_path: Path | None = None,
+        full_catalog: bool = False,
     ) -> None:
         self.provider = provider
         self.url_error_count = url_error_count
         self.enumeration_complete = enumeration_complete
         self.record_count = 0
         self.resume_path = resume_path
+        self.full_catalog = full_catalog
+        self.publish_guard = False
         self.processed_urls: set[str] = set()
+        self.resume_loaded = False
         self.status_source: object | None = None
 
     def export(self, courses: Iterable[Course], destination: str) -> None:
@@ -144,10 +153,13 @@ class JSONLExporter(BaseExporter):
                     self._write_batch(courses, raw)
                 raw.flush()
                 os.fsync(raw.fileno())
+            if self._suppress_publish(part):
+                return
             verify_jsonl_batch(part)
             os.replace(part, output)
         except Exception:
-            # Keep a failed .part file available for diagnosis; never publish it.
+            if self.publish_guard and not self._enumeration_complete():
+                part.unlink(missing_ok=True)
             raise
         logger.info("Exported JSONL batch to %s", output)
 
@@ -158,7 +170,9 @@ class JSONLExporter(BaseExporter):
         part: Path,
     ) -> None:
         assert self.resume_path is not None
-        self.processed_urls = load_resume_records(self.resume_path)
+        if not self.resume_loaded:
+            self.processed_urls = load_resume_records(self.resume_path)
+            self.resume_loaded = True
         with self.resume_path.open("ab") as staging:
             for course in courses:
                 if course.canonical_url in self.processed_urls:
@@ -195,9 +209,11 @@ class JSONLExporter(BaseExporter):
                 target.close()
             raw.flush()
             os.fsync(raw.fileno())
+        self.record_count = count
+        if self._suppress_publish(part):
+            return
         verify_jsonl_batch(part)
         os.replace(part, output)
-        self.record_count = count
         self.resume_path.unlink(missing_ok=True)
         logger.info("Resumed JSONL batch published to %s", output)
 
@@ -256,11 +272,31 @@ class JSONLExporter(BaseExporter):
             "url_error_count": url_error_count,
             "sha256": digest.hexdigest(),
             "enumeration_complete": enumeration_complete,
+            "full_catalog": self.full_catalog and enumeration_complete,
         }
         self.record_count = count
         return (
             json.dumps(footer, ensure_ascii=False, separators=(",", ":")) + "\n"
         ).encode("utf-8")
+
+    def _enumeration_complete(self) -> bool:
+        if self.status_source is None:
+            return self.enumeration_complete
+        return bool(
+            getattr(
+                self.status_source,
+                "enumeration_complete",
+                self.enumeration_complete,
+            )
+        )
+
+    def _suppress_publish(self, part: Path) -> bool:
+        if not self.publish_guard:
+            return False
+        if self.record_count == 0 or not self._enumeration_complete():
+            part.unlink(missing_ok=True)
+            return True
+        return False
 
 
 def _write_bytes(stream: Any, value: bytes) -> None:

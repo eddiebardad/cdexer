@@ -43,7 +43,7 @@ _BROWSER_FETCH_SCRIPT = """async (url) => {
   const response = await fetch(url, {credentials: "include"});
   const bytes = new Uint8Array(await response.arrayBuffer());
   if (bytes.length > 64 * 1024 * 1024) {
-    return {status: response.status, headers: {}, error: "response_too_large"};
+    return {status: response.status, headers: {}, finalUrl: response.url, error: "response_too_large"};
   }
   const headers = {};
   for (const name of ["cf-mitigated", "content-type", "location"]) {
@@ -58,12 +58,14 @@ _BROWSER_FETCH_SCRIPT = """async (url) => {
     return {
       status: response.status,
       headers,
+      finalUrl: response.url,
       body_base64: btoa(binary)
     };
   }
   return {
     status: response.status,
     headers,
+    finalUrl: response.url,
     body: new TextDecoder("utf-8").decode(bytes)
   };
 }"""
@@ -276,7 +278,12 @@ class OpenLearnProvider(ProviderBase):
         page: Page,
         url: str,
     ) -> tuple[int, dict[str, str], bytes]:
-        Crawler.validate_safe_url(url, cls.allowed_hosts, reject_login_path=True)
+        validate_safe_url = getattr(
+            crawler,
+            "_validate_safe_url",
+            getattr(crawler, "validate_safe_url", Crawler.validate_safe_url),
+        )
+        validate_safe_url(url, cls.allowed_hosts, reject_login_path=True)
         for attempt in range(2):
             crawler._wait_for_courtesy_delay()
             try:
@@ -291,6 +298,15 @@ class OpenLearnProvider(ProviderBase):
             headers = result.get("headers")
             if not isinstance(status, int) or not isinstance(headers, dict):
                 raise ParsingError(f"Invalid browser response metadata for {url}")
+            final_url = result.get("finalUrl")
+            if final_url is not None:
+                if not isinstance(final_url, str):
+                    raise ParsingError(f"Invalid final browser URL for {url}")
+                validate_safe_url(
+                    final_url,
+                    cls.allowed_hosts,
+                    reject_login_path=True,
+                )
             if result.get("error") == "response_too_large":
                 raise ParsingError(f"OpenLearn browser response exceeded 64 MiB from {url}")
             if status == 429 or 500 <= status <= 599:

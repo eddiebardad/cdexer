@@ -1,7 +1,7 @@
 """
 cli.py
 ==============================================================================
-Punto de entrada de línea de comandos para Cursodex (v0.5.2).
+Punto de entrada de línea de comandos para Cursodex (v0.9.4).
 
 Cumple estrictamente el contrato Unix:
 1. stdout: reservado para datos estructurados limpios (--output -).
@@ -19,7 +19,7 @@ import sys
 import time
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import click
 import typer
@@ -67,13 +67,22 @@ def _manifest_id_for_provider(
     return None
 
 
+class _ProviderCourseList(list[Course]):
+    def __init__(self) -> None:
+        super().__init__()
+        self.enumeration_complete = True
+
+
 def _scrape_all_providers(
     limit: int,
     enable_modules: bool,
     skip_waf_sensitive: bool,
+    since: str | None = None,
+    cache_dir: str | None = None,
+    status_exporter: JSONLExporter | None = None,
 ) -> list[Course]:
     runner = StrategyRunner(_PROVIDER_MANIFEST)
-    courses: list[Course] = []
+    courses = _ProviderCourseList()
     for provider_id, definition in _PROVIDER_MANIFEST.items():
         if skip_waf_sensitive and definition.datacenter_waf_sensitive:
             logger.info("Skipping WAF-sensitive provider: %s", provider_id)
@@ -82,17 +91,43 @@ def _scrape_all_providers(
         if instance is None:
             raise RuntimeError(f"No adapter registered for provider {provider_id!r}")
         remaining = limit - len(courses) if limit > 0 else 0
-        courses.extend(
-            runner.run(
-                provider_id,
-                instance,
-                getattr(instance, "default_url", None) or definition.base_url,
-                limit=remaining,
-                enable_modules=enable_modules,
+        instance.url_error_count = 0
+        instance.enumeration_complete = True
+        run_options: dict[str, Any] = {
+            "limit": remaining,
+            "enable_modules": enable_modules,
+        }
+        if since is not None:
+            run_options["since"] = since
+        if cache_dir is not None:
+            run_options["cache_dir"] = cache_dir
+        try:
+            courses.extend(
+                runner.run(
+                    provider_id,
+                    instance,
+                    getattr(instance, "default_url", None) or definition.base_url,
+                    **run_options,
+                )
             )
-        )
+        finally:
+            courses.enumeration_complete = (
+                courses.enumeration_complete
+                and bool(getattr(instance, "enumeration_complete", True))
+            )
+            if status_exporter is not None:
+                status_exporter.url_error_count += int(
+                    getattr(instance, "url_error_count", 0)
+                )
+                status_exporter.enumeration_complete = (
+                    status_exporter.enumeration_complete
+                    and bool(getattr(instance, "enumeration_complete", True))
+                )
         if limit > 0 and len(courses) >= limit:
-            return courses[:limit]
+            limited = _ProviderCourseList()
+            limited.extend(courses[:limit])
+            limited.enumeration_complete = courses.enumeration_complete
+            return limited
     return courses
 
 
@@ -114,28 +149,38 @@ def _iter_all_providers(
         instance = get_provider_by_name(provider_id)
         if instance is None:
             raise RuntimeError(f"No adapter registered for provider {provider_id!r}")
+        instance.url_error_count = 0
+        instance.enumeration_complete = True
         remaining = max(0, limit - emitted) if limit > 0 else 0
-        for course in runner.run_streaming(
-            provider_id,
-            instance,
-            getattr(instance, "default_url", None) or definition.base_url,
-            limit=remaining,
-            enable_modules=enable_modules,
-            since=since,
-            skip_urls=skip_urls,
-            cache_dir=cache_dir,
-        ):
-            yield course
-            emitted += 1
-            if limit > 0 and emitted >= limit:
-                return
-        if status_exporter is not None:
-            status_exporter.url_error_count += int(
-                getattr(instance, "url_error_count", 0)
-            )
-            status_exporter.enumeration_complete = status_exporter.enumeration_complete and bool(
-                getattr(instance, "enumeration_complete", True)
-            )
+        run_options: dict[str, Any] = {
+            "limit": remaining,
+            "enable_modules": enable_modules,
+            "skip_urls": skip_urls,
+        }
+        if since is not None:
+            run_options["since"] = since
+        if cache_dir is not None:
+            run_options["cache_dir"] = cache_dir
+        try:
+            for course in runner.run_streaming(
+                provider_id,
+                instance,
+                getattr(instance, "default_url", None) or definition.base_url,
+                **run_options,
+            ):
+                yield course
+                emitted += 1
+                if limit > 0 and emitted >= limit:
+                    return
+        finally:
+            if status_exporter is not None:
+                status_exporter.url_error_count += int(
+                    getattr(instance, "url_error_count", 0)
+                )
+                status_exporter.enumeration_complete = (
+                    status_exporter.enumeration_complete
+                    and bool(getattr(instance, "enumeration_complete", True))
+                )
 
 app = typer.Typer(
     help=f"Cursodex Extractor v{VERSION} — extracción sin estado de cursos gratuitos ({_provider_choices()}).",
@@ -323,6 +368,13 @@ def _execute_scrape(
                 elapsed_seconds=time.perf_counter() - start_time,
             )
             raise typer.Exit(code=1) from err
+        if isinstance(exporter, JSONLExporter):
+            exporter.full_catalog = (
+                limit == 0
+                and since is None
+                and not (is_all_providers and skip_waf_sensitive)
+            )
+            exporter.publish_guard = output != "-"
         if since is not None:
             try:
                 _parse_since(since)
@@ -339,6 +391,7 @@ def _execute_scrape(
                 raise typer.Exit(code=1)
             exporter.resume_path = Path(f"{output}.resume.jsonl")
             exporter.processed_urls = load_resume_records(exporter.resume_path)
+            exporter.resume_loaded = True
 
         # 5. Ejecución del scraping
         logger.info(
@@ -364,13 +417,31 @@ def _execute_scrape(
                 )
                 courses_extracted = exporter.record_count
             else:
-                courses.extend(
-                    _scrape_all_providers(
-                        limit,
-                        enable_modules,
-                        skip_waf_sensitive,
-                    )
+                scrape_options: dict[str, Any] = {}
+                if since is not None:
+                    scrape_options["since"] = since
+                if cache_dir is not None:
+                    scrape_options["cache_dir"] = cache_dir
+                scraped_courses = _scrape_all_providers(
+                    limit,
+                    enable_modules,
+                    skip_waf_sensitive,
+                    **scrape_options,
                 )
+                courses.extend(scraped_courses)
+                if output != "-" and not getattr(
+                    scraped_courses, "enumeration_complete", True
+                ):
+                    logger.error("La enumeración del catálogo quedó incompleta; no se publica el archivo.")
+                    emit_run_summary(
+                        provider=provider_name,
+                        url=target_url,
+                        courses_extracted=len(courses),
+                        needs_review_count=0,
+                        exit_code=1,
+                        elapsed_seconds=time.perf_counter() - start_time,
+                    )
+                    raise typer.Exit(code=1)
                 courses_extracted = len(courses)
         elif provider_instance:
             assert target_url is not None
@@ -400,12 +471,19 @@ def _execute_scrape(
                 courses_extracted = exporter.record_count
             else:
                 if manifest_id:
+                    run_options: dict[str, Any] = {
+                        "limit": limit,
+                        "enable_modules": enable_modules,
+                    }
+                    if since is not None:
+                        run_options["since"] = since
+                    if cache_dir is not None:
+                        run_options["cache_dir"] = cache_dir
                     extracted = StrategyRunner(_PROVIDER_MANIFEST).run(
                         manifest_id,
                         provider_instance,
                         target_url,
-                        limit=limit,
-                        enable_modules=enable_modules,
+                        **run_options,
                     )
                 else:
                     extracted = list(
@@ -421,6 +499,19 @@ def _execute_scrape(
                     if limit > 0 and len(courses) >= limit:
                         break
                 courses_extracted = len(courses)
+                if output != "-" and not bool(
+                    getattr(provider_instance, "enumeration_complete", True)
+                ):
+                    logger.error("La enumeración del proveedor quedó incompleta; no se publica el archivo.")
+                    emit_run_summary(
+                        provider=provider_name,
+                        url=target_url,
+                        courses_extracted=courses_extracted,
+                        needs_review_count=0,
+                        exit_code=1,
+                        elapsed_seconds=time.perf_counter() - start_time,
+                    )
+                    raise typer.Exit(code=1)
         else:
             assert target_url is not None
             if isinstance(exporter, JSONLExporter):
@@ -446,6 +537,17 @@ def _execute_scrape(
 
         if isinstance(exporter, JSONLExporter):
             elapsed = time.perf_counter() - start_time
+            if output != "-" and not exporter._enumeration_complete():
+                logger.error("La enumeración quedó incompleta; no se publica el archivo.")
+                emit_run_summary(
+                    provider=provider_name,
+                    url=target_url,
+                    courses_extracted=exporter.record_count,
+                    needs_review_count=0,
+                    exit_code=1,
+                    elapsed_seconds=elapsed,
+                )
+                raise typer.Exit(code=1)
             if courses_extracted == 0:
                 logger.warning("No se encontraron registros de cursos válidos en la URL especificada.")
                 emit_run_summary(

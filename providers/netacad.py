@@ -8,11 +8,13 @@ from collections.abc import Iterator
 from typing import ClassVar
 
 from bs4 import BeautifulSoup, Tag
+from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import Page
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from pydantic import ValidationError
 
 from core.crawler import Crawler
+from core.exceptions import NetworkError
 from core.extractor import (
     detect_access_type,
     detect_access_type_from_html,
@@ -207,8 +209,7 @@ class NetacadProvider(ProviderBase):
                 courses.append(course)
         return courses
 
-    @staticmethod
-    def _advance_catalog_page(page: Page) -> bool:
+    def _advance_catalog_page(self, page: Page) -> bool:
         if not hasattr(page, "locator"):
             return False
         selectors = (
@@ -229,18 +230,20 @@ class NetacadProvider(ProviderBase):
                 try:
                     page.wait_for_load_state("domcontentloaded", timeout=5_000)
                 except PlaywrightTimeoutError:
-                    pass
+                    self.enumeration_complete = False
                 return True
-            except PlaywrightTimeoutError:
+            except PlaywrightError:
+                self.enumeration_complete = False
                 continue
 
-        before = page.content()
         try:
+            before = page.content()
             page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
             page.wait_for_timeout(1_000)
-        except (AttributeError, PlaywrightTimeoutError):
+            return page.content() != before
+        except (AttributeError, PlaywrightError):
+            self.enumeration_complete = False
             return False
-        return page.content() != before
 
     @classmethod
     def _course_from_detail(cls, html: str, url: str) -> Course | None:
@@ -303,58 +306,81 @@ class NetacadProvider(ProviderBase):
         cache_dir: str | None = None,
     ) -> Iterator[Course]:
         del since, cache_dir
+        self.url_error_count = 0
+        self.enumeration_complete = True
         target_url = url or _CATALOG_URL
-        with Crawler(render=True) as crawler:
-            if self._is_course_detail_url(target_url):
+        try:
+            with Crawler(render=True) as crawler:
+                if self._is_course_detail_url(target_url):
+                    with crawler.open_page(
+                        target_url,
+                        allowed_hosts=self.allowed_hosts,
+                        reject_login_path=True,
+                    ) as page:
+                        html = page.content()
+                    course = self._course_from_detail(html, target_url)
+                    if course is not None:
+                        yield course
+                    return
+
+                emitted = 0
+                seen_urls: set[str] = set()
+                previous_page_urls: set[str] | None = None
                 with crawler.open_page(
                     target_url,
                     allowed_hosts=self.allowed_hosts,
                     reject_login_path=True,
                 ) as page:
-                    html = page.content()
-                course = self._course_from_detail(html, target_url)
-                if course is not None:
-                    yield course
-                return
-
-            emitted = 0
-            seen_urls: set[str] = set()
-            with crawler.open_page(
-                target_url,
-                allowed_hosts=self.allowed_hosts,
-                reject_login_path=True,
-            ) as page:
-                try:
-                    page.wait_for_function(_COURSE_LINK_WAIT, timeout=15_000)
-                except PlaywrightTimeoutError:
-                    logger.warning("NetAcad catalog did not render course links within 15 seconds.")
-                for page_number in range(500):
-                    page_url_value = getattr(page, "url", target_url)
-                    page_url = (
-                        page_url_value
-                        if isinstance(page_url_value, str)
-                        else target_url
-                    )
-                    courses = self._courses_from_catalog(page.content(), page_url)
-                    new_count = 0
-                    for course in courses:
-                        if course.canonical_url in seen_urls:
-                            continue
-                        seen_urls.add(course.canonical_url)
-                        if skip_urls and course.canonical_url in skip_urls:
-                            continue
-                        yield course
-                        emitted += 1
-                        new_count += 1
-                        if emitted % 25 == 0:
-                            logger.info(
-                                "Cisco Networking Academy progress: %d courses emitted",
-                                emitted,
+                    try:
+                        page.wait_for_function(_COURSE_LINK_WAIT, timeout=15_000)
+                    except PlaywrightTimeoutError:
+                        self.enumeration_complete = False
+                        logger.warning(
+                            "NetAcad catalog did not render course links within 15 seconds."
+                        )
+                    for page_number in range(500):
+                        page_url_value = getattr(page, "url", target_url)
+                        page_url = (
+                            page_url_value
+                            if isinstance(page_url_value, str)
+                            else target_url
+                        )
+                        courses = self._courses_from_catalog(page.content(), page_url)
+                        current_page_urls = {course.canonical_url for course in courses}
+                        if (
+                            previous_page_urls is not None
+                            and current_page_urls == previous_page_urls
+                        ):
+                            logger.warning(
+                                "NetAcad catalog stopped because pagination repeated "
+                                "the same course URLs."
                             )
-                        if limit > 0 and emitted >= limit:
-                            return
+                            break
+                        new_count = 0
+                        for course in courses:
+                            if course.canonical_url in seen_urls:
+                                continue
+                            seen_urls.add(course.canonical_url)
+                            if skip_urls and course.canonical_url in skip_urls:
+                                continue
+                            yield course
+                            emitted += 1
+                            new_count += 1
+                            if emitted % 25 == 0:
+                                logger.info(
+                                    "Cisco Networking Academy progress: %d courses emitted",
+                                    emitted,
+                                )
+                            if limit > 0 and emitted >= limit:
+                                return
 
-                    if page_number == 0 and new_count == 0:
-                        logger.warning("No explicitly free NetAcad course cards were rendered.")
-                    if not self._advance_catalog_page(page):
-                        break
+                        if page_number == 0 and new_count == 0:
+                            logger.warning(
+                                "No explicitly free NetAcad course cards were rendered."
+                            )
+                        if not self._advance_catalog_page(page):
+                            break
+                        previous_page_urls = current_page_urls
+        except (NetworkError, PlaywrightError):
+            self.enumeration_complete = False
+            raise
