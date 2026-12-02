@@ -1,6 +1,8 @@
 # Guía de usuario y operación
 
-Guía práctica para ejecutar Cursodex Extractor v0.9.5, revisar sus resultados y prepararlos para la curaduría en Omeka S. El extractor solo indexa metadatos y enlaza al proveedor: no descarga ni aloja el contenido del curso.
+Guía práctica para ejecutar Cursodex Extractor v0.9.5 como programa CLI independiente en Python. Extrae, normaliza y clasifica metadatos de cursos abiertos; no descarga ni aloja el contenido del curso.
+
+El CLI no requiere servidor, base de datos externa, n8n, Omeka S ni DexGrid. Para extraer datos sí necesita acceso de red a los catálogos de los proveedores seleccionados.
 
 ## 1. Instalación desde cero
 
@@ -21,7 +23,8 @@ uv run playwright install chromium
 uv run cursodex --help
 uv run cursodex run --help
 uv run cursodex --version
-uv run pytest -v
+$env:PYTHONDONTWRITEBYTECODE = '1'
+uv run --offline --no-sync pytest -v -p no:cacheprovider
 ```
 
 ### Linux o macOS (Bash)
@@ -34,7 +37,8 @@ uv run playwright install chromium
 uv run cursodex --help
 uv run cursodex run --help
 uv run cursodex -V
-uv run pytest -v
+export PYTHONDONTWRITEBYTECODE=1
+uv run --offline --no-sync pytest -v -p no:cacheprovider
 ```
 
 No es necesario instalar dependencias con `pip`: `uv sync --frozen` usa el lockfile del proyecto. La instalación de Chromium se ejecuta una vez por entorno.
@@ -45,7 +49,7 @@ Las variables opcionales se leen en [config.py](../config.py) al iniciar el proc
 
 | Variable | Predeterminado | Uso |
 |---|---:|---|
-| `USER_AGENT` | `CursodexBot/1.0 (+https://cursodex.com; academic research index)` | Identifica el tráfico del extractor. Mantén una identidad clara y de investigación. |
+| `USER_AGENT` | `CursodexBot/1.0 (+https://cursodex.com; academic research index)` | Identifica el tráfico del extractor; mantén una identidad clara y descriptiva. |
 | `HTTP_TIMEOUT` | `30.0` segundos | Timeout de las solicitudes HTTP. |
 | `COURTESY_DELAY` | `1.0` segundo | Pausa mínima entre solicitudes del cliente HTTP. |
 | `MAX_RESULTS` | `0` | Variable declarada en la configuración, pero no conectada al CLI; usa `--limit` para limitar una ejecución. |
@@ -91,32 +95,23 @@ uv run cursodex run --provider all --skip-waf-sensitive --limit 20 --output -
 
 Las órdenes imprimen un array JSON-LD por `stdout`; los mensajes y `run_summary` permanecen en `stderr`. Cisco Networking Academy usa Playwright por defecto; no requiere `--render`.
 
-### CSV para Omeka S: CSV Import / Bulk Import
+### Formatos de salida
+
+- **JSONL**: emite un registro JSON por línea y cierra el lote con `_cursodex_batch_eof`, que verifica el conteo, SHA-256 y enumeración. Admite `.jsonl`, `.jsonl.gz` y `stdout`.
+- **JSON-LD**: emite una proyección interoperable con Schema.org y Dublin Core. Cada valor de propiedad usa `property_id: "auto"`; el objeto incluye `o:is_public: false`, `schema:identifier` con `urn:cursodex:sha256:<content_hash>` privado y el espejo semántico `schema:*` ↔ `dcterms:*`. Si la categoría es `Pendiente_Categoria`, omite `schema:about` y `dcterms:subject` públicos.
+- **CSV**: 27 columnas canónicas, UTF-8 sin BOM, coma entre columnas y `;` para listas multivalor. Los puntos y comas internos de cada elemento se reemplazan por comas antes de unir la lista.
+
+Estos metadatos facilitan consumidores compatibles con Schema.org u Omeka S, pero sirven igualmente para cualquier pipeline de datos, scripts propios o análisis local.
 
 ```bash
 uv run cursodex run -p aprende --limit 100 --output aprende.csv --format csv
-```
-
-Al configurar la importación en Omeka S:
-
-1. Selecciona el CSV como fuente y asigna las columnas `dcterms:*` y `schema:*` a las propiedades correspondientes.
-2. Usa codificación **UTF-8** (el archivo se emite sin BOM).
-3. Configura `;` como separador de valores multivalor, por ejemplo para autores, keywords y notas de revisión.
-4. Revisa antes de publicar: los registros son generados como metadatos de curaduría, no una aprobación editorial automática.
-
-El exportador sustituye los puntos y comas que ya existan dentro de un elemento por comas antes de unir la lista, para conservar el separador `;` como delimitador.
-
-### JSON-LD a archivo
-
-```bash
 uv run cursodex run -p openlearn --limit 20 --output openlearn.jsonld
+uv run cursodex run -p openlearn --limit 0 --output openlearn.jsonl.gz
 ```
-
-Para consumirlo como entrada de Omeka S mediante el flujo de n8n, valida primero el JSON y realiza el patrón **Read-Merge-PUT** en el orquestador. El CLI no llama a la API de Omeka S.
 
 ### JSONL, catálogo completo y reanudación
 
-JSONL emite un recurso Omeka por línea y cierra el lote con `_cursodex_batch_eof`, que contiene el número de registros, el hash SHA-256 de las líneas de datos y el estado de enumeración. Se admiten `.jsonl`, `.jsonl.gz` y salida estándar; `.jsonld.gz` también se comprime. En Windows y Linux, las líneas de JSONL son LF.
+JSONL emite un registro JSON por línea y cierra el lote con `_cursodex_batch_eof`, que contiene el número de registros, el hash SHA-256 de las líneas de datos y el estado de enumeración. También se admite `.jsonld.gz` para JSON-LD. En Windows y Linux, las líneas de JSONL son LF.
 
 ```bash
 # Catálogo completo comprimido
@@ -131,14 +126,6 @@ uv run cursodex run -p openlearn --limit 0 --output openlearn.jsonl.gz --resume
 ```
 
 `--resume` lee y repara la última línea incompleta del staging plano `<output>.resume.jsonl`, omite las URLs ya registradas y publica el destino únicamente después de verificar el lote final. `--since` incluye conservadoramente las entradas que no tengan `<lastmod>` válido. `--cache-dir` almacena detalles de Aprende.org según su ID y la huella de los datos de catálogo.
-
-## Integración con Pipeline Automatizado (Omeka S)
-
-El extractor conserva su uso autónomo por CLI y no escribe directamente en Omeka S. Para la ingesta automatizada, el orquestador debe validar el footer `_cursodex_batch_eof` antes de consumir JSONL; el hash SHA-256, el conteo y `enumeration_complete` permiten descartar lotes truncados o incompletos. La identidad incremental se basa en `canonical_url` y `urn:cursodex:sha256:<content_hash>`.
-
-Cada valor de propiedad JSON-LD usa `property_id: "auto"`. El recurso ofrece propiedades `schema:*` y su espejo `dcterms:*`; si la categoría es `Pendiente_Categoria`, omite `schema:about` y `dcterms:subject` para evitar facetas engañosas. Para actualizar, el orquestador debe usar **Read-Merge-PUT**: leer el recurso completo, mezclar los campos extraídos sin reemplazar los campos editados manualmente y enviar el recurso completo con `PUT`. Así se mantiene la idempotencia sin perder curaduría; no se debe usar `PATCH` parcial. Las altas quedan privadas para revisión posterior, que una tabla como **DexGrid** puede organizar antes de publicar.
-
-Una fuente declarada solo en `mappings/providers.yml` puede ejecutarse sin un módulo Python propio si sus estrategias usan drivers genéricos registrados, por ejemplo `sitemap_jsonld`. Para APIs específicas, extracción de SPA, paginación o normalización propia se necesita un conector dedicado.
 
 ### Tuberías Unix y separación de canales
 
@@ -190,7 +177,7 @@ uv run cursodex run -p ms_learn --enable-modules --limit 10 --output -
 
 El driver reutilizable `sitemap_jsonld` admite sitemaps XML, XML.GZ e índices, y extrae `schema:Course` desde JSON-LD, incluidos bloques `@graph`. Para Aprende, el detalle del curso se consulta solo si falta descripción o la categoría del listado queda pendiente; si el detalle no responde, se conserva el registro del catálogo.
 
-OpenLearn usa HTTPX primero. En este PC, una respuesta 403 con `cf-mitigated: challenge` en `robots.txt`, el sitemap y el catálogo cambia a la ruta Chromium declarada en el manifiesto. El navegador consulta el sitemap anunciado en `robots.txt` y mantiene un contexto/página durante la extracción; si aparece otro desafío o CAPTCHA, el circuito se detiene.
+OpenLearn usa HTTPX primero. Si una respuesta 403 con `cf-mitigated: challenge` afecta a `robots.txt`, el sitemap o el catálogo, puede activarse la ruta Chromium declarada en el manifiesto. El navegador consulta el sitemap anunciado en `robots.txt` y mantiene un contexto/página durante la extracción; si aparece otro desafío o CAPTCHA, el circuito se detiene.
 
 **Procesar una ficha individual** pasando la URL concreta del curso. El dominio permite seleccionar el adaptador:
 
@@ -241,7 +228,7 @@ El modelo activa `needs_review = true` y añade motivos a `review_notes` si falt
 
 Cuando la categoría queda pendiente:
 
-1. El valor se conserva en `_cursodex_meta.category` para n8n y la curaduría.
+1. El valor se conserva en `_cursodex_meta.category` para consumidores posteriores y revisión.
 2. No se emiten `schema:about` ni `dcterms:subject` públicos, evitando crear facetas RDF engañosas.
 3. El registro queda marcado para revisión; no se inventa una categoría.
 
@@ -303,8 +290,16 @@ Los marcos europeos JRC son complementarios a CINE-F: DigComp 2.2 (competencia d
 
 ## 7. Referencias
 
+- [Repositorio en GitHub](https://github.com/eddiebardad/cursos)
+- [Releases](https://github.com/eddiebardad/cursos/releases)
 - [README del proyecto](../README.md)
 - [Arquitectura y contratos semánticos](../ARCHITECTURE.md)
 - [Plan técnico](../PLAN.md)
 - [Guardrails del repositorio](../AGENTS.md)
 - [Manual visual HTML](index.html)
+
+## 8. Caso de uso en producción (`cursodex.com`) — externo a este repositorio
+
+Estos componentes de producción no forman parte de este repositorio ni son necesarios para ejecutar el CLI. En una instalación externa, un orquestador como n8n puede validar `_cursodex_batch_eof` y comparar `canonical_url` con `urn:cursodex:sha256:<content_hash>` antes de consumir JSONL.
+
+Para Omeka S, el JSON-LD incluye `property_id: "auto"`, `o:is_public: false`, el espejo `schema:*` ↔ `dcterms:*` y omite `Pendiente_Categoria` de las propiedades públicas. Las actualizaciones deben preservar campos curatoriales mediante Read-Merge-PUT; CSV Import / Bulk Import y una tabla como DexGrid son opciones externas de carga y revisión. Consulta la [arquitectura global](../ARCHITECTURE.md) y el [plan maestro por fases](../PLAN.md).

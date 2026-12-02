@@ -1,20 +1,25 @@
-# PLAN.md — Hoja de Ruta Maestra End-to-End: Cursodex (TFM)
+# PLAN.md — Hoja de Ruta Maestra End-to-End: Cursodex
 
 **Documento de Gobernanza y Plan Maestro de Implementación**  
-**Proyecto:** Cursodex — Repositorio Semántico e Índice de Cursos Gratuitos en Línea  
+**Proyecto:** Cursodex — proyecto de máster para la extracción e interoperabilidad de metadatos de cursos abiertos
 **Versión:** 1.1.0 (Pasos 4A–4C completados)
 **Fecha de corte:** Noviembre 2026 | **Hito Final:** 30 de abril de 2027  
 **Referencias normativas:** [ARCHITECTURE.md](./ARCHITECTURE.md), [.agent/rules/cursodex.md](./.agent/rules/cursodex.md)
+
+> **Alcance:** este plan conserva la arquitectura completa por fases. Este repositorio desarrolla y prueba exclusivamente el CLI autónomo de extracción en Python; no requiere servidor, base de datos externa, n8n, Omeka S ni DexGrid. Los hitos de integración, publicación y curación describen componentes externos del caso de uso en producción (`cursodex.com`), no dependencias para usar el CLI.
 
 ---
 
 ## 1. Contexto Global y Filosofía Arquitectónica del Sistema
 
-Cursodex es un catálogo académico abierto, semántico e interoperable que agrega, normaliza y expone cursos gratuitos en línea sin alojar el contenido educativo en servidores propios. Para maximizar la mantenibilidad, escalabilidad y rigor científico, el ecosistema se divide estrictamente en 3 capas desacopladas:
+Cursodex es un proyecto de máster sobre metadatos abiertos, semánticos e interoperables de cursos gratuitos en línea. El CLI de este repositorio agrega, normaliza y clasifica metadatos sin alojar contenido educativo; el resto del ecosistema descrito a continuación corresponde a despliegues externos:
 
+**[Alcance: este repositorio — Extractor CLI]**
 1. **Extractor CLI Stateless (`cursos` — este repositorio):** Motor ligero en Python sin base de datos local ni servidor web, gestionado con `uv`. Se invoca vía cron o webhook, procesa fuentes externas y emite registros limpios y validados hacia `stdout` (o archivo) en JSONL streaming (`.jsonl.gz`), JSON-LD o CSV.
+
+**[Alcance: despliegue externo — cursodex.com]**
 2. **Orquestador de Integración (`n8n` Community Edition):** Recibe o desencadena las ejecuciones del CLI, consulta el índice existente de Omeka S mediante su API REST v4+, detecta cambios basándose en `canonical_url` y `content_hash`, inyecta altas (`POST`) y actualizaciones seguras (**Read-Merge-PUT**) hacia la bandeja de curaduría de Omeka S.
-3. **Repositorio Semántico y Bandeja de Curaduría (`Omeka S` en `cursodex.com/omekas/`):** Única fuente de la verdad en producción. Aloja los datos mapeados bajo estándares internacionales (`Schema.org` + `Dublin Core`), expone navegación por facetas (`Faceted Browse`), cosechado académico mediante `OAI-PMH` (`oai_dc`) y gestiona la moderación humana antes de publicar (`o:is_public: true`).
+3. **Repositorio Semántico y Bandeja de Curaduría (`Omeka S` en `cursodex.com/omekas/`):** Única fuente de la verdad en producción. Aloja los datos mapeados bajo estándares internacionales (`Schema.org` + `Dublin Core`), expone navegación por facetas (`Faceted Browse`), recolección mediante `OAI-PMH` (`oai_dc`) y gestiona la moderación humana antes de publicar (`o:is_public: true`).
 
 ```
 +---------------------------------------------------------------------------------------+
@@ -26,13 +31,13 @@ Cursodex es un catálogo académico abierto, semántico e interoperable que agre
 | 1. EXTRACTOR CLI STATELESS (Este Repositorio: cursos)                                 |
 |    - httpx / Playwright + extruct + BeautifulSoup4                                    |
 |    - Normalizador Pydantic v2 (schemas/models.py) + Vocabulario (vocab_map.yml)       |
-|    - Exporters: JSONL / JSON-LD / CSV (Omeka S v4+)                               |
+|    - Exporters: JSONL / JSON-LD / CSV (contratos interoperables)                   |
 |    - Salida limpia a stdout / logs y métricas estructuradas a stderr (exit codes 0/1/2) |
 +---------------------------------------------------------------------------------------+
                                            |
                                            v  (JSONL / JSON-LD / CSV / status)
 +---------------------------------------------------------------------------------------+
-| 2. ORQUESTADOR n8n (Docker en VPS o GitHub Actions Worker)                            |
+| 2. ORQUESTADOR n8n (despliegue externo o worker de CI)                                |
 |    - Change Detection: canonical_url + urn:cursodex:sha256:<content_hash>             |
 |    - Altas con POST (o:is_public: false -> Bandeja de Curaduría)                      |
 |    - Actualizaciones seguras: Read-Merge-PUT (GET full -> Merge -> PUT full)          |
@@ -52,6 +57,8 @@ Cursodex es un catálogo académico abierto, semántico e interoperable que agre
 ---
 
 ## 2. Estado Actual Exacto del Repositorio (Snapshot Post-Paso 4C)
+
+**[Alcance: este repositorio — Extractor CLI]**
 
 ### 2.1 Componentes 100% Terminados y Verificados en Producción
 
@@ -127,6 +134,8 @@ La versión 0.9.0 incorpora exportación JSONL/JSONL.GZ compacta con footer veri
 
 ## 3. Especificación Detallada del Paso 4 (Cierre del Hito 1 — Límite: 31/01/2027)
 
+**[Alcance: este repositorio — Extractor CLI]**
+
 El Paso 4 completa los adaptadores de proveedores reales y la infraestructura semántica primaria de extracción. Los contratos de exportación y CLI se conservan; el vocabulario y la precedencia de categorías incorporan la clasificación auditada de las cuatro plataformas activas.
 
 ### 3.1 `core/extractor.py` (Nuevo Módulo) y Refactor de `core/parser.py`
@@ -183,7 +192,7 @@ La versión `0.5.2` añade configuración declarativa de `default_access_type` y
 
 La versión `0.9.0` añade `jsonl` y `.jsonl.gz` con verificación de footer y SHA-256, streaming de cursos, `--resume`, `--since`, `--cache-dir`, `--limit 0`, paginación NetAcad, resiliencia por ficha y proveedores *manifest-only* basados en drivers genéricos. El JSONL debe conservar LF en Windows/Linux; el resumen de lote solo declara enumeración completa tras terminar correctamente todos los candidatos.
 
-La versión `0.9.1` responde al bloqueo local de Cloudflare en OpenLearn: tras errores HTTPX de WAF permite rutas alternativas configuradas y un respaldo Chromium con un solo contexto/página. El navegador obtiene el sitemap anunciado por `robots.txt`, recorre cursos con pausa de cortesía y se detiene inmediatamente ante un desafío o CAPTCHA; OpenLearn sigue marcado como sensible a WAF para ejecución en VPS.
+La versión `0.9.1` responde al bloqueo local de Cloudflare en OpenLearn: tras errores HTTPX de WAF permite rutas alternativas configuradas y un respaldo Chromium con un solo contexto/página. El navegador obtiene el sitemap anunciado por `robots.txt`, recorre cursos con pausa de cortesía y se detiene inmediatamente ante un desafío o CAPTCHA; OpenLearn sigue marcado como sensible a WAF para algunos entornos de ejecución.
 
 La versión `0.9.2` amplía las 17 categorías con vocabulario auditado de los cuatro proveedores, elimina colisiones cortas bilingües, da prioridad a señales específicas del título frente a etiquetas paraguas, conserva sectores estructurados de Aprende.org y amplía el filtro de títulos placeholder. No altera los contratos de exportación.
 
@@ -208,6 +217,8 @@ La versión `0.9.5` alinea la documentación y las instrucciones de agentes con 
 
 ## 4. Hoja de Ruta de Integración del Ecosistema Completo (Hitos 1 al Final)
 
+Los hitos siguientes preservan la hoja de ruta end-to-end. Cada bloque indica si pertenece al CLI de este repositorio o a componentes externos.
+
 ```
 Ene 2027              Feb 2027              Mar 2027              Abr 2027
    |                     |                     |                     |
@@ -218,7 +229,7 @@ Ene 2027              Feb 2027              Mar 2027              Abr 2027
    |                     |   n8n Docker Local  |                     |
    |                     |   Read-Merge-PUT    |                     |
    |                     |                     +-- Hito 3 (15/03)    |
-   |                     |                     |   Prod VPS Webmin   |
+   |                     |                     |   Despliegue externo|
    |                     |                     |   Faceted Browse    |
    |                     |                     |   OAI-PMH Harvest   |
    |                     |                     |                     +-- Hito 4 (31/03)
@@ -226,19 +237,21 @@ Ene 2027              Feb 2027              Mar 2027              Abr 2027
    |                     |                     |                     |
    |                     |                     |                     +-- Hito 5/Final (30/04)
    |                     |                     |                         Guest/Favorites
-   |                     |                     |                         Memoria TFM
+   |                     |                     |                         Memoria del proyecto
 ```
 
 ---
 
 ### Hito 1 (Fecha Límite: 31/01/2027) — Finalización del Extractor y Preparación de Omeka S
 
+**[Alcance: este repositorio — Extractor CLI]**
 * **En este repositorio (`cursos`):**
   * Infraestructura `core/extractor.py` con `extruct` y crawler compartido completados.
   * Proveedores v1 completados: `ms_learn.py`, `openlearn.py`, `aprende.py` y `netacad.py`.
   * HubSpot retirado a `legacy/` por ausencia de fichas estáticas aprovechables.
   * Validar pruebas y análisis estático con los comandos del §3.4.
-* **En el Servidor de Omeka S (`cursodex.com/omekas/`):**
+**[Alcance: despliegue externo — cursodex.com]**
+* **En el entorno externo de Omeka S (`cursodex.com/omekas/`):**
   * **Ontologías:** Importar vocabulario oficial `Schema.org` (ontología RDF completa) y activar `Dublin Core` nativo.
   * **Módulos Oficiales y Open-Source a Instalar:**
     * `Custom Vocab` (o `Thesaurus`): Crear el vocabulario controlado `"Categorías Cursodex"` poblando exactamente las mismas etiquetas `canonical` declaradas en `mappings/vocab_map.yml`.
@@ -254,13 +267,15 @@ Ene 2027              Feb 2027              Mar 2027              Abr 2027
 
 ---
 
-### Hito 2 (Fecha Límite: 28/02/2027) — Orquestación de Ingesta en `n8n` (Localhost Docker Primero)
+**[Alcance: despliegue externo — cursodex.com]**
 
-El desarrollo del pipeline de orquestación se realiza inicialmente en local con Docker Compose antes de pasar al VPS.
+### Hito 2 (Fecha Límite: 28/02/2027) — Orquestación de Ingesta en `n8n` (entorno local Docker primero)
+
+El desarrollo del pipeline de orquestación se realiza inicialmente en un entorno local con Docker Compose antes de desplegarlo en el hosting externo.
 
 #### Arquitectura de Ejecución Desacoplada
-* **Estrategia Recomendada (GitHub Actions Worker):**
-  * Para no saturar la CPU y memoria RAM del VPS (donde residen Omeka S, MySQL y Apache), y para evitar que las IPs estáticas de datacenter sean bloqueadas por los proveedores educativos, el extractor CLI se ejecuta en GitHub Actions mediante un workflow programado (`cron`).
+* **Estrategia Recomendada (worker de CI):**
+  * Para aislar la carga de ejecución del hosting de Omeka S y reducir problemas de conectividad con proveedores educativos, el extractor CLI se ejecuta en un worker de CI mediante un workflow programado (`cron`).
   * Al finalizar con éxito, el runner de GitHub Actions emite un webhook `POST` autenticado hacia `n8n` enviando el archivo JSON-LD como payload o enlace de descarga.
 * **Estrategia Alternativa (Contenedor Worker Docker con SSH):**
   * Contenedor Docker dedicado en la red interna de n8n, configurado con `shm_size: '1gb'` para Playwright, invocado por n8n mediante el nodo *Execute Command* o SSH.
@@ -340,7 +355,9 @@ El desarrollo del pipeline de orquestación se realiza inicialmente en local con
 
 ---
 
-### Hito 3 (Fecha Límite: 15/03/2027) — Catálogo Público y Paso a Producción en VPS con Webmin
+**[Alcance: despliegue externo — cursodex.com]**
+
+### Hito 3 (Fecha Límite: 15/03/2027) — Catálogo Público y despliegue en hosting
 
 * **Configuración del Portal Público en Omeka S:**
   * Configurar navegación facetada lateral (`Faceted Browse`) por:
@@ -354,22 +371,24 @@ El desarrollo del pipeline de orquestación se realiza inicialmente en local con
   * Validar marcado Schema.org embebido en las vistas públicas mediante el validador oficial de Schema.org y Google Rich Results.
   * Validar el endpoint OAI-PMH cosechando registros con prefijo Dublin Core:
     `https://cursodex.com/omekas/oai-pmh?verb=ListRecords&metadataPrefix=oai_dc`.
-* **Despliegue Seguro en VPS con Webmin (Linux Ubuntu):**
+* **Despliegue seguro en el entorno de hosting:**
   * **Seguridad de Puertos Docker:**
-    * Los puertos de n8n o contenedores auxiliares deben exponerse **únicamente en loopback** (`127.0.0.1:5678:5678`), impidiendo que Docker manipule `iptables` y exponga servicios directamente a internet saltándose el firewall de Webmin.
+    * Los puertos de n8n o contenedores auxiliares deben enlazarse únicamente a la interfaz local del host y no exponerse directamente a Internet.
   * **VirtualHost y Reverse Proxy:**
-    * Crear VirtualHost Apache/Nginx administrado desde Webmin con certificado SSL Let's Encrypt automático.
-    * Configurar Reverse Proxy hacia `http://127.0.0.1:5678/` habilitando el soporte de WebSockets (`proxy_wstunnel` en Apache) requerido por la interfaz de n8n.
+    * Configurar el servidor HTTP y el certificado TLS mediante las herramientas disponibles en el entorno.
+    * Configurar un reverse proxy hacia el endpoint interno del servicio, con soporte de WebSockets si la interfaz de n8n lo requiere.
   * **Variables de Entorno Críticas para n8n:**
     * `EXECUTIONS_DATA_PRUNE=true`
     * `EXECUTIONS_DATA_MAX_AGE=168` (poda automática de historial tras 7 días para evitar colapso de disco).
-    * `WEBHOOK_URL=https://n8n.cursodex.com/`
+    * `WEBHOOK_URL=<endpoint HTTPS público configurado>`
   * **Mantenimiento y Resiliencia del Sistema:**
     * Configurar límite de logs en Docker (`max-size: "10m"`, `max-file: "3"`).
-    * Configurar archivo Swap de 2 GB en el VPS para amortiguar picos de memoria durante renderizados con Playwright o imports masivos.
-    * Configurar tareas programadas nocturnas en Cron de Webmin: volcado de base de datos MySQL de Omeka S (`mysqldump`) y copia de seguridad de flujos de n8n.
+    * Dimensionar memoria y almacenamiento del entorno para amortiguar picos durante renderizados con Playwright o imports masivos.
+    * Programar copias de seguridad de la base de datos de Omeka S y de los flujos de n8n mediante las herramientas disponibles en el hosting.
 
 ---
+
+**[Alcance: despliegue externo — cursodex.com]**
 
 ### Hito 4 (Fecha Límite: 31/03/2027 — Prioridad Media) — Rutas de Aprendizaje Especializadas con Python + IA
 
@@ -386,32 +405,38 @@ El desarrollo del pipeline de orquestación se realiza inicialmente en local con
 
 ---
 
-### Hito 5 (Fecha Límite: 15/04/2027 — Buffer) e Hito Final (30/04/2027) — Experiencia de Usuario y Memoria TFM
+**[Alcance: despliegue externo — cursodex.com]**
+
+### Hito 5 (Fecha Límite: 15/04/2027 — Buffer) e Hito Final (30/04/2027) — Experiencia de Usuario y memoria del proyecto de máster
 
 * **Hito 5 (Buffer de Estabilización y Mejoras Opcionales):**
   * Instalación y configuración de los módulos `Guest` y `Selection` en Omeka S para permitir registro voluntario de usuarios y guardado de cursos en listas de favoritos.
   * Formulario público de sugerencias de cursos para la comunidad.
-* **Hito Final (30/04/2027 — Entrega del TFM):**
+* **Hito Final (30/04/2027 — entrega del proyecto de máster):**
   * Congelación de código y pruebas finales de estrés y accesibilidad (WCAG 2.1).
   * Extracción de métricas finales: volumen total de cursos indexados, distribución por categorías CINE-F/DigComp, tasa de descarte de cursos no gratuitos y tiempos medios de ingesta.
-  * Redacción y cierre de la memoria académica del TFM, documentando la arquitectura de datos abiertos, interoperabilidad semántica y el pipeline de curaduría.
+  * Redacción y cierre de la memoria del proyecto de máster, documentando la arquitectura de datos abiertos, interoperabilidad semántica y el pipeline de curaduría.
 
 ---
 
 ## 5. Tabla Maestra de Riesgos y Planes de Mitigación
 
-| Riesgo Técnico | Severidad | Probabilidad | Plan de Mitigación |
-| :--- | :---: | :---: | :--- |
-| **Bloqueo antibot en CI/VPS (403/Cloudflare)** en Aprende o NetAcad | Alta | Media | Ejecutar desde un worker desacoplado; OpenLearn queda como proveedor activo complementario basado en sitemap y extracción estática. |
-| **Colapso de RAM en VPS** por procesos huérfanos de Chromium | Alta | Media | Configurar Playwright context manager reutilizable, asignar Swap de 2GB en VPS y ejecutar Playwright prioritariamente en runners externos de CI. |
-| **Borrado accidental de metadatos en Omeka S** por actualizaciones | Crítica | Baja | Obligatoriedad estricta del patrón **Read-Merge-PUT** en n8n (`GET` ítem completo previo a cualquier actualización; prohibido `PATCH`). |
-| **Contaminación semántica de facetas** con `"Pendiente_Categoria"` | Media | Alta | Regla activa en `exporters/`: omisión de `schema:about` y `dcterms:subject` en el RDF público cuando no hay match formal; resolución en moderación. |
-| **Falsos positivos de cursos de pago** camuflados como gratuitos | Alta | Media | Regla anti-pago en `Course`: valida `is_accessible_for_free=True` y categoriza credenciales vía `AccessType`; rechaza modelos de suscripción de pago. |
-| **Rotura de tuberías CLI en n8n** por caracteres de escape o logs | Alta | Baja | Contrato Unix blindado: `stdout` emite exclusivamente JSON puro; 100% de logs y resúmenes redirigidos a `stderr`; salida con códigos `0/1/2`. |
+La matriz incluye riesgos del CLI y del despliegue externo; la primera columna identifica el alcance responsable.
+
+| Alcance | Riesgo Técnico | Severidad | Probabilidad | Plan de Mitigación |
+| :--- | :--- | :---: | :---: | :--- |
+| **[Alcance: despliegue externo — cursodex.com]** | **Bloqueo antibot en CI o hosting (403/Cloudflare)** en Aprende o NetAcad | Alta | Media | Ejecutar desde un worker de CI cuando sea necesario; OpenLearn queda como proveedor activo complementario basado en sitemap y extracción estática. |
+| **[Alcance: despliegue externo — cursodex.com]** | **Presión de memoria** por procesos huérfanos de Chromium | Alta | Media | Configurar Playwright context manager reutilizable, dimensionar recursos del entorno y ejecutar Playwright prioritariamente en workers externos de CI. |
+| **[Alcance: despliegue externo — cursodex.com]** | **Borrado accidental de metadatos en Omeka S** por actualizaciones | Crítica | Baja | Obligatoriedad estricta del patrón **Read-Merge-PUT** en n8n (`GET` ítem completo previo a cualquier actualización; prohibido `PATCH`). |
+| **[Alcance: este repositorio — Extractor CLI]** | **Contaminación semántica de facetas** con `"Pendiente_Categoria"` | Media | Alta | Regla activa en `exporters/`: omisión de `schema:about` y `dcterms:subject` en el RDF público cuando no hay match formal; resolución en moderación. |
+| **[Alcance: este repositorio — Extractor CLI]** | **Falsos positivos de cursos de pago** camuflados como gratuitos | Alta | Media | Regla anti-pago en `Course`: valida `is_accessible_for_free=True` y categoriza credenciales vía `AccessType`; rechaza modelos de suscripción de pago. |
+| **[Alcance: despliegue externo — cursodex.com]** | **Rotura de tuberías CLI en consumidores** por caracteres de escape o logs | Alta | Baja | Contrato Unix blindado: `stdout` emite exclusivamente JSON puro; 100% de logs y resúmenes redirigidos a `stderr`; salida con códigos `0/1/2`. |
 
 ---
 
 ## 6. Procedimiento de Verificación y Comandos de Control
+
+**[Alcance: este repositorio — Extractor CLI]**
 
 Para asegurar la integridad continua del repositorio en cualquier entorno, todo desarrollo posterior debe validar los siguientes comandos sin excepciones:
 

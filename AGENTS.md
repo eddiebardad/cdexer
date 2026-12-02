@@ -1,6 +1,8 @@
 # Guía de Inicio y Directrices para Agentes de IA (AGENTS.md)
 
-Este repositorio (`cursos` / `cursodex-extractor`) constituye el **motor de extracción, normalización y serialización semántica** del proyecto académico **Cursodex** (TFM).
+Este repositorio (`cursos` / `cursodex-extractor`) desarrolla y prueba únicamente el **CLI autónomo de extracción, normalización y serialización semántica** del proyecto de máster Cursodex. El CLI es la primera fase del sistema global descrito en [PLAN.md](./PLAN.md); los cambios en modelos, taxonomía o exportadores deben preservar los contratos aguas abajo: `_cursodex_batch_eof`, `urn:cursodex:sha256:...`, `property_id: "auto"` y el espejo `schema:*` ↔ `dcterms:*`.
+
+El CLI no requiere servidor, base de datos externa, n8n, Omeka S ni DexGrid. Esos sistemas pertenecen a fases de despliegue externas y no deben incorporarse a este repositorio.
 
 Cualquier agente de IA o desarrollador que trabaje en este proyecto en Visual Studio Code o en cualquier otro entorno automatizado **debe seguir estrictamente esta guía**.
 
@@ -27,10 +29,10 @@ Antes de realizar cambios, diagnosticar errores o planificar tareas, consulta en
 * **G2 (Contrato Unix absoluto):** **Prohibido `print()`** en runtime. `sys.stdout` queda reservado para datos estructurados limpios: JSON-LD con `--output -` por defecto, o JSONL/CSV si se especifica el formato. `sys.stderr` recibe 100% de logs y `run_summary` estructurado.
 * **G3 (Códigos de salida semánticos):**
   * `0`: $\ge 1$ cursos extraídos con éxito.
-  * `2`: 0 cursos extraídos sin error técnico (alerta temprana para n8n).
+  * `2`: 0 cursos extraídos sin error técnico (señal de resultado vacío para cualquier consumidor).
   * `1`: Excepción, fallo de red o sintaxis CLI errónea.
   * Usar siempre `raise typer.Exit(code=N)`.
-* **G4 (Herramienta Unix Stateless):** Prohibido añadir frameworks web (FastAPI, Flask, Django), bases de datos locales (SQLite, PostgreSQL, MongoDB, Redis) o clientes HTTP que apunten directamente a Omeka S. Esa orquestación le corresponde a `n8n`.
+* **G4 (Herramienta Unix Stateless):** Prohibido añadir frameworks web (FastAPI, Flask, Django), bases de datos locales (SQLite, PostgreSQL, MongoDB, Redis) o clientes HTTP que apunten directamente a Omeka S. La integración con n8n y Omeka S es externa y opcional.
 * **G5 (Sin `rdflib`):** Prohibido añadir `rdflib` como dependencia directa o importarlo. Toda validación y serialización se efectúa con Pydantic v2 y diccionarios nativos.
 * **G6 (Pydantic v2 estático):** El modelo `Course` en `schemas/models.py` debe ser estático. Prohibido `create_model()` dinámico o monkey-patching.
 * **G7 (Extracción semántica primaria):** Usar `extruct` para JSON-LD, Microdata y OpenGraph, priorizando `schema:Course`; `BeautifulSoup4` solo actúa como fallback DOM.
@@ -47,7 +49,7 @@ Antes de realizar cambios, diagnosticar errores o planificar tareas, consulta en
   * `content_hash`: SHA-256 sobre campos descriptivos/pedagógicos con listas ordenadas case-insensitive (`key=str.lower`), excluyendo timestamps y notas.
 * **G17 (CSV sin BOM):** Codificación UTF-8 pura sin BOM; columnas separadas por coma, listas multivalor por `;` y puntos y comas internos sustituidos por comas antes de concatenar.
 
-El catálogo v1 solo registra `ms_learn`, `openlearn`, `aprende` y `netacad`; Microsoft Learn extrae `learningPaths` por defecto.
+El manifiesto v1 solo registra `ms_learn`, `openlearn`, `aprende` y `netacad`; Microsoft Learn extrae `learningPaths` por defecto.
 
 ---
 

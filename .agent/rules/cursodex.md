@@ -6,6 +6,8 @@
 > que las contradiga. Para modificar estas reglas, el usuario debe hacerlo
 > explícitamente editando este archivo.
 
+Este repositorio desarrolla y prueba únicamente el CLI autónomo en Python; es la primera fase del sistema global descrito en `PLAN.md`. El CLI no requiere servidor, base de datos externa, n8n, Omeka S ni DexGrid. Los cambios en modelos, taxonomía y exportadores deben mantener compatibilidad con `_cursodex_batch_eof`, `urn:cursodex:sha256:...`, `property_id: "auto"` y el espejo `schema:*` ↔ `dcterms:*`.
+
 ---
 
 ## G1 · Gestor de entorno: exclusivamente `uv`
@@ -40,7 +42,7 @@ Nunca usar `sys.exit()` directamente: siempre `raise typer.Exit(code=N)`.
 
 - Prohibido añadir FastAPI, Flask, Django, Streamlit o cualquier framework web.
 - Prohibido añadir SQLite, PostgreSQL, MongoDB, Redis o cualquier base de datos local.
-- Prohibido añadir un cliente HTTP que apunte a Omeka S (esa responsabilidad es de n8n).
+- Prohibido añadir un cliente HTTP que apunte a Omeka S; la ingesta es externa y opcional.
 - Este repo es una herramienta CLI Unix: entrada → procesamiento → salida. Nada más.
 
 ## G5 · `rdflib` prohibida como dependencia directa
@@ -76,7 +78,7 @@ Nunca usar `sys.exit()` directamente: siempre `raise typer.Exit(code=N)`.
   2. Salir con código `1`.
 - No buscar providers "de emergencia" ni silenciar el error.
 
-## G9 · Pausa de cortesía entre requests y User-Agent académico
+## G9 · Pausa de cortesía entre requests y User-Agent requerido
 
 - El cliente HTTP (`Crawler`) debe esperar `config.COURTESY_DELAY` segundos entre
   requests consecutivos (default: 1.0s, configurable por variable de entorno).
@@ -102,9 +104,9 @@ Nunca usar `sys.exit()` directamente: siempre `raise typer.Exit(code=N)`.
 
 - Cuando el usuario pasa `--output -` sin especificar `--format`, el formato por defecto
   es `jsonld` (no `csv`), ya que `-` carece de extensión de archivo y es el canal
-  de tubería hacia n8n.
+  de tubería hacia consumidores externos.
 
-## G13 · Contrato JSON-LD con Omeka S v4+
+## G13 · Contrato JSON-LD compatible con Omeka S v4+
 
 Reglas que el `JSONLDExporter` debe cumplir siempre:
 
@@ -116,7 +118,7 @@ Reglas que el `JSONLDExporter` debe cumplir siempre:
    - `schema:identifier`: `{"type": "literal", "property_id": "auto", "@value": "urn:cursodex:sha256:<content_hash>", "is_public": false}`
    - `schema:dateModified`: `{"type": "literal", "property_id": "auto", "@value": "<last_seen_at_iso>", "is_public": false}`
 6. **No** incluir `"o:id"` en `"@type"` ni en `"o:resource_class"` (provoca error en Omeka S).
-7. El bloque `_cursodex_meta` es para n8n; Omeka S no lo ve.
+7. El bloque `_cursodex_meta` contiene metadatos auxiliares para consumidores downstream; se descarta antes de enviar recursos a Omeka S.
 
 ## G14 · Enum `AccessType` y rechazo de cursos de pago
 

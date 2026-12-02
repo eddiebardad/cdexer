@@ -1,22 +1,22 @@
 # Cursodex Extractor
 
-**Cursodex Extractor 0.9.5** es el CLI de extracción, normalización y serialización semántica del proyecto académico Cursodex (TFM). Construye un índice abierto e interoperable de cursos gratuitos: enlaza a los proveedores originales sin alojar sus contenidos, descarta cursos que requieren pago y deja los registros incompletos señalados para curaduría humana.
+[Documentación web en GitHub Pages](https://eddiebardad.github.io/cursos/) · [Repositorio en GitHub](https://github.com/eddiebardad/cursos) · [Releases](https://github.com/eddiebardad/cursos/releases)
 
-El extractor es stateless y no contiene base de datos ni cliente de Omeka S. Emite JSON-LD, CSV o JSONL/JSONL.GZ; **n8n** coordina la deduplicación y las escrituras seguras, mientras **Omeka S v4+** conserva el catálogo como fuente de verdad y expone Schema.org y Dublin Core para cosecha OAI-PMH.
+**Cursodex Extractor 0.9.5** es un programa CLI independiente en Python para extraer, normalizar y clasificar metadatos de cursos abiertos. Emite JSONL, JSON-LD o CSV y enlaza a los proveedores originales; no aloja sus contenidos.
 
-## Arquitectura
+La instalación y el uso del CLI no requieren servidor, base de datos externa, n8n, Omeka S ni DexGrid. Sí se necesita acceso de red a las fuentes seleccionadas para obtener sus metadatos.
+
+## Arquitectura interna
 
 ```mermaid
 flowchart LR
-    P["4 proveedores<br/>ms_learn · openlearn<br/>aprende · netacad"] --> CLI["cursodex-extractor<br/>Python · uv · stateless"]
-    CLI -->|"JSONL / JSON-LD / CSV"| N8N["n8n<br/>canonical_url + content_hash<br/>Read-Merge-PUT"]
-    CLI -.->|"stderr: logs + run_summary"| LOG["Observabilidad"]
-    N8N -->|"REST API · altas privadas<br/>y PUT completo"| O["Omeka S v4+"]
-    O --> SC["schema:Course<br/>+ espejo dcterms:*"]
-    SC --> OAI["OAI-PMH · oai_dc"]
+    SRC["Fuentes de cursos<br/>APIs · sitemaps · páginas"] --> STR["Estrategias<br/>HTTPX · Playwright"]
+    STR --> EXT["Extracción<br/>JSON-LD · Microdata · OpenGraph · DOM"]
+    EXT --> MODEL["Course<br/>Pydantic · taxonomía"]
+    MODEL --> OUT["Exportadores<br/>JSONL · JSON-LD · CSV"]
 ```
 
-En n8n, `canonical_url` identifica el curso y `content_hash` permite detectar cambios descriptivos. Las actualizaciones siguen **Read-Merge-PUT**: leer el recurso, combinar los campos y enviar el recurso completo mediante `PUT`. Los datos nunca se escriben directamente en Omeka S desde este CLI.
+El proceso es stateless: lee fuentes, normaliza un modelo común y escribe la salida solicitada. No conecta con un repositorio de destino.
 
 ## Proveedores activos en v0.9.5
 
@@ -29,7 +29,7 @@ En n8n, `canonical_url` identifica el curso y `content_hash` permite detectar ca
 
 HubSpot Academy no forma parte del catálogo activo. Se retiró tras comprobar que su sitemap ya no publicaba rutas `/courses/` y que la página observada era una shell SPA sin datos de curso aprovechables en HTML estático.
 
-OpenLearn prueba primero HTTPX para sitemaps y páginas. Si Cloudflare devuelve un 403 de desafío, el manifiesto permite probar una ruta HTTP alternativa y después un respaldo Chromium con un solo contexto y página; si Chromium también recibe un desafío/CAPTCHA, el extractor se detiene sin intentar eludirlo. El proveedor conserva `datacenter_waf_sensitive: true`, por lo que `--skip-waf-sensitive` lo omite en workers VPS.
+OpenLearn prueba primero HTTPX para sitemaps y páginas. Si Cloudflare devuelve un 403 de desafío, el manifiesto permite probar una ruta HTTP alternativa y después un respaldo Chromium con un solo contexto y página; si Chromium también recibe un desafío/CAPTCHA, el extractor se detiene sin intentar eludirlo. El proveedor conserva `datacenter_waf_sensitive: true`, por lo que `--skip-waf-sensitive` permite omitirlo en ejecuciones donde ese proveedor esté marcado como sensible a WAF.
 
 El catálogo, las credenciales por defecto y su modo de resolución se declaran en [`mappings/providers.yml`](mappings/providers.yml) y se validan con Pydantic. `access_type_mode: fixed` hace heredar `default_access_type` a todos los cursos gratuitos; `detect` conserva la credencial inferida de metadatos/HTML y usa el default solo si no hay señal explícita. Los cursos de pago se siguen omitiendo antes de consumir `--limit`. `BatchQualityGate` no rechaza por credencial y solo exige `is_accessible_for_free is true`. El driver genérico `sitemap_jsonld` permite incorporar fuentes estándar con una entrada YAML.
 
@@ -59,7 +59,7 @@ uv run playwright install chromium
 uv run cursodex run --provider ms_learn --limit 5 --output -
 ```
 
-`--output -` infiere JSON-LD. El JSON del catálogo sale por `stdout`; logs y el evento `run_summary` salen por `stderr`.
+`--output -` infiere JSON-LD. Los registros salen por `stdout`; logs y el evento `run_summary` salen por `stderr`.
 
 ## Opciones del CLI
 
@@ -91,7 +91,7 @@ uv run cursodex run --provider all --skip-waf-sensitive --limit 20 --output -
 Ejemplos:
 
 ```bash
-# CSV para revisión o importación
+# CSV para revisión o análisis local
 uv run cursodex run -p openlearn --limit 20 --output openlearn.csv --format csv
 
 # Ficha individual detectada por dominio
@@ -109,17 +109,12 @@ uv run cursodex run -p openlearn --limit 0 --format jsonl --output openlearn.jso
 
 ## Formatos y códigos de salida
 
-- **JSON-LD**: array de ítems Omeka S v4+, con `property_id: "auto"`, recurso privado por defecto, propiedades Schema.org y espejo Dublin Core.
-- **CSV**: UTF-8 sin BOM, cabeceras canónicas y listas multivalor delimitadas por `;`.
+- **JSON-LD**: array de registros interoperables con Schema.org y Dublin Core. Cada valor de propiedad usa `property_id: "auto"`; el recurso se marca `o:is_public: false`, `schema:identifier` incluye `urn:cursodex:sha256:<content_hash>` como identificador privado y las propiedades correspondientes se reflejan en `dcterms:*`. Si la categoría es `Pendiente_Categoria`, se omiten `schema:about` y `dcterms:subject` públicos.
+- **CSV**: 27 columnas canónicas, UTF-8 sin BOM y listas multivalor delimitadas por `;`.
 - **JSONL**: un ítem compacto por línea y un footer `_cursodex_batch_eof` con conteo, SHA-256 y estado de enumeración. `.jsonl.gz` se verifica antes de publicar; las salidas a archivo se escriben de forma atómica.
+- Estos metadatos facilitan el consumo por herramientas compatibles con Schema.org u Omeka S, pero sirven igualmente para cualquier pipeline de datos, scripts propios o análisis local.
 - **Streaming y reanudación**: JSONL procesa lotes con memoria acotada; `--resume` mantiene el staging plano `.resume.jsonl`, y `--since` aplica el filtro de `<lastmod>` en sitemaps. `--cache-dir` habilita caché de detalles de Aprende.org.
 - **Códigos**: `0` = al menos un curso; `1` = error técnico o de argumentos; `2` = cero cursos sin error técnico.
-
-## Integración con Pipeline Automatizado (Omeka S)
-
-El CLI sigue siendo autónomo: extrae y valida registros, pero no llama a la API de Omeka S. Para una ingesta incremental, el orquestador consume JSONL y verifica `_cursodex_batch_eof` (conteo, SHA-256 y enumeración completa) antes de procesar el lote. `canonical_url` identifica cada curso y `urn:cursodex:sha256:<content_hash>` permite detectar cambios de contenido.
-
-Los objetos JSON-LD llevan `property_id: "auto"`, un espejo `schema:*` ↔ `dcterms:*` y omiten `schema:about`/`dcterms:subject` cuando la categoría es `Pendiente_Categoria`. El orquestador puede aplicar **Read-Merge-PUT**: leer el recurso existente, combinar campos nuevos con los campos curatoriales y enviar el recurso completo mediante `PUT`; no debe sobrescribir ediciones manuales ni usar `PATCH` parcial. Los cursos nuevos permanecen privados hasta su revisión. Después, una tabla de curación como **DexGrid** puede priorizar altas y cambios para revisión humana.
 
 ## Taxonomía Cursodex
 
@@ -199,3 +194,7 @@ uv run mypy cli.py config.py schemas/ exporters/ utils/ core/ providers/ tests/
 ```
 
 La metadata del paquete declara licencia MIT en [pyproject.toml](pyproject.toml); no se incluye un archivo `LICENSE` en esta versión.
+
+## Caso de uso en producción (`cursodex.com`) — externo a este repositorio
+
+Estos componentes de producción no forman parte de este repositorio ni son necesarios para instalar o ejecutar el CLI. Un orquestador como n8n puede consumir JSONL y validar `_cursodex_batch_eof` antes de procesar el lote; `canonical_url` y `urn:cursodex:sha256:<content_hash>` permiten detectar identidad y cambios. Para enviar registros a Omeka S, el consumidor puede usar `property_id: "auto"`, `o:is_public: false`, el espejo `schema:*` ↔ `dcterms:*` y la omisión de `Pendiente_Categoria` en las propiedades públicas. Las actualizaciones deben preservar campos curatoriales mediante Read-Merge-PUT; CSV Import / Bulk Import y una tabla como DexGrid son opciones de ingesta y revisión externas. Consulta la [arquitectura global](ARCHITECTURE.md) y el [plan maestro por fases](PLAN.md).

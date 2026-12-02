@@ -1,52 +1,38 @@
 # ARCHITECTURE.md — Cursodex Extractor
 
 > **Versión:** 0.9.5 · **Matching taxonómico precompilado, JSONL íntegro y conectores endurecidos**
-> Documento de referencia permanente para el repositorio `cursos`.  
+> Documento de referencia técnica para el CLI autónomo de este repositorio.
 > Cualquier cambio arquitectónico debe reflejarse aquí antes de implementarse.
 
 ---
 
-## 1. Visión Global del Ecosistema Cursodex
+## 1. Alcance y arquitectura interna del CLI
 
-Cursodex es un índice abierto e interoperable de cursos gratuitos en línea que enlaza a recursos externos sin alojarlos en el servidor propio. Para evitar sobreingeniería y código difícil de mantener, el ecosistema completo se divide en cuatro capas desacopladas:
+Este repositorio desarrolla y prueba un programa CLI independiente en Python que extrae, normaliza y clasifica metadatos de cursos abiertos. Emite JSONL, JSON-LD o CSV y no requiere servidor, base de datos externa, n8n, Omeka S ni DexGrid para instalarse o ejecutarse. La extracción necesita acceso de red a las fuentes seleccionadas; las pruebas automatizadas se ejecutan sin tráfico real a proveedores.
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
-│  1. Este repositorio (Python CLI — cursodex-extractor)      │
-│     • Extracción y normalización de cursos                  │
-│     • Exportación: JSONL / JSON-LD / CSV                    │
-│     • Sin estado (stateless) · Sin DB local · Sin servidor  │
-│     • Ejecutado en runner desacoplado (GHA / contenedor SSH)│
+│ Fuentes: APIs / sitemaps / DOM                              │
 └──────────────────────────┬──────────────────────────────────┘
-                           │ JSONL / JSON-LD array / CSV
                            ▼
 ┌─────────────────────────────────────────────────────────────┐
-│  2. Orquestador (n8n Community Edition)                     │
-│     • Lanza el CLI de forma desacoplada (SSH / GHA / local) │
-│     • Descarga el catálogo existente en lotes (GET /items)  │
-│     • Compara canonical_url + urn:cursodex:sha256:<hash>    │
-│     • Altas (POST) o actualizaciones seguras (Read-Merge-PUT│
-│     • Lee y descarta el bloque _cursodex_meta antes del POST│
+│ StrategyRunner: HTTPX + Playwright                          │
 └──────────────────────────┬──────────────────────────────────┘
-                           │ REST API (JSON-LD Omeka S v4+)
                            ▼
 ┌─────────────────────────────────────────────────────────────┐
-│  3. Repositorio y Bandeja de Curaduría (Omeka S)            │
-│     • Única fuente de verdad en producción (cursodex.com)   │
-│     • Cursos nuevos entran como o:is_public = false         │
-│     • Curaduría en lote con Bulk Edit, Bulk Import, Thesaurus│
-│     • OAI-PMH Repository (oai_dc) para cosechadores         │
-└─────────────────────────────────────────────────────────────┘
-                           │ API pública de Omeka S
+│ Extractor: JSON-LD / Microdata / OpenGraph / fallback DOM   │
+└──────────────────────────┬──────────────────────────────────┘
                            ▼
 ┌─────────────────────────────────────────────────────────────┐
-│  4. Generador de rutas formativas (Fase futura)             │
-│     • Python + IA leyendo la API pública de Omeka S         │
-│     • Modelado secuencial (de básico a experto)             │
+│ Modelo Pydantic Course + taxonomía controlada               │
+└──────────────────────────┬──────────────────────────────────┘
+                           ▼
+┌─────────────────────────────────────────────────────────────┐
+│ Exportadores: JSONL / JSON-LD / CSV                         │
 └─────────────────────────────────────────────────────────────┘
 ```
 
-**Implicación crítica:** Este repositorio **NO** debe contener servidores web, interfaces gráficas, bases de datos locales (SQLite / PostgreSQL) ni clientes HTTP hacia Omeka S. Es una herramienta CLI Unix ligera, predecible e interconectable.
+**Frontera:** este repositorio no debe contener servidores web, interfaces gráficas, bases de datos locales (SQLite / PostgreSQL) ni clientes HTTP hacia sistemas de ingesta. Los formatos emitidos son útiles para pipelines externos, herramientas propias y análisis local; su consumo no es requisito de ejecución del CLI. El caso de uso de producción está descrito al final de este documento.
 
 ---
 
@@ -152,7 +138,7 @@ cursos/
 
 ## 4. Códigos de Salida Semánticos
 
-| Código | Significado | Trigger en n8n |
+| Código | Significado | Interpretación para el consumidor |
 |--------|-------------|----------------|
 | `0` | Éxito — ≥ 1 cursos válidos extraídos | Procesar salida estructurada de stdout |
 | `1` | Error crítico — excepción, error de red, argumento inválido | Alerta de fallo técnico |
@@ -262,9 +248,9 @@ El inventario completo de sinónimos vigentes, reglas de desambiguación y contr
 
 ## 6. Contrato de Exportación
 
-### 6.1 JSON-LD — Estructura compatible con Omeka S REST API v4+
+### 6.1 JSON-LD — Estructura interoperable y compatible con Omeka S REST API v4+
 
-En la API REST de Omeka S v4+:
+El exportador genera JSON-LD interoperable con Schema.org y Dublin Core, y compatible con la API REST de Omeka S v4+:
 - Cada elemento dentro de un array de propiedad **debe incluir `"property_id": "auto"`**.
 - Textos literales: `{"type": "literal", "property_id": "auto", "@value": "..."}`.
 - URLs y URIs: `{"type": "uri", "property_id": "auto", "@id": "..."}`.
@@ -368,7 +354,7 @@ En la API REST de Omeka S v4+:
 ]
 ```
 
-### 6.2 CSV — Estructura compatible con Omeka S Bulk Import
+### 6.2 CSV — Estructura tabular interoperable
 
 - Codificación: `utf-8` estándar sin BOM (el BOM rompe tuberías stdout y corrompe la primera columna en `fgetcsv`).
 - Separador de columnas: `,` (coma).
@@ -482,23 +468,9 @@ uv run ruff check .
 
 ---
 
-## 11. Contrato de Integración con n8n
-
-Dado el aislamiento de contenedores Docker en Webmin/VPS (donde el contenedor Alpine de n8n carece de Python o Playwright), n8n ejecuta este CLI de manera desacoplada:
-1. Mediante SSH a un contenedor worker o host.
-2. O disparando un workflow de GitHub Actions que corre el CLI y envía el JSON resultante.
-
-### Flujo de Sincronización en n8n:
-1. `n8n` descarga en lotes el catálogo existente de Omeka S (`GET /api/items?per_page=100&resource_class_id=...`).
-2. Mapea en memoria un índice clave: `canonical_url` → `{item_id, content_hash}` (leyendo `urn:cursodex:sha256:...` de `schema:identifier`).
-3. Para cada curso emitido en `stdout`:
-   - Si `canonical_url` no existe en Omeka S → **POST /api/items** (creación).
-   - Si `canonical_url` existe y `content_hash` es idéntico → **Skip** (sin cambios).
-   - Si `canonical_url` existe pero `content_hash` difiere → **Read-Merge-PUT /api/items/:id** (obtiene el ítem actual, actualiza propiedades modificadas y envía `PUT` completo; **nunca `PATCH`**, para no borrar campos previos ni ediciones del curador).
-
 ---
 
-## 12. Referentes Arquitectónicos y Aprendizajes de Terceros
+## 11. Referentes Arquitectónicos y Aprendizajes de Terceros
 
 Las decisiones de diseño de Cursodex integran lecciones de los principales agregadores educativos abiertos:
 
@@ -517,10 +489,20 @@ Las decisiones de diseño de Cursodex integran lecciones de los principales agre
    - Validación estricta contra cursos con muros de pago o pruebas temporales ("7 días gratis") declarados engañosamente como gratuitos. Distinción rigurosa de 3 estados de `AccessType`.
 
 5. **Cumplimiento Legal UE (Derecho *sui generis* de bases de datos):**
-   - Indexación libre de metadatos factuales, truncado limpio de `description` a ≤ 350 caracteres para evitar apropiación indebida de contenido promocional extenso, User-Agent académico transparente y pausas de cortesía.
+   - Indexación de metadatos factuales, truncado limpio de `description` a ≤ 350 caracteres para evitar apropiación indebida de contenido promocional extenso, User-Agent identificable y pausas de cortesía.
 
 6. **Omeka S y OAI-PMH:**
    - Espejo mandatorio en Dublin Core (`dcterms:*`) para compatibilidad nativa con cosechadores `oai_dc`. Prohibición de `PATCH` destructivo en Omeka S REST API (adopción de Read-Merge-PUT).
+
+---
+
+## 12. Caso de uso en producción (`cursodex.com`) — externo a este repositorio
+
+Estos componentes no forman parte de este repositorio ni son necesarios para ejecutar el CLI. El siguiente flujo describe un posible consumidor externo de los formatos emitidos.
+
+Un orquestador como n8n puede validar `_cursodex_batch_eof`, comparar `canonical_url` y `urn:cursodex:sha256:<content_hash>`, y consumir JSONL completo. Para Omeka S, el JSON-LD ofrece `property_id: "auto"`, `o:is_public: false` y el espejo `schema:*` ↔ `dcterms:*`; cuando la categoría es `Pendiente_Categoria`, omite `schema:about` y `dcterms:subject` públicos.
+
+En las actualizaciones de ese despliegue, Read-Merge-PUT preserva campos curatoriales: leer el recurso completo, fusionar metadatos sin sobrescribir ediciones manuales y enviar un `PUT` completo. CSV Import / Bulk Import y la curación posterior en DexGrid son opciones externas. Consulta el [plan global por fases](PLAN.md).
 
 ---
 
