@@ -7,13 +7,12 @@ Codificación UTF-8 pura (sin BOM), separador de listas ';' y cabeceras canónic
 """
 
 import csv
-import io
 import re
 import sys
 from collections.abc import Iterable
 from typing import Any
 
-from exporters.base import BaseExporter, deduplicate_courses
+from exporters.base import BaseExporter, atomic_output_path
 from schemas.models import Course
 from utils.logger import get_logger
 
@@ -109,27 +108,27 @@ def course_to_csv_row(course: Course) -> dict[str, Any]:
 
 class CSVExporter(BaseExporter):
     def export(self, courses: Iterable[Course], destination: str) -> None:
-        course_list = deduplicate_courses(courses)
-
         if destination == "-":
             if hasattr(sys.stdout, "reconfigure"):
-                sys.stdout.reconfigure(encoding="utf-8")
-
-            # Escribir a un buffer en memoria para evitar problemas de newline en Windows
-            output_buffer = io.StringIO()
-            writer = csv.DictWriter(output_buffer, fieldnames=CSV_HEADERS, lineterminator="\n")
+                sys.stdout.reconfigure(encoding="utf-8", newline="\n")
+            writer = csv.DictWriter(sys.stdout, fieldnames=CSV_HEADERS, lineterminator="\n")
             writer.writeheader()
-            for c in course_list:
-                writer.writerow(course_to_csv_row(c))
-
-            sys.stdout.write(output_buffer.getvalue())
+            for course in self.iter_unique_courses(courses):
+                writer.writerow(course_to_csv_row(course))
             sys.stdout.flush()
-            logger.info(f"Emitidos {len(course_list)} cursos en formato CSV a stdout.")
+            logger.info("Emitidos %s cursos en formato CSV a stdout.", self.record_count)
         else:
-            with open(destination, mode="w", newline="", encoding="utf-8") as f:
-                writer = csv.DictWriter(f, fieldnames=CSV_HEADERS, lineterminator="\n")
-                writer.writeheader()
-                for c in course_list:
-                    writer.writerow(course_to_csv_row(c))
-
-            logger.info(f"Exportados {len(course_list)} cursos a {destination} en formato CSV.")
+            with atomic_output_path(
+                destination,
+                lambda: self.record_count > 0 and self.enumeration_is_complete(),
+            ) as part:
+                with part.open(mode="w", newline="", encoding="utf-8") as stream:
+                    writer = csv.DictWriter(
+                        stream,
+                        fieldnames=CSV_HEADERS,
+                        lineterminator="\n",
+                    )
+                    writer.writeheader()
+                    for course in self.iter_unique_courses(courses):
+                        writer.writerow(course_to_csv_row(course))
+            logger.info("Exportados %s cursos a %s en formato CSV.", self.record_count, destination)

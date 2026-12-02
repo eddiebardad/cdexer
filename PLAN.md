@@ -7,6 +7,8 @@
 **Referencias normativas:** [ARCHITECTURE.md](./ARCHITECTURE.md), [.agent/rules/cursodex.md](./.agent/rules/cursodex.md)
 
 > **Alcance:** este plan conserva la arquitectura completa por fases. Este repositorio desarrolla y prueba exclusivamente el CLI autónomo de extracción en Python; no requiere servidor, base de datos externa, n8n, Omeka S ni DexGrid. Los hitos de integración, publicación y curación describen componentes externos del caso de uso en producción (`cursodex.com`), no dependencias para usar el CLI.
+>
+> **Cierre de release:** el CLI se publica como `cdexer v1.0.0`; `cursodex` se conserva como alias de transición. Este cambio de paquete no elimina, fusiona ni resume fases o hitos del plan maestro, y no modifica los contratos interoperables aguas abajo.
 
 ---
 
@@ -203,13 +205,13 @@ La versión `0.9.5` alinea la documentación y las instrucciones de agentes con 
 ### 3.5 Suite offline y criterios de aceptación
 
 * `tests/test_providers.py` cubre los cuatro proveedores; `tests/test_core_architecture.py` verifica manifiesto, estrategias, quality gate, ResponseGuard y sitemap genérico con mocks. La suite estándar no accede a Internet.
-* Criterios de aceptación: `uv run pytest -v`, `uv run ruff check .`, `uv run mypy cli.py config.py schemas/ exporters/ utils/ core/ providers/ tests/` y `uv run cursodex providers` sin errores.
+* Criterios de aceptación: `uv run pytest -v`, `uv run ruff check .`, `uv run mypy cli.py config.py schemas/ exporters/ utils/ core/ providers/ tests/` y `uv run cdexer providers` sin errores.
 * Los smoke tests manuales de proveedor ejecutan:
   ```bash
-  uv run cursodex run -p ms_learn --limit 3 --output -
-  uv run cursodex run -p openlearn --limit 3 --output -
-  uv run cursodex run -p aprende --limit 3 --output -
-  uv run cursodex run -p netacad --limit 3 --output -
+  uv run cdexer run -p ms_learn --limit 3 --output -
+  uv run cdexer run -p openlearn --limit 3 --output -
+  uv run cdexer run -p aprende --limit 3 --output -
+  uv run cdexer run -p netacad --limit 3 --output -
   ```
   Cada ejecución debe producir JSON-LD válido en `stdout` y un `run_summary` en `stderr`; `exit_code: 0` requiere al menos un curso válido.
 
@@ -456,3 +458,17 @@ uv run ruff check .
 # 5. Comprobación estricta de tipado estático
 uv run mypy cli.py config.py schemas/ exporters/ utils/ core/ providers/
 ```
+
+---
+
+## 7. Cierre del release `cdexer v1.0.0`
+
+**[Alcance: este repositorio — Extractor CLI]**
+
+El paquete distribuido y comando principal pasan a llamarse `cdexer`; `cursodex` continúa disponible como alias de compatibilidad. La versión del ejecutable es `1.0.0`. El hardening añade lectura acotada del cuerpo de OpenLearn en Chromium, deadlines para respuestas HTTP de goteo lento, `Retry-After` limitado a esperas razonables, un presupuesto global de 50.000 URLs de sitemap, exportación incremental y publicación atómica de archivos, además de límites y pruebas para títulos placeholder.
+
+Los contratos de consumidores no cambian: `_cursodex_meta`, `_cursodex_batch_eof`, `urn:cursodex:sha256:<content_hash>`, `property_id: "auto"` y el espejo `schema:*` ↔ `dcterms:*`. La suite offline contiene 530 casos aprobados. La arquitectura de las fases externas descritas en este documento se conserva sin alterar su alcance.
+
+**[Alcance: despliegue externo — cursodex.com]**
+
+La integración con n8n, Omeka S, CSV Import / Bulk Import y DexGrid sigue siendo opcional y externa al repositorio; no es requisito para instalar ni ejecutar el CLI.

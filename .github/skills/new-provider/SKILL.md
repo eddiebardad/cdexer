@@ -18,3 +18,5 @@ Antes de cambiar archivos, sigue [AGENTS.md](../../../AGENTS.md), [.agent/rules/
 6. Usa términos de origen existentes en `mappings/vocab_map.yml`; añade sinónimos solo cuando la evidencia lo justifique, preserva las 17 categorías canónicas y actualiza `docs/TAXONOMY.md` si cambia el vocabulario documentado. No inventes campos de origen ausentes.
 7. Añade pruebas offline en los módulos existentes. Simula las respuestas API/HTTP y HTML en fixtures, cubre paginación, campos opcionales, cursos de pago, errores y deduplicación, y confirma que no se contacta con el proveedor real.
 8. Ejecuta las verificaciones prescritas por el repositorio y reporta cambios, resultados y cualquier limitación. No cambies la versión ni hagas commit/tag/push salvo que la tarea lo solicite expresamente.
+
+Usa `uv run cdexer` en los ejemplos de CLI; el comando `cursodex` se mantiene únicamente como alias de compatibilidad.

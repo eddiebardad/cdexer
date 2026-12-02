@@ -13,7 +13,7 @@ from pydantic import ValidationError
 
 from core.exceptions import QualityGateError
 from core.manifest import ProviderDefinition
-from schemas.models import Course, resolve_language
+from schemas.models import MAX_COURSE_TITLE_LENGTH, Course, resolve_language
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -34,13 +34,9 @@ _BLOCKED_TITLES = {
 }
 _LOGIN_SEGMENTS = {"login", "signin", "auth"}
 _LANGUAGE_CODE = re.compile(r"^[a-z]{2}$", re.IGNORECASE)
+_PLACEHOLDER_WORD = re.compile(r"d*dummy(?:s*)|placeholder", re.IGNORECASE)
+_TITLE_TOKEN = re.compile(r"[a-z]+|[0-9.]+", re.IGNORECASE)
 _PLACEHOLDER_TITLE_PATTERNS = (
-    re.compile(
-        r"(?:(?:d*dummy(?:s+)?|placeholder)(?:[\s._-]*\d+(?:\.\d+)*)?)+"
-        r"(?:[\s._-]+(?:(?:d*dummy(?:s+)?|placeholder)"
-        r"(?:[\s._-]*\d+(?:\.\d+)*)?))*",
-        re.IGNORECASE,
-    ),
     re.compile(r"(?:capacitate|aprende)\s+assets", re.IGNORECASE),
     re.compile(
         r"(?:test(?:\s+alex)?|testing|prueba|curso\s+de\s+prueba|sample\s+course|sandbox|"
@@ -60,10 +56,45 @@ _PLACEHOLDER_TITLE_PATTERNS = (
 
 def is_placeholder_course_title(title: str) -> bool:
     """Identify exact internal/test titles without matching legitimate course names."""
+    if not title or len(title) > MAX_COURSE_TITLE_LENGTH:
+        return False
     normalized = re.sub(r"\s+", " ", title).strip()
-    return bool(normalized) and any(
+    if not normalized:
+        return False
+    return _is_dummy_placeholder_sequence(normalized) or any(
         pattern.fullmatch(normalized) for pattern in _PLACEHOLDER_TITLE_PATTERNS
     )
+
+
+def _is_dummy_placeholder_sequence(normalized: str) -> bool:
+    tokens: list[tuple[str, bool]] = []
+    position = 0
+    separators = " \t\r\n._-"
+    for match in _TITLE_TOKEN.finditer(normalized):
+        gap = normalized[position : match.start()]
+        if any(character not in separators for character in gap):
+            return False
+        tokens.append((match.group(), bool(gap)))
+        position = match.end()
+    if any(character not in separators for character in normalized[position:]):
+        return False
+    if not tokens:
+        return False
+
+    index = 0
+    while index < len(tokens):
+        word, _ = tokens[index]
+        if not _PLACEHOLDER_WORD.fullmatch(word):
+            return False
+        index += 1
+        if index < len(tokens):
+            number, _ = tokens[index]
+            number_parts = number.split(".")
+            if all(part.isdigit() for part in number_parts):
+                index += 1
+        if index < len(tokens) and not tokens[index][1]:
+            return False
+    return True
 
 
 class BatchQualityGate:

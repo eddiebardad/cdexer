@@ -1,7 +1,7 @@
 """
 cli.py
 ==============================================================================
-Punto de entrada de línea de comandos para Cursodex (v0.9.5).
+Punto de entrada de línea de comandos para cdexer (v1.0.0).
 
 Cumple estrictamente el contrato Unix:
 1. stdout: reservado para datos estructurados limpios (--output -).
@@ -18,6 +18,7 @@ import re
 import sys
 import time
 from collections.abc import Iterator
+from itertools import islice
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -29,7 +30,7 @@ from core.crawler import crawl_site
 from core.drivers import _parse_since
 from core.manifest import load_provider_manifest
 from core.strategy import StrategyRunner
-from exporters.base import BaseExporter, deduplicate_courses
+from exporters.base import BaseExporter
 from exporters.csv_exporter import CSVExporter
 from exporters.jsonl_exporter import JSONLExporter, load_resume_records
 from exporters.jsonld_exporter import JSONLDExporter
@@ -138,7 +139,7 @@ def _iter_all_providers(
     since: str | None = None,
     skip_urls: set[str] | None = None,
     cache_dir: str | None = None,
-    status_exporter: JSONLExporter | None = None,
+    status_exporter: BaseExporter | None = None,
 ) -> Iterator[Course]:
     runner = StrategyRunner(_PROVIDER_MANIFEST)
     emitted = 0
@@ -183,7 +184,7 @@ def _iter_all_providers(
                 )
 
 app = typer.Typer(
-    help=f"Cursodex Extractor v{VERSION} — extracción sin estado de cursos gratuitos ({_provider_choices()}).",
+    help=f"cdexer v{VERSION} — extracción sin estado de cursos gratuitos ({_provider_choices()}).",
     pretty_exceptions_enable=False,
     add_completion=False,
     rich_markup_mode=None,
@@ -220,7 +221,7 @@ def _resolve_exporter(output_path: str, format_param: str | None) -> BaseExporte
 
 def _show_version(value: bool) -> bool:
     if value:
-        sys.stdout.write(f"cursodex-extractor {VERSION}\n")
+        sys.stdout.write(f"cdexer {VERSION}\n")
         sys.stdout.flush()
         raise typer.Exit(code=0)
     return value
@@ -246,6 +247,7 @@ def _execute_scrape(
     target_url = url
     provider_name: str | None = None
     courses: list[Course] = []
+    exporter: BaseExporter | None = None
 
     try:
         # 1. Validación inicial de URL y Provider
@@ -368,6 +370,7 @@ def _execute_scrape(
                 elapsed_seconds=time.perf_counter() - start_time,
             )
             raise typer.Exit(code=1) from err
+        assert exporter is not None
         if isinstance(exporter, JSONLExporter):
             exporter.full_catalog = (
                 limit == 0
@@ -403,137 +406,59 @@ def _execute_scrape(
         if is_all_providers:
             if isinstance(exporter, JSONLExporter):
                 exporter.provider = "all"
-                exporter.export(
-                    _iter_all_providers(
-                        limit,
-                        enable_modules,
-                        skip_waf_sensitive,
-                        since,
-                        exporter.processed_urls,
-                        cache_dir,
-                        exporter,
-                    ),
-                    output,
-                )
-                courses_extracted = exporter.record_count
-            else:
-                scrape_options: dict[str, Any] = {}
-                if since is not None:
-                    scrape_options["since"] = since
-                if cache_dir is not None:
-                    scrape_options["cache_dir"] = cache_dir
-                scraped_courses = _scrape_all_providers(
+            exporter.export(
+                _iter_all_providers(
                     limit,
                     enable_modules,
                     skip_waf_sensitive,
-                    **scrape_options,
-                )
-                courses.extend(scraped_courses)
-                if output != "-" and not getattr(
-                    scraped_courses, "enumeration_complete", True
-                ):
-                    logger.error("La enumeración del catálogo quedó incompleta; no se publica el archivo.")
-                    emit_run_summary(
-                        provider=provider_name,
-                        url=target_url,
-                        courses_extracted=len(courses),
-                        needs_review_count=0,
-                        exit_code=1,
-                        elapsed_seconds=time.perf_counter() - start_time,
-                    )
-                    raise typer.Exit(code=1)
-                courses_extracted = len(courses)
+                    since,
+                    getattr(exporter, "processed_urls", None),
+                    cache_dir,
+                    exporter,
+                ),
+                output,
+            )
+            courses_extracted = exporter.record_count
         elif provider_instance:
             assert target_url is not None
             manifest_id = _manifest_id_for_provider(provider or "", provider_instance)
+            exporter.status_source = provider_instance
             if isinstance(exporter, JSONLExporter):
                 exporter.provider = manifest_id or provider_name or "all"
-                exporter.status_source = provider_instance
-                if manifest_id:
-                    extracted_iter = StrategyRunner(_PROVIDER_MANIFEST).run_streaming(
-                        manifest_id,
-                        provider_instance,
-                        target_url,
-                        limit=limit,
-                        enable_modules=enable_modules,
-                        since=since,
-                        skip_urls=exporter.processed_urls,
-                        cache_dir=cache_dir,
-                    )
-                else:
-                    extracted_iter = provider_instance.scrape(
-                        target_url,
-                        render=render,
-                        limit=limit,
-                        enable_modules=enable_modules,
-                    )
-                exporter.export(extracted_iter, output)
-                courses_extracted = exporter.record_count
-            else:
-                if manifest_id:
-                    run_options: dict[str, Any] = {
-                        "limit": limit,
-                        "enable_modules": enable_modules,
-                    }
-                    if since is not None:
-                        run_options["since"] = since
-                    if cache_dir is not None:
-                        run_options["cache_dir"] = cache_dir
-                    extracted = StrategyRunner(_PROVIDER_MANIFEST).run(
-                        manifest_id,
-                        provider_instance,
-                        target_url,
-                        **run_options,
-                    )
-                else:
-                    extracted = list(
-                        provider_instance.scrape(
-                            target_url,
-                            render=render,
-                            limit=limit,
-                            enable_modules=enable_modules,
-                        )
-                    )
-                for course in extracted:
-                    courses.append(course)
-                    if limit > 0 and len(courses) >= limit:
-                        break
-                courses_extracted = len(courses)
-                if output != "-" and not bool(
-                    getattr(provider_instance, "enumeration_complete", True)
-                ):
-                    logger.error("La enumeración del proveedor quedó incompleta; no se publica el archivo.")
-                    emit_run_summary(
-                        provider=provider_name,
-                        url=target_url,
-                        courses_extracted=courses_extracted,
-                        needs_review_count=0,
-                        exit_code=1,
-                        elapsed_seconds=time.perf_counter() - start_time,
-                    )
-                    raise typer.Exit(code=1)
-        else:
-            assert target_url is not None
-            if isinstance(exporter, JSONLExporter):
-                extracted = crawl_site(
+            if manifest_id:
+                extracted_iter = StrategyRunner(_PROVIDER_MANIFEST).run_streaming(
+                    manifest_id,
+                    provider_instance,
                     target_url,
-                    max_pages=max_pages,
+                    limit=limit,
+                    enable_modules=enable_modules,
+                    since=since,
+                    skip_urls=getattr(exporter, "processed_urls", None),
+                    cache_dir=cache_dir,
+                )
+            else:
+                extracted_iter = provider_instance.scrape(
+                    target_url,
                     render=render,
                     limit=limit,
+                    enable_modules=enable_modules,
                 )
+                if limit > 0:
+                    extracted_iter = islice(extracted_iter, limit)
+            exporter.export(extracted_iter, output)
+            courses_extracted = exporter.record_count
+        else:
+            assert target_url is not None
+            extracted = crawl_site(
+                target_url,
+                max_pages=max_pages,
+                render=render,
+                limit=limit,
+            )
+            if isinstance(exporter, JSONLExporter):
                 exporter.provider = "all"
-                exporter.export(extracted, output)
-                courses_extracted = exporter.record_count
-            else:
-                courses.extend(
-                    crawl_site(
-                        target_url,
-                        max_pages=max_pages,
-                        render=render,
-                        limit=limit,
-                    )
-                )
-                courses_extracted = len(courses)
+            exporter.export(extracted, output)
+            courses_extracted = exporter.record_count
 
         if isinstance(exporter, JSONLExporter):
             elapsed = time.perf_counter() - start_time
@@ -570,16 +495,23 @@ def _execute_scrape(
             )
             raise typer.Exit(code=0)
 
-        courses = deduplicate_courses(courses)
         elapsed = time.perf_counter() - start_time
-        needs_review_count = sum(1 for c in courses if c.needs_review)
+        needs_review_count = exporter.needs_review_count
+
+        if output != "-" and not exporter.enumeration_is_complete():
+            logger.error("La enumeración quedó incompleta; no se publica el archivo.")
+            emit_run_summary(
+                provider=provider_name,
+                url=target_url,
+                courses_extracted=courses_extracted,
+                needs_review_count=needs_review_count,
+                exit_code=1,
+                elapsed_seconds=elapsed,
+            )
+            raise typer.Exit(code=1)
 
         # 6. Evaluación de resultados y códigos de salida
-        if not courses:
-            # Si el destino es stdout (-), emitir estructura vacía válida (JSON array vacío o solo cabecera CSV)
-            if output == "-":
-                exporter.export([], output)
-
+        if courses_extracted == 0:
             logger.warning("No se encontraron registros de cursos válidos en la URL especificada.")
             emit_run_summary(
                 provider=provider_name,
@@ -591,12 +523,11 @@ def _execute_scrape(
             )
             raise typer.Exit(code=2)
 
-        exporter.export(courses, output)
-        logger.info(f"Extracción completada con éxito. {len(courses)} cursos exportados.")
+        logger.info("Extracción completada con éxito. %s cursos exportados.", courses_extracted)
         emit_run_summary(
             provider=provider_name,
             url=target_url,
-            courses_extracted=len(courses),
+            courses_extracted=courses_extracted,
             needs_review_count=needs_review_count,
             exit_code=0,
             elapsed_seconds=elapsed,
@@ -611,8 +542,12 @@ def _execute_scrape(
         emit_run_summary(
             provider=provider_name,
             url=target_url,
-            courses_extracted=len(courses),
-            needs_review_count=sum(1 for c in courses if getattr(c, "needs_review", False)),
+            courses_extracted=(
+                exporter.record_count if exporter is not None else len(courses)
+            ),
+            needs_review_count=(
+                exporter.needs_review_count if exporter is not None else 0
+            ),
             exit_code=1,
             elapsed_seconds=elapsed,
         )

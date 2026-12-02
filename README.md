@@ -1,8 +1,8 @@
-# Cursodex Extractor
+# cdexer
 
-[Documentación web en GitHub Pages](https://eddiebardad.github.io/cursos/) · [Repositorio en GitHub](https://github.com/eddiebardad/cursos) · [Releases](https://github.com/eddiebardad/cursos/releases)
+[Documentación web en GitHub Pages](https://eddiebardad.github.io/cdexer/) · [Repositorio en GitHub](https://github.com/eddiebardad/cdexer) · [Releases](https://github.com/eddiebardad/cdexer/releases)
 
-**Cursodex Extractor 0.9.5** es un programa CLI independiente en Python para extraer, normalizar y clasificar metadatos de cursos abiertos. Emite JSONL, JSON-LD o CSV y enlaza a los proveedores originales; no aloja sus contenidos.
+**cdexer 1.0.0** es un programa CLI independiente en Python para extraer, normalizar y clasificar metadatos de cursos abiertos. Emite JSONL, JSON-LD o CSV y enlaza a los proveedores originales; no aloja sus contenidos.
 
 La instalación y el uso del CLI no requieren servidor, base de datos externa, n8n, Omeka S ni DexGrid. Sí se necesita acceso de red a las fuentes seleccionadas para obtener sus metadatos.
 
@@ -18,7 +18,7 @@ flowchart LR
 
 El proceso es stateless: lee fuentes, normaliza un modelo común y escribe la salida solicitada. No conecta con un repositorio de destino.
 
-## Proveedores activos en v0.9.5
+## Proveedores activos en v1.0.0
 
 | Identificador | Fuente y motor | Idioma predominante | Política de acceso |
 |---|---|---|---|
@@ -33,7 +33,7 @@ OpenLearn prueba primero HTTPX para sitemaps y páginas. Si Cloudflare devuelve 
 
 El catálogo, las credenciales por defecto y su modo de resolución se declaran en [`mappings/providers.yml`](mappings/providers.yml) y se validan con Pydantic. `access_type_mode: fixed` hace heredar `default_access_type` a todos los cursos gratuitos; `detect` conserva la credencial inferida de metadatos/HTML y usa el default solo si no hay señal explícita. Los cursos de pago se siguen omitiendo antes de consumir `--limit`. `BatchQualityGate` no rechaza por credencial y solo exige `is_accessible_for_free is true`. El driver genérico `sitemap_jsonld` permite incorporar fuentes estándar con una entrada YAML.
 
-La raíz del CLI admite `cursodex --version` y `cursodex -V`, que imprimen únicamente la versión. Los conectores omiten títulos de prueba conocidos antes de aplicar `--limit`; Aprende.org elimina únicamente los saludos de plantilla iniciales y cierres promocionales finales, sin recortar texto intermedio ni invalidar descripciones vacías. Proveedores estándar respaldados por drivers genéricos, como `sitemap_jsonld`, pueden declararse solo en YAML; los flujos que requieren APIs o transformaciones específicas siguen necesitando un conector dedicado.
+El comando principal es `cdexer`; el binario `cursodex` se conserva como alias de compatibilidad. Ambos aceptan `--version` y `-V`, que informan `cdexer 1.0.0`. Los conectores omiten títulos de prueba conocidos antes de aplicar `--limit`; Aprende.org elimina únicamente los saludos de plantilla iniciales y cierres promocionales finales, sin recortar texto intermedio ni invalidar descripciones vacías. Proveedores estándar respaldados por drivers genéricos, como `sitemap_jsonld`, pueden declararse solo en YAML; los flujos que requieren APIs o transformaciones específicas siguen necesitando un conector dedicado.
 
 ## Inicio rápido
 
@@ -42,32 +42,32 @@ Requisitos: Python 3.11+, [`uv`](https://docs.astral.sh/uv/) y Chromium de Playw
 ### Windows PowerShell
 
 ```powershell
-git clone https://github.com/eddiebardad/cursos.git
-Set-Location cursos
+git clone https://github.com/eddiebardad/cdexer.git
+Set-Location cdexer
 uv sync --frozen --link-mode=copy
 uv run playwright install chromium
-uv run cursodex run --provider ms_learn --limit 5 --output -
+uv run cdexer run --provider ms_learn --limit 5 --output -
 ```
 
 ### Linux o macOS (Bash)
 
 ```bash
-git clone https://github.com/eddiebardad/cursos.git
-cd cursos
+git clone https://github.com/eddiebardad/cdexer.git
+cd cdexer
 uv sync --frozen --link-mode=copy
 uv run playwright install chromium
-uv run cursodex run --provider ms_learn --limit 5 --output -
+uv run cdexer run --provider ms_learn --limit 5 --output -
 ```
 
 `--output -` infiere JSON-LD. Los registros salen por `stdout`; logs y el evento `run_summary` salen por `stderr`.
 
 ## Opciones del CLI
 
-Ayuda verificada con `uv run cursodex run --help`:
+Ayuda verificada con `uv run cdexer run --help`:
 
 | Opción | Descripción | Valor por defecto |
 |---|---|---|
-| `--version`, `-V` | Muestra `cursodex-extractor 0.9.5` y sale con código `0` | — |
+| `--version`, `-V` | Muestra `cdexer 1.0.0` y sale con código `0` | — |
 | `--url`, `-u` | URL de catálogo o curso; el dominio detecta el proveedor | — |
 | `--provider`, `-p` | Identificador del manifiesto o `all` | — |
 | `--output`, `-o` | Archivo CSV/JSON-LD/JSONL o `-` para `stdout` (JSON-LD por defecto) | `results.csv` |
@@ -83,28 +83,28 @@ Ayuda verificada con `uv run cursodex run --help`:
 | `--cache-dir` | Caché persistente opcional de detalles de Aprende.org | — |
 
 ```bash
-uv run cursodex providers
-uv run cursodex providers --format json
-uv run cursodex run --provider all --skip-waf-sensitive --limit 20 --output -
+uv run cdexer providers
+uv run cdexer providers --format json
+uv run cdexer run --provider all --skip-waf-sensitive --limit 20 --output -
 ```
 
 Ejemplos:
 
 ```bash
 # CSV para revisión o análisis local
-uv run cursodex run -p openlearn --limit 20 --output openlearn.csv --format csv
+uv run cdexer run -p openlearn --limit 20 --output openlearn.csv --format csv
 
 # Ficha individual detectada por dominio
-uv run cursodex run --url "https://www.open.edu/openlearn/..." --output curso.jsonld
+uv run cdexer run --url "https://www.open.edu/openlearn/..." --output curso.jsonld
 
 # Microsoft Learn: incluir módulos (desactivados por defecto)
-uv run cursodex run -p ms_learn --enable-modules --limit 10 --output -
+uv run cdexer run -p ms_learn --enable-modules --limit 10 --output -
 
 # Catálogo completo en JSONL comprimido, con footer SHA-256 verificable
-uv run cursodex run -p openlearn --limit 0 --output openlearn.jsonl.gz
+uv run cdexer run -p openlearn --limit 0 --output openlearn.jsonl.gz
 
 # Reanudar una ejecución interrumpida y cosechar cambios desde una fecha
-uv run cursodex run -p openlearn --limit 0 --format jsonl --output openlearn.jsonl.gz --resume --since 2025-01-01
+uv run cdexer run -p openlearn --limit 0 --format jsonl --output openlearn.jsonl.gz --resume --since 2025-01-01
 ```
 
 ## Formatos y códigos de salida
@@ -118,7 +118,7 @@ uv run cursodex run -p openlearn --limit 0 --format jsonl --output openlearn.jso
 
 ## Taxonomía Cursodex
 
-El vocabulario de [mappings/vocab_map.yml](mappings/vocab_map.yml) contiene **17 etiquetas canónicas** basadas en UNESCO CINE-F 2013 y complementadas por DigComp 2.2, DigCompEdu, EntreComp, LifeComp y GreenComp. La versión 0.9.5 conserva las categorías y los contratos de exportación; JSONL incorpora un indicador retrocompatible de catálogo completo y protege los destinos ante lotes vacíos o truncados.
+El vocabulario de [mappings/vocab_map.yml](mappings/vocab_map.yml) contiene **17 etiquetas canónicas** basadas en UNESCO CINE-F 2013 y complementadas por DigComp 2.2, DigCompEdu, EntreComp, LifeComp y GreenComp. La versión 1.0.0 conserva las categorías y los contratos de exportación; JSONL incorpora un indicador retrocompatible de catálogo completo y protege los destinos ante lotes vacíos o truncados.
 
 | # | Código CINE-F | Categoría |
 |---:|---|---|
@@ -185,7 +185,7 @@ legacy/
 
 ## Desarrollo y verificación
 
-La suite actual contiene **517+ casos parametrizados** y usa respuestas simuladas; la verificación de release no debe hacer solicitudes reales a proveedores.
+La suite actual contiene **530 casos** y usa respuestas simuladas; la verificación de release no debe hacer solicitudes reales a proveedores.
 
 ```bash
 uv run pytest -v

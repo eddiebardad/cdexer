@@ -1,8 +1,10 @@
 # Guía de usuario y operación
 
-Guía práctica para ejecutar Cursodex Extractor v0.9.5 como programa CLI independiente en Python. Extrae, normaliza y clasifica metadatos de cursos abiertos; no descarga ni aloja el contenido del curso.
+Guía práctica para ejecutar cdexer 1.0.0 como programa CLI independiente en Python. Extrae, normaliza y clasifica metadatos de cursos abiertos; no descarga ni aloja el contenido del curso.
 
 El CLI no requiere servidor, base de datos externa, n8n, Omeka S ni DexGrid. Para extraer datos sí necesita acceso de red a los catálogos de los proveedores seleccionados.
+
+El comando principal es `cdexer`; el ejecutable `cursodex` se mantiene como alias de compatibilidad y ambos muestran `cdexer 1.0.0`.
 
 ## 1. Instalación desde cero
 
@@ -16,13 +18,13 @@ El CLI no requiere servidor, base de datos externa, n8n, Omeka S ni DexGrid. Par
 ### Windows PowerShell
 
 ```powershell
-git clone https://github.com/eddiebardad/cursos.git
-Set-Location cursos
+git clone https://github.com/eddiebardad/cdexer.git
+Set-Location cdexer
 uv sync --frozen --link-mode=copy
 uv run playwright install chromium
-uv run cursodex --help
-uv run cursodex run --help
-uv run cursodex --version
+uv run cdexer --help
+uv run cdexer run --help
+uv run cdexer --version
 $env:PYTHONDONTWRITEBYTECODE = '1'
 uv run --offline --no-sync pytest -v -p no:cacheprovider
 ```
@@ -30,13 +32,13 @@ uv run --offline --no-sync pytest -v -p no:cacheprovider
 ### Linux o macOS (Bash)
 
 ```bash
-git clone https://github.com/eddiebardad/cursos.git
-cd cursos
+git clone https://github.com/eddiebardad/cdexer.git
+cd cdexer
 uv sync --frozen --link-mode=copy
 uv run playwright install chromium
-uv run cursodex --help
-uv run cursodex run --help
-uv run cursodex -V
+uv run cdexer --help
+uv run cdexer run --help
+uv run cdexer -V
 export PYTHONDONTWRITEBYTECODE=1
 uv run --offline --no-sync pytest -v -p no:cacheprovider
 ```
@@ -52,7 +54,6 @@ Las variables opcionales se leen en [config.py](../config.py) al iniciar el proc
 | `USER_AGENT` | `CursodexBot/1.0 (+https://cursodex.com; academic research index)` | Identifica el tráfico del extractor; mantén una identidad clara y descriptiva. |
 | `HTTP_TIMEOUT` | `30.0` segundos | Timeout de las solicitudes HTTP. |
 | `COURTESY_DELAY` | `1.0` segundo | Pausa mínima entre solicitudes del cliente HTTP. |
-| `MAX_RESULTS` | `0` | Variable declarada en la configuración, pero no conectada al CLI; usa `--limit` para limitar una ejecución. |
 | `LOG_LEVEL` | `INFO` | Nivel de logging enviado a `stderr`. |
 
 Ejemplo temporal en PowerShell:
@@ -60,14 +61,14 @@ Ejemplo temporal en PowerShell:
 ```powershell
 $env:COURTESY_DELAY = "1.0"
 $env:HTTP_TIMEOUT = "30"
-uv run cursodex run -p openlearn --limit 5 --output -
+uv run cdexer run -p openlearn --limit 5 --output -
 ```
 
 Ejemplo temporal en Bash:
 
 ```bash
 COURTESY_DELAY=1.0 HTTP_TIMEOUT=30 \
-  uv run cursodex run -p openlearn --limit 5 --output -
+  uv run cdexer run -p openlearn --limit 5 --output -
 ```
 
 ## 2. Recetario práctico
@@ -75,22 +76,22 @@ COURTESY_DELAY=1.0 HTTP_TIMEOUT=30 \
 Los proveedores activos y sus estrategias se mantienen en [`mappings/providers.yml`](../mappings/providers.yml). Consulta el inventario desde el CLI:
 
 ```bash
-uv run cursodex providers
-uv run cursodex providers --format json
+uv run cdexer providers
+uv run cdexer providers --format json
 ```
 
 El manifiesto también define `default_access_type` y `access_type_mode`. En modo `fixed`, cada curso gratuito hereda el tipo por defecto del proveedor; los cursos de pago siguen descartándose antes de aplicar el límite. En modo `detect`, el conector conserva la credencial que encuentre en metadatos o HTML y aplica el valor por defecto únicamente cuando no hay señal explícita. Los cuatro proveedores actuales usan `Gratis con certificado` en modo `fixed`. El quality gate acepta los tres tipos de acceso siempre que `is_accessible_for_free` sea `true`.
 
-Para recorrer todas las fuentes en el orden declarado, usa `--provider all`. Si el worker de origen es sensible a bloqueos, `--skip-waf-sensitive` omite los proveedores marcados para WAF, actualmente OpenLearn. Un fallo técnico agotadas las estrategias termina con código `1`; si todas terminan limpiamente sin cursos, el código sigue siendo `2`.
+Para recorrer todas las fuentes en el orden declarado, usa `--provider all`. Si el entorno de ejecución es sensible a bloqueos, `--skip-waf-sensitive` omite los proveedores marcados para WAF, actualmente OpenLearn. Un fallo técnico agotadas las estrategias termina con código `1`; si todas terminan limpiamente sin cursos, el código sigue siendo `2`.
 
 ### Prueba rápida por proveedor
 
 ```bash
-uv run cursodex run -p ms_learn --limit 5 --output -
-uv run cursodex run -p openlearn --limit 5 --output -
-uv run cursodex run -p aprende --limit 5 --output -
-uv run cursodex run -p netacad --limit 5 --output -
-uv run cursodex run --provider all --skip-waf-sensitive --limit 20 --output -
+uv run cdexer run -p ms_learn --limit 5 --output -
+uv run cdexer run -p openlearn --limit 5 --output -
+uv run cdexer run -p aprende --limit 5 --output -
+uv run cdexer run -p netacad --limit 5 --output -
+uv run cdexer run --provider all --skip-waf-sensitive --limit 20 --output -
 ```
 
 Las órdenes imprimen un array JSON-LD por `stdout`; los mensajes y `run_summary` permanecen en `stderr`. Cisco Networking Academy usa Playwright por defecto; no requiere `--render`.
@@ -104,9 +105,9 @@ Las órdenes imprimen un array JSON-LD por `stdout`; los mensajes y `run_summary
 Estos metadatos facilitan consumidores compatibles con Schema.org u Omeka S, pero sirven igualmente para cualquier pipeline de datos, scripts propios o análisis local.
 
 ```bash
-uv run cursodex run -p aprende --limit 100 --output aprende.csv --format csv
-uv run cursodex run -p openlearn --limit 20 --output openlearn.jsonld
-uv run cursodex run -p openlearn --limit 0 --output openlearn.jsonl.gz
+uv run cdexer run -p aprende --limit 100 --output aprende.csv --format csv
+uv run cdexer run -p openlearn --limit 20 --output openlearn.jsonld
+uv run cdexer run -p openlearn --limit 0 --output openlearn.jsonl.gz
 ```
 
 ### JSONL, catálogo completo y reanudación
@@ -115,14 +116,14 @@ JSONL emite un registro JSON por línea y cierra el lote con `_cursodex_batch_eo
 
 ```bash
 # Catálogo completo comprimido
-uv run cursodex run -p openlearn --limit 0 --output openlearn.jsonl.gz
+uv run cdexer run -p openlearn --limit 0 --output openlearn.jsonl.gz
 
 # Filtro incremental por <lastmod> y caché de detalles de Aprende
-uv run cursodex run -p openlearn --limit 0 --format jsonl --output openlearn.jsonl.gz --since 2025-01-01
-uv run cursodex run -p aprende --limit 0 --cache-dir .cache/aprende --output aprende.jsonl
+uv run cdexer run -p openlearn --limit 0 --format jsonl --output openlearn.jsonl.gz --since 2025-01-01
+uv run cdexer run -p aprende --limit 0 --cache-dir .cache/aprende --output aprende.jsonl
 
 # Continuar una extracción interrumpida en el mismo destino
-uv run cursodex run -p openlearn --limit 0 --output openlearn.jsonl.gz --resume
+uv run cdexer run -p openlearn --limit 0 --output openlearn.jsonl.gz --resume
 ```
 
 `--resume` lee y repara la última línea incompleta del staging plano `<output>.resume.jsonl`, omite las URLs ya registradas y publica el destino únicamente después de verificar el lote final. `--since` incluye conservadoramente las entradas que no tengan `<lastmod>` válido. `--cache-dir` almacena detalles de Aprende.org según su ID y la huella de los datos de catálogo.
@@ -131,35 +132,35 @@ uv run cursodex run -p openlearn --limit 0 --output openlearn.jsonl.gz --resume
 
 `--output -` selecciona JSON-LD si no se especifica otro formato. `stdout` se reserva para los datos; `stderr` lleva logs y el resumen estructurado.
 
-El comando raíz `uv run cursodex --version` o `uv run cursodex -V` imprime exactamente `cursodex-extractor 0.9.5` y termina con código `0`, sin logs ni `run_summary`. `uv run cursodex --help` también termina con código `0`.
+El comando raíz `uv run cdexer --version` o `uv run cdexer -V` imprime exactamente `cdexer 1.0.0` y termina con código `0`, sin logs ni `run_summary`. `uv run cdexer --help` también termina con código `0`.
 
 Los conectores descartan títulos exactos de registros de prueba o contenedores de staging antes de consumir `--limit`; no filtran cursos reales que mencionan pruebas de software o activos digitales. Aprende.org retira únicamente las frases de bienvenida al comienzo y las muletillas promocionales al final de las descripciones. El texto intermedio permanece intacto y, si el recorte deja una descripción vacía, el curso se conserva con `description=None`.
 
 **Bash: guardar datos y logs por separado**
 
 ```bash
-uv run cursodex run -p ms_learn --limit 5 --output - \
+uv run cdexer run -p ms_learn --limit 5 --output - \
   > cursos.jsonld 2> ejecucion.log
 ```
 
 **Bash: pasar únicamente JSON al siguiente proceso**
 
 ```bash
-uv run cursodex run -p openlearn --limit 5 --output - 2> ejecucion.log \
+uv run cdexer run -p openlearn --limit 5 --output - 2> ejecucion.log \
   | jq '.[]."schema:name"[0]["@value"]'
 ```
 
 **PowerShell: guardar datos y logs por separado**
 
 ```powershell
-uv run cursodex run -p ms_learn --limit 5 --output cursos.jsonld `
+uv run cdexer run -p ms_learn --limit 5 --output cursos.jsonld `
   2> ejecucion.log
 ```
 
 **PowerShell: validar JSON del canal de datos**
 
 ```powershell
-uv run cursodex run -p openlearn --limit 5 --output - 2> ejecucion.log |
+uv run cdexer run -p openlearn --limit 5 --output - 2> ejecucion.log |
   ConvertFrom-Json
 ```
 
@@ -170,7 +171,7 @@ El array JSON-LD puede ser `[]` si no se obtuvo ningún curso. En ese caso revis
 **Microsoft Learn: añadir módulos**, además de `learningPaths` (que son el comportamiento predeterminado):
 
 ```bash
-uv run cursodex run -p ms_learn --enable-modules --limit 10 --output -
+uv run cdexer run -p ms_learn --enable-modules --limit 10 --output -
 ```
 
 `StrategyRunner` prueba estrategias declaradas en orden; tras un WAF por HTTP solo permite una alternativa configurada con `fallback_on_waf` o `transport: browser`. Si el navegador también recibe un desafío, se detiene para no insistir con el host. `ResponseGuard` distingue fallos de formato upstream y estados HTTP. `BatchQualityGate` requiere título, URL HTTPS de un host permitido, proveedor, acceso gratuito e idioma válido; descripción, categoría, nivel y duración pueden faltar sin invalidar la ficha.
@@ -182,7 +183,7 @@ OpenLearn usa HTTPX primero. Si una respuesta 403 con `cf-mitigated: challenge` 
 **Procesar una ficha individual** pasando la URL concreta del curso. El dominio permite seleccionar el adaptador:
 
 ```bash
-uv run cursodex run --url "https://www.open.edu/openlearn/<area>/<curso>" --output -
+uv run cdexer run --url "https://www.open.edu/openlearn/<area>/<curso>" --output -
 ```
 
 Reemplaza `<area>/<curso>` con la ruta real de la ficha. Para los proveedores con extracción por ficha, el modo individual evita recorrer el catálogo.
@@ -190,7 +191,7 @@ Reemplaza `<area>/<curso>` con la ruta real de la ficha. Para los proveedores co
 **BFS genérico, activado deliberadamente**, para una URL que no tenga proveedor específico:
 
 ```bash
-uv run cursodex run --url "https://example.org/catalog" \
+uv run cdexer run --url "https://example.org/catalog" \
   --enable-bfs --max-pages 20 --limit 10 --output resultados.csv
 ```
 
@@ -290,8 +291,8 @@ Los marcos europeos JRC son complementarios a CINE-F: DigComp 2.2 (competencia d
 
 ## 7. Referencias
 
-- [Repositorio en GitHub](https://github.com/eddiebardad/cursos)
-- [Releases](https://github.com/eddiebardad/cursos/releases)
+- [Repositorio en GitHub](https://github.com/eddiebardad/cdexer)
+- [Releases](https://github.com/eddiebardad/cdexer/releases)
 - [README del proyecto](../README.md)
 - [Arquitectura y contratos semánticos](../ARCHITECTURE.md)
 - [Plan técnico](../PLAN.md)

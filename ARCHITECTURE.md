@@ -1,6 +1,6 @@
-# ARCHITECTURE.md — Cursodex Extractor
+# ARCHITECTURE.md — cdexer
 
-> **Versión:** 0.9.5 · **Matching taxonómico precompilado, JSONL íntegro y conectores endurecidos**
+> **Versión:** 1.0.0 · **cdexer: extracción autónoma, salidas en streaming y conectores endurecidos**
 > Documento de referencia técnica para el CLI autónomo de este repositorio.
 > Cualquier cambio arquitectónico debe reflejarse aquí antes de implementarse.
 
@@ -39,7 +39,7 @@ Este repositorio desarrolla y prueba un programa CLI independiente en Python que
 ## 2. Estructura de Directorios
 
 ```
-cursos/
+cdexer/
 ├── cli.py                   # Punto de entrada único (typer)
 ├── config.py                # Variables de entorno y constantes
 ├── pyproject.toml           # Dependencias y metadatos (gestionado con uv)
@@ -81,8 +81,8 @@ cursos/
 ├── exporters/
 │   ├── base.py              # BaseExporter ABC
 │   ├── jsonl_exporter.py    # Streaming JSON-LD por línea + footer _cursodex_batch_eof
-│   ├── csv_exporter.py      # CSV compatible con Omeka S Bulk Import
-│   ├── jsonld_exporter.py   # JSON-LD compatible con Omeka S REST API v4+
+│   ├── csv_exporter.py      # CSV interoperable
+│   ├── jsonld_exporter.py   # JSON-LD interoperable
 │   └── __init__.py
 │
 ├── utils/
@@ -106,7 +106,7 @@ cursos/
 └── legacy/                  # Scripts obsoletos (en .gitignore — no se publican en Git)
 ```
 
-`core/extractor.py` extrae JSON-LD, Microdata y OpenGraph con extruct; `core/parser.py` aporta el fallback DOM con BeautifulSoup. La suite contiene actualmente **517+ casos parametrizados** distribuidos en los siete módulos de prueba listados arriba.
+`core/extractor.py` extrae JSON-LD, Microdata y OpenGraph con extruct; `core/parser.py` aporta el fallback DOM con BeautifulSoup. La suite contiene actualmente **530 casos** distribuidos en los módulos de prueba listados arriba.
 
 ---
 
@@ -376,7 +376,6 @@ USER_AGENT       = "CursodexBot/1.0 (+https://cursodex.com; academic research in
 HTTP_TIMEOUT     = 30          # segundos
 COURTESY_DELAY   = 1.0         # segundos entre peticiones
 FOLLOW_REDIRECTS = True
-MAX_RESULTS      = 0           # variable declarada; el CLI limita ejecuciones con --limit
 ```
 
 ---
@@ -392,7 +391,7 @@ MAX_RESULTS      = 0           # variable declarada; el CLI limita ejecuciones c
 
 ### 8.1 Manifiesto, drivers y ejecución de estrategias
 
-`mappings/providers.yml` es la fuente de verdad para IDs, nombres canónicos, URLs base, hosts permitidos, idioma predeterminado, tipo de acceso predeterminado y modo de resolución, límites recomendados, requisitos de navegador, sensibilidad WAF y estrategias ordenadas. `core/manifest.py` valida cada entrada con Pydantic v2; el CLI deriva de este manifiesto `cursodex providers`, los nombres admitidos y la ejecución de `--provider all`.
+`mappings/providers.yml` es la fuente de verdad para IDs, nombres canónicos, URLs base, hosts permitidos, idioma predeterminado, tipo de acceso predeterminado y modo de resolución, límites recomendados, requisitos de navegador, sensibilidad WAF y estrategias ordenadas. `core/manifest.py` valida cada entrada con Pydantic v2; el CLI deriva de este manifiesto `cdexer providers`, los nombres admitidos y la ejecución de `--provider all`.
 
 La política declarativa de credenciales tiene dos modos:
 - **`access_type_mode: fixed`:** todos los cursos gratuitos del proveedor heredan `default_access_type`. Cursos de pago (`price > 0` o `isAccessibleForFree: false`) siguen omitiéndose antes de consumir `--limit`.
@@ -406,9 +405,9 @@ Los cuatro proveedores activos declaran `default_access_type: Gratis con certifi
 
 `is_placeholder_course_title()` descarta títulos internos exactos como `Dummy`, `Capacitate Assets` y placeholders de staging. Los adaptadores aplican el filtro antes de contar `--limit`, y `BatchQualityGate` lo conserva como red de seguridad. Las expresiones no coinciden con nombres legítimos como `Unit Testing en Python` o `Gestión de Digital Assets`. Aprende.org limpia solo saludos al inicio y frases promocionales al cierre de la descripción; si solo queda la muletilla, conserva `description=None`.
 
-El CLI raíz ofrece `--version` y `-V`: emite `cursodex-extractor 0.9.5` en `stdout`, termina con código `0` y no genera `run_summary`.
+El comando principal es `cdexer`; `cursodex` se conserva como alias de compatibilidad. Ambos aceptan `--version` y `-V`, que emiten `cdexer 1.0.0` en `stdout`, terminan con código `0` y no generan `run_summary`.
 
-El crawler acepta solo HTTPS, rechaza credenciales, destinos locales o direcciones IP no públicas, valida cada salto de redirección y limita respuestas a 64 MiB. Los sitemaps usan `defusedxml`; gzip se lee con límite descomprimido y los índices tienen límites de profundidad y cantidad. Las fichas duplicadas por `canonical_url` se eliminan antes de exportar; CSV elimina controles y saltos de línea rotos.
+El crawler acepta solo HTTPS, rechaza credenciales, destinos locales o direcciones IP no públicas, valida cada salto de redirección y limita respuestas a 64 MiB y 240 segundos por solicitud. Los reintentos ante `429`/`503` solo respetan `Retry-After` de hasta 15 segundos que quepa en el deadline. Los sitemaps usan `defusedxml`; gzip se lee con límite descomprimido y los índices tienen límites de profundidad, tamaño y un presupuesto global de 50.000 URLs descubiertas. Las fichas duplicadas por `canonical_url` se eliminan antes de exportar; CSV elimina controles y saltos de línea rotos.
 
 En `0.9.4`, el matching de categorías usa un índice tokenizado y patrones de frontera precompilados, conservando el desempate histórico por especificidad y orden. Las colisiones entre categorías se retiran de las apariciones posteriores; el texto del modelo se normaliza a NFC y la ruta canónica colapsa barras repetidas. El clasificador debe mantenerse por debajo de 2.5 segundos para 2.000 llamadas en la prueba de regresión.
 
@@ -417,6 +416,10 @@ En `0.9.4`, el matching de categorías usa un índice tokenizado y patrones de f
 `-f jsonl` escribe cada curso como JSON compacto en una línea UTF-8 terminada en LF. `.jsonl.gz` usa gzip y `.jsonld.gz` comprime JSON-LD; los lotes JSONL finalizan con un único `_cursodex_batch_eof` que incluye versión de esquema, proveedor, UUID de corrida, cantidad, errores de URL, SHA-256 de las líneas de cursos, `enumeration_complete` y `full_catalog`. El último es opcional al leer lotes históricos y solo es verdadero para una enumeración completa sin filtros. `verify_jsonl_batch()` valida el contenido en streaming y rechaza lotes incompletos o alterados. Las salidas a archivo se validan en `<output>.part` y se publican atómicamente; el CLI no sustituye un destino previo por un lote vacío o de enumeración incompleta.
 
 Para JSONL, los drivers y `StrategyRunner.run_streaming()` procesan cursos iterativamente, validan el lote con memoria acotada y aíslan el staging de cada estrategia; un intento fallido no se mezcla con la siguiente estrategia. El curso ya validado se reconstruye desde el staging sin volver a ejecutar el clasificador. `--limit 0` representa el catálogo completo. `--resume` conserva registros completos en `<output>.resume.jsonl`, recorta una última línea incompleta y salta URLs ya procesadas; el control de calidad usa el lote acumulado y cada archivo se lee/trunca una sola vez. `--since` omite entradas de sitemap cuyo `<lastmod>` válido sea anterior a la fecha solicitada, mientras entradas sin fecha válida se incluyen conservadoramente. `--cache-dir` permite reutilizar los detalles de Aprende.org.
+
+### 8.3 Streaming e integridad de archivos
+
+CSV y JSON-LD serializan un registro a la vez. Para las salidas a archivo, los tres exportadores escriben primero en un `.part` del mismo directorio, vacían y sincronizan el archivo y solo entonces lo publican mediante reemplazo atómico; cualquier excepción elimina el temporal y conserva el destino anterior. JSON-LD se emite como un array con un elemento por registro y CSV conserva su encabezado de 27 columnas. JSONL conserva su footer de lote y validación previa a la publicación.
 
 Las fuentes declaradas solo en `mappings/providers.yml` funcionan sin clase Python cuando sus estrategias usan drivers genéricos registrados, como `sitemap_jsonld`. Una fuente que requiere una API específica, navegación propia, transformación particular o lógica de paginación necesita un conector dedicado.
 
@@ -461,7 +464,7 @@ El crawler BFS (`core/crawler.py::crawl_site`) está **desactivado por defecto**
 uv add <paquete>
 uv add --dev <paquete>
 uv sync --frozen --link-mode=copy
-uv run cursodex run --provider ms_learn --limit 5 --output -
+uv run cdexer run --provider ms_learn --limit 5 --output -
 uv run pytest -v
 uv run ruff check .
 ```
@@ -502,7 +505,7 @@ Estos componentes no forman parte de este repositorio ni son necesarios para eje
 
 Un orquestador como n8n puede validar `_cursodex_batch_eof`, comparar `canonical_url` y `urn:cursodex:sha256:<content_hash>`, y consumir JSONL completo. Para Omeka S, el JSON-LD ofrece `property_id: "auto"`, `o:is_public: false` y el espejo `schema:*` ↔ `dcterms:*`; cuando la categoría es `Pendiente_Categoria`, omite `schema:about` y `dcterms:subject` públicos.
 
-En las actualizaciones de ese despliegue, Read-Merge-PUT preserva campos curatoriales: leer el recurso completo, fusionar metadatos sin sobrescribir ediciones manuales y enviar un `PUT` completo. CSV Import / Bulk Import y la curación posterior en DexGrid son opciones externas. Consulta el [plan global por fases](PLAN.md).
+En las actualizaciones de ese despliegue, Read-Merge-PUT preserva campos curatoriales: leer el recurso completo, fusionar metadatos sin sobrescribir ediciones manuales y enviar un `PUT` completo. CSV Import / Bulk Import y la curación posterior en DexGrid son opciones externas. Consulta la [arquitectura de este CLI](ARCHITECTURE.md) y el [plan global por fases](PLAN.md).
 
 ---
 

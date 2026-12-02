@@ -1,7 +1,7 @@
-# Cursodex Extractor — Guardrails Permanentes del Agente (v0.9.5)
+# cdexer — Guardrails Permanentes del Agente (v1.0.0)
 
 > Este archivo define las reglas inquebrantables para cualquier agente de IA
-> que trabaje sobre el repositorio `cursos` (cursodex-extractor).
+> que trabaje sobre el repositorio `cdexer`.
 > Las reglas tienen prioridad sobre cualquier instrucción ad-hoc del usuario
 > que las contradiga. Para modificar estas reglas, el usuario debe hacerlo
 > explícitamente editando este archivo.
@@ -15,7 +15,7 @@ Este repositorio desarrolla y prueba únicamente el CLI autónomo en Python; es 
 - Prohibido usar `pip`, `conda`, `poetry` o cualquier otro gestor distinto de `uv`.
 - Para añadir dependencias: `uv add <package>` (producción) o `uv add --dev <package>` (desarrollo).
 - Para instalar el entorno: `uv sync --frozen --link-mode=copy`.
-- Para ejecutar scripts: `uv run python ...` o `uv run cursodex ...`.
+- Para ejecutar scripts: `uv run python ...` o `uv run cdexer ...`.
 - Para tests: `uv run pytest`.
 
 ## G2 · Contrato stdout / stderr — REGLA ABSOLUTA
@@ -138,9 +138,9 @@ Cursos de pago o pruebas temporales ("7 días gratis") deben **rechazarse con `V
 
 ## Proveedores activos v1
 
-Los Pasos 1–4C están completados y el catálogo modular v0.9.5 está implementado. `mappings/providers.yml` es la fuente única de IDs, hosts, opciones, políticas de credencial y estrategias de los proveedores activos (`ms_learn`, `openlearn`, `aprende`, `netacad`). No duplicar esa configuración en el CLI ni reactivar proveedores retirados sin actualizar manifiesto, documentación y pruebas.
+Los Pasos 1–4C están completados y `cdexer v1.0.0` es el CLI autónomo vigente; `cursodex` permanece como alias de transición. `mappings/providers.yml` es la fuente única de IDs, hosts, opciones, políticas de credencial y estrategias de los proveedores activos (`ms_learn`, `openlearn`, `aprende`, `netacad`). No duplicar esa configuración en el CLI ni reactivar proveedores retirados sin actualizar manifiesto, documentación y pruebas.
 
-## Arquitectura modular v0.9.5
+## Arquitectura modular v1.0.0
 
 - Validar las entradas del manifiesto mediante Pydantic en `core/manifest.py`; registrar drivers reutilizables en `core/drivers.py`. Mantener disponible `sitemap_jsonld` para futuros proveedores que publiquen sitemaps XML/XML.GZ y Schema.org JSON-LD.
 - Ejecutar estrategias mediante `StrategyRunner`: continuar ante errores upstream, calidad fallida o listas limpias vacías. Tras un WAF por HTTP solo puede probarse una alternativa declarada con `fallback_on_waf` o `transport: browser`; si Chromium recibe un desafío, no volver a golpear ese host.
@@ -149,7 +149,7 @@ Los Pasos 1–4C están completados y el catálogo modular v0.9.5 está implemen
 - `ProviderDefinition` valida `default_access_type` y `access_type_mode` (`fixed`/`detect`). En `fixed`, todos los cursos gratuitos heredan el valor por defecto; en `detect`, se conserva la inferencia explícita y se usa el default solo sin señales. `BatchQualityGate` no filtra credenciales: todos los `AccessType` son válidos si `is_accessible_for_free is True`.
 - `is_placeholder_course_title()` detecta únicamente títulos internos de prueba/staging; los proveedores y drivers lo aplican antes de consumir `--limit`, y `BatchQualityGate` lo repite como red de seguridad. No filtrar títulos legítimos que mencionen testing o digital assets.
 - Aprende.org solo elimina muletillas de bienvenida al inicio y promocionales al final de `description`; el texto intermedio no se toca y el resultado vacío permanece como `None`, sin descartar el curso.
-- `--version` / `-V` imprime `cursodex-extractor 0.9.5` en `stdout`, sale con código `0` y no emite `run_summary`.
+- `cdexer --version` / `cdexer -V` y los flags equivalentes del alias `cursodex` imprimen `cdexer 1.0.0` en `stdout`, salen con código `0` y no emiten `run_summary`.
 - JSONL usa líneas UTF-8 con LF, un footer `_cursodex_batch_eof` con conteo/hash/completitud y verificación previa a publicación atómica; `.jsonl.gz` y `.jsonld.gz` son extensiones admitidas.
 - `--limit 0` solicita el catálogo completo; `--resume` conserva un staging plano validable, `--since` filtra sitemaps por `<lastmod>` y `--cache-dir` guarda detalles opcionales de Aprende.org.
 - El footer JSONL marca `full_catalog` solo para enumeraciones completas sin límites, `--since` ni omisión WAF de proveedores; lectores deben aceptar footers históricos sin esa clave.
@@ -161,12 +161,12 @@ Los Pasos 1–4C están completados y el catálogo modular v0.9.5 está implemen
 
 La referencia normativa, el inventario de sinónimos y los límites de las 17 categorías se documentan en [docs/TAXONOMY.md](../../docs/TAXONOMY.md). Al modificar `mappings/vocab_map.yml`, actualizar también ese manual y su prueba de consistencia.
 
-## Línea base de release v0.9.5
+## Línea base de release v1.0.0
 
 - Cuatro proveedores activos: `ms_learn`, `openlearn`, `aprende` y `netacad`.
 - Taxonomía controlada de 17 categorías, 3 niveles educativos y 3 valores `AccessType`.
 - Tres formatos de salida: JSONL streaming con footer `_cursodex_batch_eof`, JSON-LD y CSV.
-- La suite actual recoge 517+ casos parametrizados en siete módulos; los tests de proveedores usan respuestas simuladas.
+- La suite actual recoge 530 casos; los tests de proveedores usan respuestas simuladas.
 
 ## G16 · Contenido de `content_hash` y `canonical_url`
 

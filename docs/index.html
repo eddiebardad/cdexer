@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Referencia técnica de Cursodex Extractor v0.9.5: CLI autónomo en Python para extracción, normalización Schema.org y Dublin Core, y clasificación taxonómica en JSONL, JSON-LD y CSV.">
-  <title>Cursodex Extractor — Documentación Técnica</title>
+  <meta name="description" content="Referencia técnica de cdexer 1.0.0: CLI autónomo en Python para extracción, normalización Schema.org y Dublin Core, y clasificación taxonómica en JSONL, JSON-LD y CSV.">
+  <title>cdexer — Documentación Técnica</title>
   <style>
     :root {
       color-scheme: light dark;
@@ -207,7 +207,7 @@
 <body>
   <div class="layout">
     <aside class="sidebar" aria-label="Navegación de la documentación técnica">
-      <a class="brand" href="#inicio">CURSODEX      <span>Referencia técnica · v0.9.5</span></a>
+      <a class="brand" href="#inicio">CDEXER <span>Referencia técnica · v1.0.0</span></a>
       <nav>
         <a href="#arquitectura">Arquitectura</a>
         <a href="#proveedores">Proveedores</a>
@@ -224,21 +224,21 @@
 
     <main>
       <header class="hero" id="inicio">
-        <div class="eyebrow">Versión 0.9.5 · 517 tests offline</div>
-        <h1>Cursodex Extractor — Documentación Técnica</h1>
+        <div class="eyebrow">Versión 1.0.0 · 530 tests offline</div>
+        <h1>cdexer — Documentación Técnica</h1>
         <p class="lead">
           Programa CLI independiente en Python para extraer, normalizar con Pydantic v2
           y clasificar metadatos de cursos abiertos. Emite JSONL, JSON-LD o CSV; no requiere
           servidor, base de datos externa, n8n, Omeka S ni DexGrid para instalarse o usarse.
         </p>
-        <p class="small">La extracción consulta las fuentes seleccionadas; el CLI no aloja los cursos ni el contenido educativo.</p>
+        <p class="small">La extracción consulta las fuentes seleccionadas; el CLI no aloja los cursos ni el contenido educativo. El comando `cursodex` se mantiene como alias de compatibilidad.</p>
         <span class="pill">Python CLI</span>
         <span class="pill">JSONL</span>
         <span class="pill">JSON-LD</span>
         <span class="pill">CSV</span>
         <span class="pill">Schema.org</span>
         <span class="pill">Dublin Core</span>
-        <p><a href="https://github.com/eddiebardad/cursos">Repositorio GitHub</a> · <a href="https://github.com/eddiebardad/cursos/releases">Releases</a></p>
+        <p><a href="https://github.com/eddiebardad/cdexer">Repositorio GitHub</a> · <a href="https://github.com/eddiebardad/cdexer/releases">Releases</a></p>
       </header>
 
       <section id="arquitectura">
@@ -246,7 +246,7 @@
         <p>La herramienta se ejecuta localmente como proceso CLI. No requiere servidor, base de datos externa ni componentes de ingesta; los metadatos emitidos pueden usarse en cualquier consumidor compatible.</p>
         <figure class="diagram">
           <svg viewBox="0 0 1000 360" role="img" aria-labelledby="arch-title arch-desc">
-            <title id="arch-title">Arquitectura interna de Cursodex Extractor</title>
+            <title id="arch-title">Arquitectura interna de cdexer</title>
             <desc id="arch-desc">Fuentes de datos pasan por StrategyRunner, extracción semántica, modelo Pydantic y taxonomía, y finalmente los exportadores JSONL, JSON-LD o CSV.</desc>
             <defs>
               <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="var(--brand)"/></marker>
@@ -349,7 +349,7 @@
           </svg>
           <figcaption>Con <code>--output -</code> se selecciona JSON-LD si no se indicó otro formato.</figcaption>
         </figure>
-        <pre><code>uv run cursodex run -p openlearn --limit 5 --output - \
+        <pre><code>uv run cdexer run -p openlearn --limit 5 --output - \
   &gt; cursos.jsonld 2&gt; ejecucion.log</code></pre>
         <div class="table-wrap">
           <table>
@@ -405,47 +405,47 @@
         <p>Los paneles se pueden desplegar para copiar la receta. Los comandos de muestra usan los nombres canónicos de proveedor y el ejecutable instalado por uv.</p>
         <details open>
           <summary>Instalación reproducible · PowerShell</summary>
-          <pre><code>git clone https://github.com/eddiebardad/cursos.git
-Set-Location cursos
+          <pre><code>git clone https://github.com/eddiebardad/cdexer.git
+Set-Location cdexer
 uv sync --frozen --link-mode=copy
 uv run playwright install chromium</code></pre>
         </details>
         <details>
           <summary>Instalación reproducible · Bash</summary>
-          <pre><code>git clone https://github.com/eddiebardad/cursos.git
-cd cursos
+          <pre><code>git clone https://github.com/eddiebardad/cdexer.git
+cd cdexer
 uv sync --frozen --link-mode=copy
 uv run playwright install chromium</code></pre>
         </details>
         <details>
           <summary>Prueba rápida de cada proveedor</summary>
-          <pre><code>uv run cursodex run -p ms_learn --limit 5 --output -
-uv run cursodex run -p openlearn --limit 5 --output -
-uv run cursodex run -p aprende --limit 5 --output -
-uv run cursodex run -p netacad --limit 5 --output -</code></pre>
+          <pre><code>uv run cdexer run -p ms_learn --limit 5 --output -
+uv run cdexer run -p openlearn --limit 5 --output -
+uv run cdexer run -p aprende --limit 5 --output -
+uv run cdexer run -p netacad --limit 5 --output -</code></pre>
         </details>
         <details>
           <summary>Inventario y ejecución conjunta</summary>
-          <pre><code>uv run cursodex providers
-uv run cursodex providers --format json
-uv run cursodex run --provider all --skip-waf-sensitive --limit 20 --output -</code></pre>
+          <pre><code>uv run cdexer providers
+uv run cdexer providers --format json
+uv run cdexer run --provider all --skip-waf-sensitive --limit 20 --output -</code></pre>
           <p>La lista procede del manifiesto. El filtro omite proveedores marcados como sensibles a WAF, actualmente OpenLearn.</p>
         </details>
         <details>
           <summary>Guardar JSONL, CSV o JSON-LD</summary>
-          <pre><code>uv run cursodex run -p aprende --limit 100 --output cursos.csv --format csv
-uv run cursodex run -p openlearn --limit 20 --output cursos.jsonld</code></pre>
+          <pre><code>uv run cdexer run -p aprende --limit 100 --output cursos.csv --format csv
+uv run cdexer run -p openlearn --limit 20 --output cursos.jsonld</code></pre>
           <p>El CSV usa UTF-8 sin BOM y `;` para listas multivalor. JSONL incluye un footer verificable; los formatos pueden guardarse o redirigirse a `stdout`.</p>
         </details>
         <details>
           <summary>Microsoft Learn: añadir módulos</summary>
-          <pre><code>uv run cursodex run -p ms_learn --enable-modules --limit 10 --output -</code></pre>
+          <pre><code>uv run cdexer run -p ms_learn --enable-modules --limit 10 --output -</code></pre>
           <p>Por defecto Microsoft Learn extrae learning paths; activa módulos solo si necesitas ese nivel de granularidad.</p>
         </details>
         <details>
           <summary>URL individual y BFS genérico controlado</summary>
-          <pre><code>uv run cursodex run --url "https://www.open.edu/openlearn/&lt;area&gt;/&lt;curso&gt;" --output -
-uv run cursodex run --url "https://example.org/catalog" --enable-bfs --max-pages 20 --limit 10</code></pre>
+          <pre><code>uv run cdexer run --url "https://www.open.edu/openlearn/&lt;area&gt;/&lt;curso&gt;" --output -
+uv run cdexer run --url "https://example.org/catalog" --enable-bfs --max-pages 20 --limit 10</code></pre>
           <p>Usa la URL real de la ficha. BFS está desactivado por defecto y solo se activa explícitamente para sitios sin adaptador.</p>
         </details>
         <div class="table-wrap">
@@ -453,7 +453,7 @@ uv run cursodex run --url "https://example.org/catalog" --enable-bfs --max-pages
             <thead><tr><th>Opción</th><th>Propósito</th></tr></thead>
             <tbody>
               <tr><td><code>--url, -u</code></td><td>URL de catálogo o curso; el dominio detecta el proveedor.</td></tr>
-              <tr><td><code>--version, -V</code></td><td>Muestra <code>cursodex-extractor 0.9.5</code> y sale limpiamente.</td></tr>
+              <tr><td><code>--version, -V</code></td><td>Muestra <code>cdexer 1.0.0</code> y sale limpiamente.</td></tr>
               <tr><td><code>--provider, -p</code></td><td>Un ID del manifiesto o <code>all</code>.</td></tr>
               <tr><td><code>--output, -o</code></td><td>Archivo de destino o <code>-</code> para stdout (JSON-LD por defecto).</td></tr>
               <tr><td><code>--format, -f</code></td><td><code>csv</code>, <code>jsonld</code> o <code>jsonl</code>; si se omite, se infiere por extensión y <code>-</code> usa JSON-LD.</td></tr>
@@ -602,13 +602,13 @@ uv run cursodex run --url "https://example.org/catalog" --enable-bfs --max-pages
         <h2>10. Caso de uso en producción (<code>cursodex.com</code>) — externo a este repositorio</h2>
         <p>n8n, Omeka S y DexGrid no forman parte de este repositorio ni son necesarios para instalar o ejecutar el CLI. Esta sección describe un posible despliegue consumidor de sus salidas.</p>
         <p>En ese despliegue, n8n puede validar el footer <code>_cursodex_batch_eof</code> y comparar <code>canonical_url</code> con <code>urn:cursodex:sha256:&lt;content_hash&gt;</code> para una ingesta incremental. El JSON-LD aporta <code>property_id: "auto"</code>, <code>o:is_public: false</code>, el espejo <code>schema:*</code> ↔ <code>dcterms:*</code> y omite <code>Pendiente_Categoria</code> de <code>schema:about</code> y <code>dcterms:subject</code> públicos.</p>
-        <p>Las actualizaciones en Omeka S pueden usar Read-Merge-PUT para preservar ediciones curatoriales. CSV Import / Bulk Import y la curación posterior en DexGrid son opciones externas. Para la arquitectura completa por fases, consulta <a href="https://github.com/eddiebardad/cursos/blob/main/ARCHITECTURE.md">ARCHITECTURE.md</a> y <a href="https://github.com/eddiebardad/cursos/blob/main/PLAN.md">PLAN.md</a>.</p>
+        <p>Las actualizaciones en Omeka S pueden usar Read-Merge-PUT para preservar ediciones curatoriales. CSV Import / Bulk Import y la curación posterior en DexGrid son opciones externas. Para la arquitectura completa por fases, consulta <a href="https://github.com/eddiebardad/cdexer/blob/main/ARCHITECTURE.md">ARCHITECTURE.md</a> y <a href="https://github.com/eddiebardad/cdexer/blob/main/PLAN.md">PLAN.md</a>.</p>
       </section>
 
       <footer>
-        <p>Referencia técnica autocontenida de Cursodex Extractor v0.9.5. No necesita JavaScript ni recursos externos para navegar, imprimir o guardarse como PDF.</p>
-        <p><a href="https://github.com/eddiebardad/cursos">Repositorio GitHub</a> · <a href="https://github.com/eddiebardad/cursos/releases">Releases</a></p>
-        <p><a href="https://github.com/eddiebardad/cursos/blob/main/README.md">README.md</a> · <a href="https://github.com/eddiebardad/cursos/blob/main/docs/USER_GUIDE.md">USER_GUIDE.md</a> · <a href="https://github.com/eddiebardad/cursos/blob/main/ARCHITECTURE.md">ARCHITECTURE.md</a> · <a href="https://github.com/eddiebardad/cursos/blob/main/docs/TAXONOMY.md">TAXONOMY.md</a> · <a href="https://github.com/eddiebardad/cursos/blob/main/PLAN.md">PLAN.md</a></p>
+        <p>Referencia técnica autocontenida de cdexer 1.0.0. No necesita JavaScript ni recursos externos para navegar, imprimir o guardarse como PDF.</p>
+        <p><a href="https://github.com/eddiebardad/cdexer">Repositorio GitHub</a> · <a href="https://github.com/eddiebardad/cdexer/releases">Releases</a></p>
+        <p><a href="https://github.com/eddiebardad/cdexer/blob/main/README.md">README.md</a> · <a href="https://github.com/eddiebardad/cdexer/blob/main/docs/USER_GUIDE.md">USER_GUIDE.md</a> · <a href="https://github.com/eddiebardad/cdexer/blob/main/ARCHITECTURE.md">ARCHITECTURE.md</a> · <a href="https://github.com/eddiebardad/cdexer/blob/main/docs/TAXONOMY.md">TAXONOMY.md</a> · <a href="https://github.com/eddiebardad/cdexer/blob/main/PLAN.md">PLAN.md</a></p>
       </footer>
     </main>
   </div>

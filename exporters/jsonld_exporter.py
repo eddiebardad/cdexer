@@ -10,10 +10,9 @@ import gzip
 import json
 import sys
 from collections.abc import Iterable
-from pathlib import Path
 from typing import Any
 
-from exporters.base import BaseExporter, deduplicate_courses
+from exporters.base import BaseExporter, atomic_output_path
 from schemas.models import Course
 from utils.logger import get_logger
 
@@ -153,24 +152,40 @@ def course_to_omeka_jsonld(course: Course) -> dict[str, Any]:
 
 class JSONLDExporter(BaseExporter):
     def export(self, courses: Iterable[Course], destination: str) -> None:
-        course_list = deduplicate_courses(courses)
-        items = [course_to_omeka_jsonld(c) for c in course_list]
-
         if destination == "-":
-            # Asegurar codificación UTF-8 en stdout (Windows y Unix)
             if hasattr(sys.stdout, "reconfigure"):
-                sys.stdout.reconfigure(encoding="utf-8")
-
-            if not items:
-                sys.stdout.write("[]\n")
-            else:
-                sys.stdout.write(json.dumps(items, ensure_ascii=False, indent=2) + "\n")
+                sys.stdout.reconfigure(encoding="utf-8", newline="\n")
+            self._write_array(courses, sys.stdout)
             sys.stdout.flush()
-            logger.info(f"Emitidos {len(items)} cursos en formato JSON-LD a stdout.")
+            logger.info("Emitidos %s cursos en formato JSON-LD a stdout.", self.record_count)
         else:
-            output = Path(destination)
-            opener = gzip.open if output.name.casefold().endswith(".gz") else open
-            with opener(output, mode="wt", encoding="utf-8", newline="\n") as f:
-                json.dump(items, f, ensure_ascii=False, indent=2)
-                f.write("\n")
-            logger.info(f"Exportados {len(items)} cursos a {destination} en formato JSON-LD.")
+            with atomic_output_path(
+                destination,
+                lambda: self.record_count > 0 and self.enumeration_is_complete(),
+            ) as part:
+                if part.name.casefold().endswith(".gz"):
+                    with gzip.open(part, mode="wt", encoding="utf-8", newline="\n") as stream:
+                        self._write_array(courses, stream)
+                else:
+                    with part.open(mode="w", encoding="utf-8", newline="\n") as stream:
+                        self._write_array(courses, stream)
+            logger.info(
+                "Exportados %s cursos a %s en formato JSON-LD.",
+                self.record_count,
+                destination,
+            )
+
+    def _write_array(self, courses: Iterable[Course], stream: Any) -> None:
+        first = True
+        stream.write("[")
+        for course in self.iter_unique_courses(courses):
+            stream.write("\n" if first else ",\n")
+            item = json.dumps(
+                course_to_omeka_jsonld(course),
+                ensure_ascii=False,
+                indent=2,
+            )
+            stream.write("  ")
+            stream.write(item.replace("\n", "\n  "))
+            first = False
+        stream.write("\n]\n" if not first else "]\n")

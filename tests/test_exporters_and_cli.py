@@ -8,6 +8,7 @@ Suite exhaustiva de pruebas para:
 ==============================================================================
 """
 
+import errno
 import gzip
 import io
 import json
@@ -17,6 +18,7 @@ import sys
 import tracemalloc
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from typer.testing import CliRunner
@@ -270,6 +272,84 @@ def test_jsonld_exporter_empty_stdout(monkeypatch):
 
     output = fake_stdout.getvalue()
     assert output == "[]\n"
+
+
+@pytest.mark.parametrize(
+    ("exporter_type", "visible_record"),
+    [
+        (JSONLDExporter, "Programación en Python Avanzado"),
+        (CSVExporter, "Programación en Python Avanzado"),
+    ],
+)
+def test_tabular_and_jsonld_stdout_are_written_before_input_is_exhausted(
+    monkeypatch: pytest.MonkeyPatch,
+    exporter_type: type[JSONLDExporter] | type[CSVExporter],
+    visible_record: str,
+) -> None:
+    stdout = io.StringIO()
+    monkeypatch.setattr("sys.stdout", stdout)
+    courses = _create_sample_courses()
+
+    def source():
+        yield courses[0]
+        assert visible_record in stdout.getvalue()
+        yield courses[1]
+
+    exporter_type().export(source(), "-")
+
+
+@pytest.mark.parametrize(
+    ("exporter_type", "suffix"),
+    [
+        (CSVExporter, ".csv"),
+        (JSONLDExporter, ".jsonld"),
+        (JSONLExporter, ".jsonl"),
+    ],
+)
+def test_export_write_failure_preserves_existing_destination_and_cleans_part(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    exporter_type: type[CSVExporter] | type[JSONLDExporter] | type[JSONLExporter],
+    suffix: str,
+) -> None:
+    destination = tmp_path / f"existing{suffix}"
+    destination.write_bytes(b"previous output")
+    original_open = Path.open
+
+    class FailingWriter:
+        def __init__(self, stream: Any) -> None:
+            self.stream = stream
+
+        def __enter__(self) -> "FailingWriter":
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            self.stream.close()
+
+        def write(self, _: object) -> None:
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self.stream, name)
+
+    def fail_part_open(
+        path: Path,
+        mode: str = "r",
+        *args: Any,
+        **kwargs: Any,
+    ) -> Any:
+        stream = original_open(path, mode, *args, **kwargs)
+        if path.name.endswith(".part") and mode.startswith("w"):
+            return FailingWriter(stream)
+        return stream
+
+    monkeypatch.setattr(Path, "open", fail_part_open)
+
+    with pytest.raises(OSError, match="No space left"):
+        exporter_type().export(_create_sample_courses(), str(destination))
+
+    assert destination.read_bytes() == b"previous output"
+    assert not Path(f"{destination}.part").exists()
 
 
 # ==============================================================================
@@ -625,7 +705,7 @@ def test_cli_subprocess_help():
         encoding="utf-8",
     )
     assert res.returncode == 0
-    assert "Cursodex" in res.stdout
+    assert "cdexer" in res.stdout
     assert res.stderr == ""
 
 
@@ -638,33 +718,34 @@ def test_cli_subprocess_version_is_clean(version_flag: str) -> None:
         encoding="utf-8",
     )
     assert res.returncode == 0
-    assert res.stdout == "cursodex-extractor 0.9.5\n"
+    assert res.stdout == "cdexer 1.0.0\n"
     assert res.stderr == ""
     assert "run_summary" not in res.stderr
 
 
 def test_installed_console_script_help_commands_and_no_arguments() -> None:
-    console_script = Path(sys.executable).with_name(
-        "cursodex.exe" if os.name == "nt" else "cursodex"
-    )
-    assert console_script.is_file()
+    executable_suffix = ".exe" if os.name == "nt" else ""
+    cdexer_script = Path(sys.executable).with_name(f"cdexer{executable_suffix}")
+    cursodex_script = Path(sys.executable).with_name(f"cursodex{executable_suffix}")
+    assert cdexer_script.is_file()
+    assert cursodex_script.is_file()
 
     top_level_help = subprocess.run(
-        [str(console_script), "--help"],
+        [str(cdexer_script), "--help"],
         capture_output=True,
         text=True,
         encoding="utf-8",
         check=False,
     )
     run_help = subprocess.run(
-        [str(console_script), "run", "--help"],
+        [str(cdexer_script), "run", "--help"],
         capture_output=True,
         text=True,
         encoding="utf-8",
         check=False,
     )
     no_arguments = subprocess.run(
-        [str(console_script)],
+        [str(cdexer_script)],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -672,22 +753,22 @@ def test_installed_console_script_help_commands_and_no_arguments() -> None:
     )
     versions = [
         subprocess.run(
-            [str(console_script), flag],
+            [str(script), "--version"],
             capture_output=True,
             text=True,
             encoding="utf-8",
             check=False,
         )
-        for flag in ("--version", "-V")
+        for script in (cdexer_script, cursodex_script)
     ]
 
     assert top_level_help.returncode == 0
-    assert "Cursodex" in top_level_help.stdout
+    assert "cdexer" in top_level_help.stdout
     assert "extracción" in top_level_help.stdout
     assert top_level_help.stderr == ""
     for version in versions:
         assert version.returncode == 0
-        assert version.stdout == "cursodex-extractor 0.9.5\n"
+        assert version.stdout == "cdexer 1.0.0\n"
         assert version.stderr == ""
     assert run_help.returncode == 0
     assert "run" in run_help.stdout

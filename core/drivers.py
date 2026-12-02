@@ -28,6 +28,7 @@ from schemas.models import Course
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
+MAX_SITEMAP_URLS = 50_000
 
 Driver = Callable[
     [Any, str, ProviderDefinition, dict[str, Any], int, bool],
@@ -241,6 +242,7 @@ class SitemapJsonLdDriver:
         self.since = _parse_since(since)
         self.skip_urls = skip_urls or set()
         self._seen_sitemaps: set[str] = set()
+        self._discovered_course_urls: set[str] = set()
         self.url_error_count = 0
         self.enumeration_complete = True
 
@@ -367,6 +369,9 @@ class SitemapJsonLdDriver:
         if root_name == "sitemapindex":
             nested_urls: list[str] = []
             for child_sitemap in locations:
+                if len(self._discovered_course_urls) >= MAX_SITEMAP_URLS:
+                    self.enumeration_complete = False
+                    break
                 if not self._allowed_sitemap_url(child_sitemap):
                     logger.warning(
                         "sitemap_jsonld skipped untrusted nested sitemap: %s",
@@ -407,10 +412,16 @@ class SitemapJsonLdDriver:
                     and self._allowed_course_url(location)
                     and (pattern is None or pattern.search(location))
                     and not self._lastmod_is_old(lastmod)
+                    and location not in self._discovered_course_urls
                 ):
+                    if len(self._discovered_course_urls) >= MAX_SITEMAP_URLS:
+                        self.enumeration_complete = False
+                        break
+                    self._discovered_course_urls.add(location)
                     result.append(location)
-                if len(result) >= 50_000:
-                    break
+                    if len(self._discovered_course_urls) >= MAX_SITEMAP_URLS:
+                        self.enumeration_complete = False
+                        break
         return result
 
     def _lastmod_is_old(self, value: str | None) -> bool:

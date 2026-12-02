@@ -121,6 +121,7 @@ class JSONLExporter(BaseExporter):
         resume_path: Path | None = None,
         full_catalog: bool = False,
     ) -> None:
+        super().__init__()
         self.provider = provider
         self.url_error_count = url_error_count
         self.enumeration_complete = enumeration_complete
@@ -157,13 +158,24 @@ class JSONLExporter(BaseExporter):
                 return
             verify_jsonl_batch(part)
             os.replace(part, output)
-        except Exception:
-            if self.publish_guard and not self._enumeration_complete():
-                part.unlink(missing_ok=True)
+        except BaseException:
+            _cleanup_part(part)
             raise
         logger.info("Exported JSONL batch to %s", output)
 
     def _export_resumed(
+        self,
+        courses: Iterable[Course],
+        output: Path,
+        part: Path,
+    ) -> None:
+        try:
+            self._write_resumed(courses, output, part)
+        except BaseException:
+            _cleanup_part(part)
+            raise
+
+    def _write_resumed(
         self,
         courses: Iterable[Course],
         output: Path,
@@ -304,3 +316,10 @@ def _write_bytes(stream: Any, value: bytes) -> None:
         stream.write(value.decode("utf-8"))
     else:
         stream.write(value)
+
+
+def _cleanup_part(part: Path) -> None:
+    try:
+        part.unlink(missing_ok=True)
+    except OSError as cleanup_error:
+        logger.error("Could not remove temporary output %s: %s", part, cleanup_error)

@@ -395,6 +395,7 @@ _PHYSICAL_ADJECTIVE_CONTEXTS = (
     "salud fisica",
     "carga fisica",
 )
+MAX_COURSE_TITLE_LENGTH = 500
 
 
 def _has_physical_adjective_context(text: str) -> bool:
@@ -771,7 +772,10 @@ class Course(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     # Identidad y URLs
-    name: str = Field(description="Nombre oficial del curso")
+    name: str = Field(
+        max_length=MAX_COURSE_TITLE_LENGTH,
+        description="Nombre oficial del curso",
+    )
     url: str = Field(description="URL original capturada del proveedor")
     canonical_url: str = Field(default="", description="URL canónica y normalizada (calculada)")
     content_hash: str = Field(default="", description="Hash SHA-256 de los contenidos descriptivos")

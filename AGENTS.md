@@ -1,6 +1,6 @@
 # Guía de Inicio y Directrices para Agentes de IA (AGENTS.md)
 
-Este repositorio (`cursos` / `cursodex-extractor`) desarrolla y prueba únicamente el **CLI autónomo de extracción, normalización y serialización semántica** del proyecto de máster Cursodex. El CLI es la primera fase del sistema global descrito en [PLAN.md](./PLAN.md); los cambios en modelos, taxonomía o exportadores deben preservar los contratos aguas abajo: `_cursodex_batch_eof`, `urn:cursodex:sha256:...`, `property_id: "auto"` y el espejo `schema:*` ↔ `dcterms:*`.
+Este repositorio (`cdexer`) desarrolla y prueba únicamente el **CLI autónomo de extracción, normalización y serialización semántica** del proyecto de máster Cursodex. El CLI es la primera fase del sistema global descrito en [PLAN.md](./PLAN.md); los cambios en modelos, taxonomía o exportadores deben preservar los contratos aguas abajo: `_cursodex_batch_eof`, `urn:cursodex:sha256:...`, `property_id: "auto"` y el espejo `schema:*` ↔ `dcterms:*`.
 
 El CLI no requiere servidor, base de datos externa, n8n, Omeka S ni DexGrid. Esos sistemas pertenecen a fases de despliegue externas y no deben incorporarse a este repositorio.
 
@@ -12,7 +12,7 @@ Cualquier agente de IA o desarrollador que trabaje en este proyecto en Visual St
 
 El repositorio completó los Pasos 1, 2, 3 y 4A–4C. Los cuatro proveedores v1 activos son `ms_learn`, `openlearn`, `aprende` y `netacad`.
 
-La release actual es `v0.9.5`: exporta JSONL con footer verificable, JSON-LD y CSV; conserva 17 categorías, 3 niveles educativos y 3 tipos de credencial/acceso. La suite contiene 517+ casos parametrizados en siete módulos de prueba.
+La release actual es `v1.0.0` de `cdexer`, con `cursodex` como alias de transición: exporta JSONL con footer verificable, JSON-LD y CSV; conserva 17 categorías, 3 niveles educativos y 3 tipos de credencial/acceso. La suite contiene 530 casos en los módulos de prueba.
 
 Antes de realizar cambios, diagnosticar errores o planificar tareas, consulta en este orden:
 

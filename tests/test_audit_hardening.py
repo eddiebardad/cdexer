@@ -7,6 +7,8 @@ import json
 import re
 import socket
 import sys
+from datetime import UTC, datetime, timedelta
+from email.utils import format_datetime
 from pathlib import Path
 from typing import Any
 
@@ -27,7 +29,7 @@ from core.exceptions import (
 )
 from core.manifest import ProviderDefinition, StrategyDefinition
 from core.parser import parse_course_page
-from core.quality import BatchQualityGate
+from core.quality import BatchQualityGate, is_placeholder_course_title
 from core.strategy import StrategyRunner
 from exporters.csv_exporter import CSVExporter, course_to_csv_row
 from exporters.jsonld_exporter import JSONLDExporter, course_to_omeka_jsonld
@@ -655,6 +657,17 @@ def test_category_adversarial_matrix(title: str, expected: str) -> None:
     assert course.category == expected
 
 
+def test_placeholder_title_handling_is_bounded_for_long_adversarial_input() -> None:
+    title = "dummy" + ("._- " * 250_000)
+
+    assert is_placeholder_course_title(title) is False
+    with pytest.raises(ValueError, match="at most 500 characters"):
+        Course(
+            name="x" * 501,
+            url="https://courses.example/courses/long-title",
+        )
+
+
 def test_taxonomy_lists_exactly_the_17_canonical_categories() -> None:
     taxonomy_path = Path(__file__).resolve().parents[1] / "docs" / "TAXONOMY.md"
     taxonomy = taxonomy_path.read_text(encoding="utf-8")
@@ -721,6 +734,161 @@ def test_sitemap_index_stops_cycles_and_skips_foreign_hosts() -> None:
     assert crawler.byte_requests == [root_url]
 
 
+def test_sitemap_index_enforces_one_global_course_url_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root_url = "https://courses.example/sitemap.xml"
+    first_sitemap = "https://courses.example/first.xml"
+    second_sitemap = "https://courses.example/second.xml"
+    first_urls = [f"https://courses.example/courses/first-{index}" for index in range(3)]
+    second_urls = [f"https://courses.example/courses/second-{index}" for index in range(3)]
+    root = (
+        "<sitemapindex>"
+        f"<sitemap><loc>{first_sitemap}</loc></sitemap>"
+        f"<sitemap><loc>{second_sitemap}</loc></sitemap>"
+        "</sitemapindex>"
+    )
+    payloads = {
+        root_url: root.encode(),
+        first_sitemap: (
+            "<urlset>"
+            + "".join(f"<url><loc>{url}</loc></url>" for url in first_urls)
+            + "</urlset>"
+        ).encode(),
+        second_sitemap: (
+            "<urlset>"
+            + "".join(f"<url><loc>{url}</loc></url>" for url in second_urls)
+            + "</urlset>"
+        ).encode(),
+    }
+    crawler = _FakeCrawler(payloads)
+    driver = SitemapJsonLdDriver(
+        crawler,  # type: ignore[arg-type]
+        _SITEMAP_PROVIDER,
+        {"sitemap_url": root_url},
+    )
+    monkeypatch.setattr("core.drivers.MAX_SITEMAP_URLS", 4)
+
+    urls = driver._sitemap_urls(root_url)
+
+    assert urls == [*first_urls, second_urls[0]]
+    assert driver.enumeration_complete is False
+    assert crawler.byte_requests == [root_url, first_sitemap, second_sitemap]
+
+
+def test_slow_drip_response_is_stopped_at_the_request_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    url = "https://courses.example/slow"
+
+    class FakeResponse:
+        def __init__(self) -> None:
+            self.status_code = 200
+            self.url = httpx.URL(url)
+            self.headers: dict[str, str] = {}
+            self.request = httpx.Request("GET", url)
+
+        @staticmethod
+        def iter_bytes(chunk_size: int):
+            del chunk_size
+            yield b"first"
+            yield b"second"
+
+    class FakeStream:
+        def __enter__(self) -> FakeResponse:
+            return FakeResponse()
+
+        def __exit__(self, *_: object) -> None:
+            pass
+
+    class FakeClient:
+        @staticmethod
+        def stream(*_: Any, **__: Any) -> FakeStream:
+            return FakeStream()
+
+    crawler = Crawler()
+    crawler._wait_for_courtesy_delay = lambda deadline=None: None  # type: ignore[method-assign]
+    crawler._validate_safe_url = lambda *args, **kwargs: None  # type: ignore[method-assign]
+    monkeypatch.setattr("core.crawler.time.monotonic", iter((0.0, 0.0, 1.0, 11.0)).__next__)
+
+    with pytest.raises(NetworkError, match="time budget"):
+        crawler._request_limited(
+            FakeClient(),  # type: ignore[arg-type]
+            url,
+            {},
+            1024,
+            None,
+            False,
+            {},
+            deadline=10.0,
+        )
+
+
+@pytest.mark.parametrize(
+    "retry_after",
+    ["3"],
+)
+def test_retry_after_short_delay_is_respected(
+    monkeypatch: pytest.MonkeyPatch,
+    retry_after: str,
+) -> None:
+    monkeypatch.setattr(config, "COURTESY_DELAY", 0.0)
+    sleeps: list[float] = []
+    monkeypatch.setattr("core.crawler.time.sleep", sleeps.append)
+    url = "https://courses.example/retry-after"
+    with respx.mock:
+        route = respx.get(url).mock(
+            side_effect=[
+                httpx.Response(503, headers={"Retry-After": retry_after}),
+                httpx.Response(200, text="ok"),
+            ]
+        )
+        with Crawler() as crawler:
+            crawler.delay = 0.0
+            assert crawler.get(url, retries=1) == "ok"
+
+    assert route.call_count == 2
+    assert len(sleeps) == 1
+    assert 0 <= sleeps[0] <= 3
+
+
+def test_retry_after_http_date_is_parsed_against_utc(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fixed_now = datetime(2026, 1, 1, tzinfo=UTC)
+
+    class FixedDateTime:
+        @staticmethod
+        def now(tz: Any) -> datetime:
+            assert tz is UTC
+            return fixed_now
+
+    monkeypatch.setattr("core.crawler.datetime", FixedDateTime)
+    value = format_datetime(fixed_now + timedelta(seconds=7), usegmt=True)
+
+    assert Crawler._parse_retry_after(value) == 7.0
+
+
+def test_retry_after_excessive_delay_fails_without_sleeping(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(config, "COURTESY_DELAY", 0.0)
+    sleeps: list[float] = []
+    monkeypatch.setattr("core.crawler.time.sleep", sleeps.append)
+    url = "https://courses.example/retry-after-excessive"
+    with respx.mock:
+        route = respx.get(url).mock(
+            return_value=httpx.Response(429, headers={"Retry-After": "86400"})
+        )
+        with Crawler() as crawler:
+            crawler.delay = 0.0
+            with pytest.raises(HTTPStatusError, match="429"):
+                crawler.get(url, retries=2)
+
+    assert route.call_count == 1
+    assert sleeps == []
+
+
 def test_sitemap_driver_skips_bad_jsonld_and_paid_courses_before_limit() -> None:
     sitemap_url = "https://courses.example/sitemap.xml"
     paid_free_flag_url = "https://courses.example/courses/paid-free-flag"
@@ -773,7 +941,11 @@ def test_cli_preserves_clean_empty_and_success_exit_codes(
     exit_code: int,
     result: list[Course],
 ) -> None:
-    monkeypatch.setattr(StrategyRunner, "run", lambda *args, **kwargs: result)
+    monkeypatch.setattr(
+        StrategyRunner,
+        "run_streaming",
+        lambda *args, **kwargs: iter(result),
+    )
     response = _RUNNER.invoke(
         cli.app,
         ["run", "--provider", "ms_learn", "--output", "-", "--format", "jsonld"],
@@ -792,7 +964,7 @@ def test_cli_maps_quality_gate_failure_to_exit_one(
         del args, kwargs
         raise QualityGateError("invalid batch")
 
-    monkeypatch.setattr(StrategyRunner, "run", fail_quality_gate)
+    monkeypatch.setattr(StrategyRunner, "run_streaming", fail_quality_gate)
     response = _RUNNER.invoke(
         cli.app,
         ["run", "--provider", "ms_learn", "--output", "-", "--format", "jsonld"],
@@ -804,7 +976,11 @@ def test_cli_deduplicates_before_export_and_summary(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     course = _course(url="https://learn.microsoft.com/training/courses/duplicate")
-    monkeypatch.setattr(StrategyRunner, "run", lambda *args, **kwargs: [course, course.model_copy()])
+    monkeypatch.setattr(
+        StrategyRunner,
+        "run_streaming",
+        lambda *args, **kwargs: iter([course, course.model_copy()]),
+    )
     response = _RUNNER.invoke(
         cli.app,
         ["run", "--provider", "ms_learn", "--output", "-", "--format", "jsonld"],

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import gzip
 import json
+from collections.abc import Iterator
 from typing import Any
 
 import httpx
@@ -185,19 +186,22 @@ def test_cli_all_provider_flag_skips_waf_sensitive_sources(
 ) -> None:
     captured: dict[str, Any] = {}
 
-    def fake_scrape_all(
+    def fake_iter_all(
         limit: int,
         enable_modules: bool,
         skip_waf_sensitive: bool,
-    ) -> list[Course]:
+        *args: Any,
+        **kwargs: Any,
+    ) -> Iterator[Course]:
         captured.update(
             limit=limit,
             enable_modules=enable_modules,
             skip_waf_sensitive=skip_waf_sensitive,
         )
-        return []
+        del args, kwargs
+        return iter(())
 
-    monkeypatch.setattr(cli, "_scrape_all_providers", fake_scrape_all)
+    monkeypatch.setattr(cli, "_iter_all_providers", fake_iter_all)
     result = runner.invoke(
         cli.app,
         [
@@ -217,18 +221,7 @@ def test_cli_all_provider_flag_skips_waf_sensitive_sources(
 def test_cli_keeps_exit_two_for_clean_empty_manifest_provider(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def empty_result(
-        self: StrategyRunner,
-        provider_id: str,
-        adapter: object,
-        url: str,
-        *,
-        limit: int = 0,
-        enable_modules: bool = False,
-    ) -> list[Course]:
-        return []
-
-    monkeypatch.setattr(StrategyRunner, "run", empty_result)
+    monkeypatch.setattr(StrategyRunner, "run_streaming", lambda *args, **kwargs: iter(()))
     result = runner.invoke(
         cli.app,
         ["run", "--provider", "aprende", "--output", "-"],

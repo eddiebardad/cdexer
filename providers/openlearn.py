@@ -39,35 +39,88 @@ from .base import ProviderBase
 
 logger = get_logger(__name__)
 
-_BROWSER_FETCH_SCRIPT = """async (url) => {
-  const response = await fetch(url, {credentials: "include"});
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes.length > 64 * 1024 * 1024) {
-    return {status: response.status, headers: {}, finalUrl: response.url, error: "response_too_large"};
-  }
-  const headers = {};
-  for (const name of ["cf-mitigated", "content-type", "location"]) {
-    const value = response.headers.get(name);
-    if (value) headers[name] = value;
-  }
-  if (bytes[0] === 31 && bytes[1] === 139) {
-    let binary = "";
-    for (let offset = 0; offset < bytes.length; offset += 32768) {
-      binary += String.fromCharCode(...bytes.subarray(offset, offset + 32768));
+_BROWSER_FETCH_SCRIPT = """async ({url, timeoutMs, maxBytes}) => {
+  const controller = new AbortController();
+  let reader;
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, {
+      credentials: "include",
+      signal: controller.signal
+    });
+    const headers = {};
+    for (const name of ["cf-mitigated", "content-type", "location"]) {
+      const value = response.headers.get(name);
+      if (value) headers[name] = value;
+    }
+    const contentLength = Number(response.headers.get("content-length"));
+    if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+      controller.abort();
+      return {
+        status: response.status,
+        headers,
+        finalUrl: response.url,
+        error: "response_too_large"
+      };
+    }
+
+    reader = response.body ? response.body.getReader() : null;
+    const chunks = [];
+    let totalBytes = 0;
+    if (reader) {
+      while (true) {
+        const {done, value} = await reader.read();
+        if (done) break;
+        totalBytes += value.byteLength;
+        if (totalBytes > maxBytes) {
+          controller.abort();
+          return {
+            status: response.status,
+            headers,
+            finalUrl: response.url,
+            error: "response_too_large"
+          };
+        }
+        chunks.push(value);
+      }
+    }
+
+    const bytes = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    if (bytes[0] === 31 && bytes[1] === 139) {
+      let binary = "";
+      for (let offset = 0; offset < bytes.length; offset += 32768) {
+        binary += String.fromCharCode(...bytes.subarray(offset, offset + 32768));
+      }
+      return {
+        status: response.status,
+        headers,
+        finalUrl: response.url,
+        body_base64: btoa(binary)
+      };
     }
     return {
       status: response.status,
       headers,
       finalUrl: response.url,
-      body_base64: btoa(binary)
+      body: new TextDecoder("utf-8").decode(bytes)
     };
+  } catch (error) {
+    return {
+      status: 0,
+      headers: {},
+      finalUrl: url,
+      error: controller.signal.aborted ? "timeout" : "request_failed",
+      message: String(error)
+    };
+  } finally {
+    clearTimeout(timeoutId);
+    if (reader) reader.releaseLock();
   }
-  return {
-    status: response.status,
-    headers,
-    finalUrl: response.url,
-    body: new TextDecoder("utf-8").decode(bytes)
-  };
 }"""
 
 
@@ -284,10 +337,18 @@ class OpenLearnProvider(ProviderBase):
             getattr(crawler, "validate_safe_url", Crawler.validate_safe_url),
         )
         validate_safe_url(url, cls.allowed_hosts, reject_login_path=True)
+        timeout_ms = max(1, int(float(getattr(crawler, "timeout", 25.0)) * 1000))
         for attempt in range(2):
             crawler._wait_for_courtesy_delay()
             try:
-                result = page.evaluate(_BROWSER_FETCH_SCRIPT, url)
+                result = page.evaluate(
+                    _BROWSER_FETCH_SCRIPT,
+                    {
+                        "url": url,
+                        "timeoutMs": timeout_ms,
+                        "maxBytes": MAX_RESPONSE_BYTES,
+                    },
+                )
             except PlaywrightError as exc:
                 if attempt == 0:
                     continue
@@ -309,26 +370,44 @@ class OpenLearnProvider(ProviderBase):
                 )
             if result.get("error") == "response_too_large":
                 raise ParsingError(f"OpenLearn browser response exceeded 64 MiB from {url}")
+            if result.get("error"):
+                error = result.get("error")
+                if error == "timeout":
+                    raise NetworkError(f"OpenLearn browser request timed out for {url}")
+                raise NetworkError(
+                    f"OpenLearn browser request failed for {url}: {result.get('message', error)}"
+                )
             if status == 429 or 500 <= status <= 599:
                 if attempt == 0:
                     continue
-            encoded = result.get("body_base64")
-            text = result.get("body")
-            if isinstance(encoded, str):
-                try:
-                    body = base64.b64decode(encoded, validate=True)
-                except ValueError as exc:
-                    raise ParsingError(f"Invalid base64 browser response from {url}") from exc
-            elif isinstance(text, str):
-                body = text.encode("utf-8")
-            else:
-                raise ParsingError(f"Missing browser response body from {url}")
+            body = cls._browser_fetch_bytes(result, url)
             normalized_headers = {
                 str(key).casefold(): str(value)
                 for key, value in headers.items()
             }
             return status, normalized_headers, body
         raise NetworkError(f"OpenLearn browser request failed for {url}")
+
+    @staticmethod
+    def _browser_fetch_bytes(result: dict[str, Any], url: str) -> bytes:
+        encoded = result.get("body_base64")
+        text = result.get("body")
+        if isinstance(encoded, str):
+            if len(encoded) > 4 * ((MAX_RESPONSE_BYTES + 2) // 3):
+                raise ParsingError(f"OpenLearn browser response exceeded 64 MiB from {url}")
+            try:
+                body = base64.b64decode(encoded, validate=True)
+            except ValueError as exc:
+                raise ParsingError(f"Invalid base64 browser response from {url}") from exc
+        elif isinstance(text, str):
+            if len(text) > MAX_RESPONSE_BYTES:
+                raise ParsingError(f"OpenLearn browser response exceeded 64 MiB from {url}")
+            body = text.encode("utf-8")
+        else:
+            raise ParsingError(f"Missing browser response body from {url}")
+        if len(body) > MAX_RESPONSE_BYTES:
+            raise ParsingError(f"OpenLearn browser response exceeded 64 MiB from {url}")
+        return body
 
     @classmethod
     def _browser_response_body(

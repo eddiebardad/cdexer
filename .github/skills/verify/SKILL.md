@@ -19,10 +19,10 @@ Si se proporciona un alcance opcional, úsalo para enfocar la revisión, pero no
    uv run --offline --no-sync pytest -q -p no:cacheprovider
    uv run --offline --no-sync ruff check --no-cache .
    uv run --offline --no-sync mypy --no-incremental cli.py config.py schemas/ exporters/ utils/ core/ providers/ tests/
-   uv run --offline --no-sync cursodex --version
+   uv run --offline --no-sync cdexer --version
    ```
 
-   Confirma que la versión informa `cursodex-extractor 0.9.5`. Si un comando falla, reporta el comando, el resultado y si la causa es ausencia de dependencias offline; no instales paquetes ni cambies archivos automáticamente.
+   Confirma que la versión informa `cdexer 1.0.0`. Comprueba también el alias con `uv run --offline --no-sync cursodex --version`. Si un comando falla, reporta el comando, el resultado y si la causa es ausencia de dependencias offline; no instales paquetes ni cambies archivos automáticamente.
 
 2. Revisa `git diff --check`, `git status --short` y el diff completo. Comprueba que los archivos modificados corresponden al alcance solicitado y que no se alteraron contratos o archivos protegidos accidentalmente. No crees commits ni limpies cambios ajenos.
 

@@ -1,7 +1,7 @@
 [project]
-name = "cursodex-extractor"
-version = "0.9.5"
-description = "CLI sin estado para extraer y normalizar cursos gratuitos con JSONL, JSON-LD y CSV para Omeka S; stateless course extractor with JSONL, JSON-LD, CSV, Schema.org, and Dublin Core exports."
+name = "cdexer"
+version = "1.0.0"
+description = "CLI stateless in Python to extract, normalize, and classify open-course metadata as JSONL, JSON-LD, and CSV."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
@@ -32,7 +32,13 @@ dependencies = [
 ]
 
 [project.scripts]
+cdexer = "cli:main"
 cursodex = "cli:main"
+
+[project.urls]
+Homepage = "https://github.com/eddiebardad/cdexer"
+Documentation = "https://eddiebardad.github.io/cdexer/"
+Repository = "https://github.com/eddiebardad/cdexer"
 
 [build-system]
 requires = ["hatchling"]
@@ -44,7 +50,6 @@ link-mode = "copy"
 [dependency-groups]
 dev = [
     "pytest>=8.0.0",
-    "pytest-httpx>=0.30.0",     # mocks de red para tests de providers
     "respx>=0.21.0",            # alternativa de mocking para httpx
     "ruff>=0.4.0",              # linter/formatter
     "mypy>=1.10.0",

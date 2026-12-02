@@ -690,6 +690,7 @@ def test_openlearn_browser_fallback_uses_one_page_and_respects_since_and_limit(
     class FakePage:
         def __init__(self) -> None:
             self.requested: list[str] = []
+            self.fetch_limits: list[tuple[int, int]] = []
             self.responses: dict[str, dict[str, object]] = {
                 "https://www.open.edu/robots.txt": {
                     "status": 200,
@@ -720,9 +721,20 @@ def test_openlearn_browser_fallback_uses_one_page_and_respects_since_and_limit(
                 },
             }
 
-        def evaluate(self, script: str, url: str) -> dict[str, object]:
+        def evaluate(
+            self,
+            script: str,
+            argument: dict[str, Any],
+        ) -> dict[str, object]:
             del script
+            url = argument["url"]
+            timeout_ms = argument["timeoutMs"]
+            max_bytes = argument["maxBytes"]
+            assert isinstance(url, str)
+            assert isinstance(timeout_ms, int)
+            assert isinstance(max_bytes, int)
             self.requested.append(url)
+            self.fetch_limits.append((timeout_ms, max_bytes))
             return self.responses[url]
 
     page = FakePage()
@@ -734,6 +746,7 @@ def test_openlearn_browser_fallback_uses_one_page_and_respects_since_and_limit(
             assert render is True
             self.open_page_calls = 0
             self.delay_calls = 0
+            self.timeout = 3.5
             self.instances.append(self)
 
         def __enter__(self) -> FakeCrawler:
@@ -796,8 +809,32 @@ def test_openlearn_browser_fallback_uses_one_page_and_respects_since_and_limit(
     assert len(FakeCrawler.instances) == 1
     assert FakeCrawler.instances[0].open_page_calls == 1
     assert FakeCrawler.instances[0].delay_calls == len(page.requested)
+    assert page.fetch_limits == [
+        (3500, 64 * 1024 * 1024),
+    ] * len(page.requested)
     assert provider.url_error_count == 0
     assert provider.enumeration_complete is True
+
+
+def test_openlearn_browser_fetch_script_uses_bounded_streaming() -> None:
+    from providers.openlearn import _BROWSER_FETCH_SCRIPT
+
+    assert "AbortController" in _BROWSER_FETCH_SCRIPT
+    assert "response.body.getReader()" in _BROWSER_FETCH_SCRIPT
+    assert "totalBytes > maxBytes" in _BROWSER_FETCH_SCRIPT
+    assert "arrayBuffer" not in _BROWSER_FETCH_SCRIPT
+
+
+def test_openlearn_browser_fetch_bytes_rejects_oversized_text(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("providers.openlearn.MAX_RESPONSE_BYTES", 4)
+
+    with pytest.raises(ParsingError, match="browser response exceeded"):
+        OpenLearnProvider._browser_fetch_bytes(
+            {"body": "12345"},
+            "https://www.open.edu/openlearn/course",
+        )
 
 
 def test_openlearn_skips_placeholder_before_applying_limit(

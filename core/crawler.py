@@ -8,6 +8,8 @@ import socket
 import time
 from collections.abc import Collection, Iterator
 from contextlib import contextmanager
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Any, Literal
 from urllib.parse import urljoin, urlsplit
 
@@ -78,6 +80,7 @@ _NON_HTML_EXTENSIONS = {
 MAX_RESPONSE_BYTES = 64 * 1024 * 1024
 MAX_REQUEST_DURATION_SECONDS = 240.0
 MAX_RETRIES = 2
+_MAX_RETRY_AFTER_SECONDS = 15.0
 _MAX_REDIRECTS = 10
 _LOGIN_SEGMENTS = {"login", "signin", "auth"}
 
@@ -338,19 +341,49 @@ class Crawler:
                 if time.monotonic() >= deadline:
                     raise NetworkError(f"Request exceeded its time budget for {url}") from exc
                 if attempt < attempt_limit:
-                    time.sleep(0.25 * (2**attempt))
-                    continue
+                    delay = 0.25 * (2**attempt)
+                    if delay < deadline - time.monotonic():
+                        time.sleep(delay)
+                        continue
                 raise NetworkError(f"Request failed for {url}: {exc}") from exc
 
             challenge = ResponseGuard.is_waf_challenge(response)
             retryable = response.status_code == 429 or 500 <= response.status_code <= 599
             if retryable and not challenge and attempt < attempt_limit:
-                time.sleep(0.25 * (2**attempt))
-                continue
+                delay = 0.25 * (2**attempt)
+                retry_after = response.headers.get("retry-after")
+                if response.status_code in {429, 503} and retry_after is not None:
+                    parsed_delay = self._parse_retry_after(retry_after)
+                    if parsed_delay is not None:
+                        remaining = deadline - time.monotonic()
+                        if (
+                            parsed_delay <= _MAX_RETRY_AFTER_SECONDS
+                            and parsed_delay < remaining
+                        ):
+                            delay = parsed_delay
+                        else:
+                            delay = -1.0
+                if delay >= 0 and delay < deadline - time.monotonic():
+                    time.sleep(delay)
+                    continue
             ResponseGuard.validate(response, expected_format=expected_format)
             return response
 
         raise NetworkError(f"Request failed for {url}")
+
+    @staticmethod
+    def _parse_retry_after(value: str) -> float | None:
+        try:
+            seconds = int(value.strip())
+        except ValueError:
+            try:
+                retry_at = parsedate_to_datetime(value)
+            except (TypeError, ValueError, OverflowError):
+                return None
+            if retry_at.tzinfo is None:
+                retry_at = retry_at.replace(tzinfo=UTC)
+            return max(0.0, (retry_at - datetime.now(UTC)).total_seconds())
+        return float(seconds) if seconds >= 0 else None
 
     def _request_limited(
         self,
@@ -413,11 +446,15 @@ class Crawler:
 
                 content = bytearray()
                 for chunk in response.iter_bytes(chunk_size=min(8192, max_bytes + 1)):
+                    if time.monotonic() >= deadline:
+                        raise NetworkError(f"Request exceeded its time budget for {url}")
                     if len(content) + len(chunk) > max_bytes:
                         raise UpstreamFormatError(
                             f"Response exceeded the {max_bytes}-byte limit from {response.url}"
                         )
                     content.extend(chunk)
+                if time.monotonic() >= deadline:
+                    raise NetworkError(f"Request exceeded its time budget for {url}")
                 response_headers = dict(response.headers)
                 response_headers.pop("content-encoding", None)
                 response_headers["content-length"] = str(len(content))

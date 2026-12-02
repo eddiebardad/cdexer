@@ -1,2 +1,2 @@
-# Tests package for cursodex-extractor
+# Tests package for cdexer
 # Run with: uv run pytest

@@ -1,4 +1,4 @@
-"""Schemas package for cursodex-extractor."""
+"""Schemas package for cdexer."""
 
 from .models import AccessType, Course
 

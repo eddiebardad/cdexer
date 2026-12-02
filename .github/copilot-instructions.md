@@ -4,7 +4,7 @@ Antes de cambiar código, sigue [AGENTS.md](../AGENTS.md) y consulta [ARCHITECTU
 
 Este repositorio implementa y prueba solo el CLI autónomo en Python, primera fase del sistema global de [PLAN.md](../PLAN.md). No requiere servidor, base de datos externa, n8n, Omeka S ni DexGrid. Mantén el CLI stateless, usa exclusivamente `uv`, no añadas clientes Omeka S y no escribas logs en `stdout`.
 
-La release actual es `v0.9.5`; las salidas son JSONL, JSON-LD y CSV. Preserva los contratos downstream `_cursodex_batch_eof`, `urn:cursodex:sha256:...`, `property_id: "auto"` y la paridad `schema:*` ↔ `dcterms:*`. Los cuatro proveedores activos son `ms_learn`, `openlearn`, `aprende` y `netacad`; la taxonomía tiene 17 categorías, 3 niveles y 3 tipos de credencial/acceso.
+La release actual es `cdexer v1.0.0`; `cursodex` sigue disponible como alias. Las salidas son JSONL, JSON-LD y CSV. Preserva los contratos downstream `_cursodex_batch_eof`, `urn:cursodex:sha256:...`, `property_id: "auto"` y la paridad `schema:*` ↔ `dcterms:*`. Los cuatro proveedores activos son `ms_learn`, `openlearn`, `aprende` y `netacad`; la taxonomía tiene 17 categorías, 3 niveles y 3 tipos de credencial/acceso.
 
 No dupliques reglas normativas aquí: [AGENTS.md](../AGENTS.md) y [ARCHITECTURE.md](../ARCHITECTURE.md) son las referencias canónicas. Valida cambios con:
 
