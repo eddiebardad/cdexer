@@ -49,37 +49,93 @@ class ManifestProvider(ProviderBase):
         )
 
 
-def get_provider_for_url(url: str) -> ProviderBase | None:
-    """Find and instantiate the first provider that can handle the URL."""
-    for provider_cls in ProviderBase._registry:
-        if provider_cls.can_handle(url):
-            return provider_cls()
+def _host_matches(hostname: str, allowed_hosts: tuple[str, ...] | list[str]) -> bool:
+    host = hostname.casefold().rstrip(".")
+    return any(
+        host == allowed.casefold().rstrip(".")
+        or host.endswith(f".{allowed.casefold().rstrip('.')}")
+        for allowed in allowed_hosts
+    )
+
+
+def _provider_class(provider_id: str) -> type[ProviderBase] | None:
+    return next(
+        (
+            provider_cls
+            for provider_cls in ProviderBase._registry
+            if provider_cls.provider_id == provider_id
+        ),
+        None,
+    )
+
+
+def _instantiate_provider(definition: ProviderDefinition) -> ProviderBase:
+    provider_cls = _provider_class(definition.id)
+    if provider_cls is not None:
+        instance = provider_cls()
+        instance.default_url = definition.base_url
+        return instance
+    return ManifestProvider(definition)
+
+
+def get_provider_for_url(
+    url: str,
+    manifest: dict[str, ProviderDefinition] | None = None,
+) -> ProviderBase | None:
+    """Resolve URLs only through enabled definitions in the active manifest."""
+    definitions = manifest if manifest is not None else load_provider_manifest()
     hostname = (urlsplit(url).hostname or "").casefold()
-    for definition in load_provider_manifest().values():
-        if hostname in definition.allowed_hosts:
-            return ManifestProvider(definition)
+    for definition in definitions.values():
+        if definition.enabled and _host_matches(hostname, definition.allowed_hosts):
+            return _instantiate_provider(definition)
+    if manifest is None:
+        for provider_cls in ProviderBase._registry:
+            if provider_cls.provider_id is None and provider_cls.can_handle(url):
+                return provider_cls()
     return None
 
-def get_provider_by_name(name: str) -> ProviderBase | None:
-    """Find and instantiate a provider explicitly by its class or provider_name."""
+
+def get_provider_by_name(
+    name: str,
+    manifest: dict[str, ProviderDefinition] | None = None,
+    *,
+    allow_disabled: bool = False,
+) -> ProviderBase | None:
+    """Resolve aliases only for providers present in the active manifest."""
+    definitions = manifest if manifest is not None else load_provider_manifest()
     name_normalized = _normalize_provider_name(name)
-    for provider_cls in ProviderBase._registry:
-        registered_names = {
-            _normalize_provider_name(provider_cls.provider_name),
-            _normalize_provider_name(provider_cls.__name__),
-            *(
-                _normalize_provider_name(alias)
-                for alias in provider_cls.provider_aliases
-            ),
-        }
-        if name_normalized in registered_names:
-            return provider_cls()
-    for provider_id, definition in load_provider_manifest().items():
-        if name_normalized in {
+    for provider_id, definition in definitions.items():
+        provider_cls = _provider_class(provider_id)
+        accepted_names = {
             _normalize_provider_name(provider_id),
             _normalize_provider_name(definition.name),
-        }:
-            return ManifestProvider(definition)
+        }
+        if provider_cls is not None:
+            accepted_names.update(
+                _normalize_provider_name(alias)
+                for alias in (
+                    provider_cls.provider_name,
+                    provider_cls.__name__,
+                    *provider_cls.provider_aliases,
+                )
+            )
+        if name_normalized in accepted_names:
+            if not definition.enabled and not allow_disabled:
+                return None
+            return _instantiate_provider(definition)
+    if manifest is None:
+        for provider_cls in ProviderBase._registry:
+            if provider_cls.provider_id is None:
+                accepted_names = {
+                    _normalize_provider_name(provider_cls.provider_name),
+                    _normalize_provider_name(provider_cls.__name__),
+                    *(
+                        _normalize_provider_name(alias)
+                        for alias in provider_cls.provider_aliases
+                    ),
+                }
+                if name_normalized in accepted_names:
+                    return provider_cls()
     return None
 
 

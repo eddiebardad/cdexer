@@ -40,6 +40,7 @@ _COURSE_LINK_WAIT = """() => [...document.querySelectorAll('a[href]')].some(anch
 
 class NetacadProvider(ProviderBase):
     provider_name = "Cisco Networking Academy"
+    provider_id = "netacad"
     provider_aliases: ClassVar[tuple[str, ...]] = ("netacad", "cisco", "cisco netacad")
     allowed_hosts: ClassVar[tuple[str, ...]] = ("netacad.com", "www.netacad.com")
     default_url = "https://www.netacad.com/courses/all-courses"

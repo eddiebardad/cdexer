@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Iterator
 from decimal import Decimal, InvalidOperation
@@ -32,9 +33,18 @@ def _is_course_type(type_value: Any) -> bool:
         if not isinstance(value, str):
             continue
         normalized = value.strip().rstrip("/").casefold()
-        if normalized in {"course", "schema:course"}:
+        if normalized in {
+            "course",
+            "schema:course",
+            "learningresource",
+            "schema:learningresource",
+        }:
             return True
-        if any(normalized == f"{namespace}course" for namespace in _SCHEMA_NAMESPACES):
+        if any(
+            normalized == f"{namespace}{type_name}"
+            for namespace in _SCHEMA_NAMESPACES
+            for type_name in ("course", "learningresource")
+        ):
             return True
     return False
 
@@ -440,3 +450,173 @@ def extract_course_candidates(html: str, base_url: str) -> list[dict[str, Any]]:
         enriched = _enrich_with_open_graph(candidate, og_properties)
         result.append(_candidate_to_course_data(enriched, base_url))
     return result
+
+
+_SSR_COURSE_CONTEXT_KEYS = {
+    "course",
+    "courses",
+    "coursedata",
+    "coursedetail",
+    "learningresource",
+    "learningresources",
+}
+
+
+def _ssr_course_objects(data: Any, context: str = "") -> Iterator[dict[str, Any]]:
+    if isinstance(data, list):
+        for item in data:
+            yield from _ssr_course_objects(item, context)
+        return
+    if not isinstance(data, dict):
+        return
+
+    if _is_course_type(data.get("@type")) or _is_course_type(data.get("type")):
+        yield data
+    elif context.casefold().replace("_", "").replace("-", "") in _SSR_COURSE_CONTEXT_KEYS:
+        name = _first_present(data, ("name", "title", "headline"))
+        description = _first_present(data, ("description", "summary", "excerpt"))
+        if isinstance(name, str) and isinstance(description, str):
+            yield {
+                "@type": "Course",
+                "name": name,
+                "description": description,
+                "url": _first_present(data, ("url", "canonicalUrl", "href", "slug")),
+                "provider": _first_present(data, ("provider", "publisher")),
+                "author": _first_present(data, ("author", "authors", "instructors")),
+                "inLanguage": _first_present(data, ("inLanguage", "language")),
+                "timeRequired": _first_present(data, ("timeRequired", "duration")),
+                "educationalLevel": _first_present(data, ("educationalLevel", "level")),
+                "about": _first_present(data, ("about", "category", "subject")),
+                "keywords": _first_present(data, ("keywords", "tags")),
+                "image": _first_present(data, ("image", "thumbnail", "thumbnailUrl")),
+            }
+
+    for key, value in data.items():
+        if isinstance(value, (dict, list)):
+            yield from _ssr_course_objects(value, str(key))
+
+
+def extract_ssr_json_candidates(html: str, base_url: str) -> list[dict[str, Any]]:
+    """Extract explicitly scoped course objects from common hydration JSON scripts."""
+    soup = BeautifulSoup(html, "html.parser")
+    candidates: list[dict[str, Any]] = []
+    for script in soup.find_all("script"):
+        script_id = str(script.get("id", "")).casefold()
+        script_type = str(script.get("type", "")).split(";", 1)[0].strip().casefold()
+        if script_id not in {"__next_data__", "__nuxt_data__"} and script_type != "application/json":
+            continue
+        raw = script.string or script.get_text()
+        if not raw or len(raw) > MAX_SSR_JSON_BYTES:
+            continue
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        for candidate in _ssr_course_objects(data):
+            candidates.append(_candidate_to_course_data(candidate, base_url))
+    return candidates
+
+
+def _iter_itemlist_objects(data: Any) -> Iterator[dict[str, Any]]:
+    if isinstance(data, list):
+        for item in data:
+            yield from _iter_itemlist_objects(item)
+        return
+    if not isinstance(data, dict):
+        return
+    type_value = data.get("@type", data.get("type"))
+    type_values = type_value if isinstance(type_value, list) else [type_value]
+    normalized_types = {
+        str(value)
+        .strip()
+        .rstrip("/")
+        .rsplit("/", 1)[-1]
+        .casefold()
+        .removeprefix("schema:")
+        for value in type_values
+        if isinstance(value, str)
+    }
+    if normalized_types.intersection({"itemlist", "collectionpage"}):
+        yield data
+    for value in data.values():
+        if isinstance(value, (dict, list)):
+            yield from _iter_itemlist_objects(value)
+
+
+def extract_itemlist_entries(
+    html: str,
+    base_url: str,
+    max_entries: int = 50_000,
+) -> list[tuple[dict[str, Any] | None, str | None]]:
+    """Return full Course items and linked detail URLs from Schema.org ItemLists."""
+    if max_entries < 1:
+        raise ValueError("max_entries must be positive")
+    soup = BeautifulSoup(html, "html.parser")
+    roots: list[Any] = []
+    for script in soup.find_all("script", type="application/ld+json"):
+        raw = script.string or script.get_text()
+        if not raw:
+            continue
+        try:
+            roots.append(json.loads(raw))
+        except json.JSONDecodeError:
+            continue
+    try:
+        microdata = extruct.extract(
+            html,
+            base_url=base_url,
+            syntaxes=["microdata"],
+            uniform=False,
+            errors="ignore",
+        )
+    except Exception as exc:
+        logger.debug("Microdata ItemList extraction failed for %s: %s", base_url, exc)
+    else:
+        roots.append(microdata.get("microdata", []))
+
+    entries: list[tuple[dict[str, Any] | None, str | None]] = []
+    seen: set[str] = set()
+    for root in roots:
+        for item_list in _iter_itemlist_objects(root):
+            elements = item_list.get("itemListElement", item_list.get("mainEntity", []))
+            for element in _as_list(elements):
+                if not isinstance(element, dict):
+                    if isinstance(element, str):
+                        detail_url = urljoin(base_url, element)
+                        if detail_url not in seen:
+                            seen.add(detail_url)
+                            entries.append((None, detail_url))
+                            if len(entries) >= max_entries:
+                                return entries
+                    continue
+                item = element.get("item", element)
+                if isinstance(item, dict) and _is_course_type(
+                    item.get("@type", item.get("type"))
+                ):
+                    candidate = _candidate_to_course_data(item, base_url)
+                    candidate_url = candidate.get("url")
+                    key = str(candidate_url or item.get("@id") or "")
+                    if key not in seen:
+                        seen.add(key)
+                        entries.append((candidate, key or None))
+                        if len(entries) >= max_entries:
+                            return entries
+                    continue
+                link_value: Any = item
+                if isinstance(item, dict):
+                    link_value = _first_present(item, ("url", "@id"))
+                if link_value is None:
+                    link_value = _first_present(element, ("url", "@id"))
+                if isinstance(link_value, dict):
+                    link_value = _first_text(link_value, ("@id", "url"))
+                if isinstance(link_value, str):
+                    detail_url = urljoin(base_url, link_value)
+                    if detail_url not in seen:
+                        seen.add(detail_url)
+                        entries.append((None, detail_url))
+                        if len(entries) >= max_entries:
+                            return entries
+    return entries
+
+
+MAX_SSR_JSON_BYTES = 1_048_576

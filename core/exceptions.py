@@ -9,6 +9,10 @@ class NetworkError(ScraperException):
     pass
 
 
+class BrowserUnavailableError(ScraperException):
+    """Raised only when a requested Playwright transport cannot be started."""
+
+
 class HTTPStatusError(NetworkError):
     def __init__(
         self,

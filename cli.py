@@ -1,7 +1,7 @@
 """
 cli.py
 ==============================================================================
-Punto de entrada de línea de comandos para cdexer (v1.0.0).
+Punto de entrada de línea de comandos para cdexer (v1.1.0).
 
 Cumple estrictamente el contrato Unix:
 1. stdout: reservado para datos estructurados limpios (--output -).
@@ -14,8 +14,10 @@ Cumple estrictamente el contrato Unix:
 """
 
 import json
+import os
 import re
 import sys
+import tempfile
 import time
 from collections.abc import Iterator
 from itertools import islice
@@ -24,11 +26,18 @@ from typing import Annotated, Any
 
 import click
 import typer
+import yaml
 
 from config import VERSION
 from core.crawler import crawl_site
 from core.drivers import _parse_since
-from core.manifest import load_provider_manifest
+from core.manifest import (
+    ProviderDefinition,
+    clear_provider_manifest_cache,
+    load_provider_manifest,
+    validate_provider_manifest_data,
+)
+from core.probe import probe_site
 from core.strategy import StrategyRunner
 from exporters.base import BaseExporter
 from exporters.csv_exporter import CSVExporter
@@ -53,6 +62,7 @@ def _normalized_name(value: str) -> str:
 def _manifest_id_for_provider(
     provider_name: str,
     provider_instance: object,
+    manifest: dict[str, ProviderDefinition] | None = None,
 ) -> str | None:
     names = {
         _normalized_name(provider_name),
@@ -60,12 +70,39 @@ def _manifest_id_for_provider(
     }
     aliases = getattr(provider_instance, "provider_aliases", ())
     names.update(_normalized_name(alias) for alias in aliases)
-    for provider_id, definition in _PROVIDER_MANIFEST.items():
+    definitions = manifest if manifest is not None else _PROVIDER_MANIFEST
+    for provider_id, definition in definitions.items():
         if names.intersection(
             {_normalized_name(provider_id), _normalized_name(definition.name)}
         ):
             return provider_id
     return None
+
+
+def _active_manifest(
+    path: Path | None = None,
+    context: typer.Context | None = None,
+) -> dict[str, ProviderDefinition]:
+    if path is not None:
+        return load_provider_manifest(path)
+    if context is not None:
+        current: Any = context
+        while current is not None:
+            data = current.obj
+            if isinstance(data, dict) and isinstance(data.get("manifest"), dict):
+                return data["manifest"]
+            current = current.parent
+    return _PROVIDER_MANIFEST
+
+
+def _context_allows_disabled(context: typer.Context) -> bool:
+    current: Any = context
+    while current is not None:
+        data = current.obj
+        if isinstance(data, dict) and data.get("allow_disabled") is True:
+            return True
+        current = current.parent
+    return False
 
 
 class _ProviderCourseList(list[Course]):
@@ -81,14 +118,22 @@ def _scrape_all_providers(
     since: str | None = None,
     cache_dir: str | None = None,
     status_exporter: JSONLExporter | None = None,
+    manifest: dict[str, ProviderDefinition] | None = None,
 ) -> list[Course]:
-    runner = StrategyRunner(_PROVIDER_MANIFEST)
+    definitions = manifest if manifest is not None else _PROVIDER_MANIFEST
+    runner = StrategyRunner(definitions)
     courses = _ProviderCourseList()
-    for provider_id, definition in _PROVIDER_MANIFEST.items():
+    for provider_id, definition in definitions.items():
+        if not definition.enabled:
+            continue
         if skip_waf_sensitive and definition.datacenter_waf_sensitive:
             logger.info("Skipping WAF-sensitive provider: %s", provider_id)
             continue
-        instance = get_provider_by_name(provider_id)
+        instance = (
+            get_provider_by_name(provider_id)
+            if definitions is _PROVIDER_MANIFEST
+            else get_provider_by_name(provider_id, definitions)
+        )
         if instance is None:
             raise RuntimeError(f"No adapter registered for provider {provider_id!r}")
         remaining = limit - len(courses) if limit > 0 else 0
@@ -140,14 +185,22 @@ def _iter_all_providers(
     skip_urls: set[str] | None = None,
     cache_dir: str | None = None,
     status_exporter: BaseExporter | None = None,
+    manifest: dict[str, ProviderDefinition] | None = None,
 ) -> Iterator[Course]:
-    runner = StrategyRunner(_PROVIDER_MANIFEST)
+    definitions = manifest if manifest is not None else _PROVIDER_MANIFEST
+    runner = StrategyRunner(definitions)
     emitted = 0
-    for provider_id, definition in _PROVIDER_MANIFEST.items():
+    for provider_id, definition in definitions.items():
+        if not definition.enabled:
+            continue
         if skip_waf_sensitive and definition.datacenter_waf_sensitive:
             logger.info("Skipping WAF-sensitive provider: %s", provider_id)
             continue
-        instance = get_provider_by_name(provider_id)
+        instance = (
+            get_provider_by_name(provider_id)
+            if definitions is _PROVIDER_MANIFEST
+            else get_provider_by_name(provider_id, definitions)
+        )
         if instance is None:
             raise RuntimeError(f"No adapter registered for provider {provider_id!r}")
         instance.url_error_count = 0
@@ -241,8 +294,11 @@ def _execute_scrape(
     resume: bool = False,
     since: str | None = None,
     cache_dir: str | None = None,
+    manifest: dict[str, ProviderDefinition] | None = None,
+    allow_disabled: bool = False,
 ) -> None:
     start_time = time.perf_counter()
+    active_manifest = manifest if manifest is not None else _PROVIDER_MANIFEST
     provider_instance = None
     target_url = url
     provider_name: str | None = None
@@ -277,7 +333,14 @@ def _execute_scrape(
 
         # 2. Resolución del proveedor si fue especificado explícitamente
         if provider and not is_all_providers:
-            provider_instance = get_provider_by_name(provider)
+            if active_manifest is _PROVIDER_MANIFEST and not allow_disabled:
+                provider_instance = get_provider_by_name(provider)
+            else:
+                provider_instance = get_provider_by_name(
+                    provider,
+                    active_manifest,
+                    allow_disabled=allow_disabled,
+                )
             if not provider_instance:
                 logger.error(f"No se encontró ningún adaptador registrado con el nombre '{provider}'.")
                 emit_run_summary(
@@ -309,10 +372,15 @@ def _execute_scrape(
             logger.info(f"Adaptador forzado: {provider_name} | URL: {target_url}")
         elif is_all_providers:
             provider_name = "all"
-            logger.info("Ejecutando todos los proveedores declarados en mappings/providers.yml.")
+            logger.info("Ejecutando todos los proveedores habilitados del manifiesto activo.")
         else:
             # Detección automática por dominio de URL
-            provider_instance = get_provider_for_url(target_url)  # type: ignore[arg-type]
+            assert target_url is not None
+            provider_instance = (
+                get_provider_for_url(target_url)
+                if active_manifest is _PROVIDER_MANIFEST
+                else get_provider_for_url(target_url, active_manifest)
+            )
             if provider_instance:
                 provider_name = provider_instance.provider_name
                 logger.info(f"Proveedor detectado automáticamente: {provider_name}")
@@ -406,27 +474,34 @@ def _execute_scrape(
         if is_all_providers:
             if isinstance(exporter, JSONLExporter):
                 exporter.provider = "all"
-            exporter.export(
-                _iter_all_providers(
-                    limit,
-                    enable_modules,
-                    skip_waf_sensitive,
-                    since,
-                    getattr(exporter, "processed_urls", None),
-                    cache_dir,
-                    exporter,
-                ),
-                output,
+            iterator_options = (
+                limit,
+                enable_modules,
+                skip_waf_sensitive,
+                since,
+                getattr(exporter, "processed_urls", None),
+                cache_dir,
+                exporter,
             )
+            all_courses = (
+                _iter_all_providers(*iterator_options)
+                if active_manifest is _PROVIDER_MANIFEST
+                else _iter_all_providers(*iterator_options, manifest=active_manifest)
+            )
+            exporter.export(all_courses, output)
             courses_extracted = exporter.record_count
         elif provider_instance:
             assert target_url is not None
-            manifest_id = _manifest_id_for_provider(provider or "", provider_instance)
+            manifest_id = _manifest_id_for_provider(
+                provider or "",
+                provider_instance,
+                active_manifest,
+            )
             exporter.status_source = provider_instance
             if isinstance(exporter, JSONLExporter):
                 exporter.provider = manifest_id or provider_name or "all"
             if manifest_id:
-                extracted_iter = StrategyRunner(_PROVIDER_MANIFEST).run_streaming(
+                extracted_iter = StrategyRunner(active_manifest).run_streaming(
                     manifest_id,
                     provider_instance,
                     target_url,
@@ -556,6 +631,7 @@ def _execute_scrape(
 
 @app.command("run")
 def run_command(
+    ctx: typer.Context,
     url: Annotated[
         str | None,
         typer.Option("--url", "-u", help="URL de catálogo o curso; el dominio detecta el proveedor."),
@@ -622,6 +698,14 @@ def run_command(
         str | None,
         typer.Option("--cache-dir", help="Directorio opcional para caché persistente de detalles."),
     ] = None,
+    providers_file: Annotated[
+        Path | None,
+        typer.Option("--providers-file", help="Manifiesto providers.yml autoritativo."),
+    ] = None,
+    allow_disabled: Annotated[
+        bool,
+        typer.Option("--allow-disabled", help="Permite ejecutar un proveedor marcado como disabled."),
+    ] = False,
 ) -> None:
     """Extrae cursos de los proveedores declarados y exporta CSV, JSON-LD o JSONL."""
     _execute_scrape(
@@ -638,33 +722,39 @@ def run_command(
         resume=resume,
         since=since,
         cache_dir=cache_dir,
+        manifest=_active_manifest(providers_file, ctx),
+        allow_disabled=allow_disabled or _context_allows_disabled(ctx),
     )
 
 
-@app.command("providers")
-def providers_command(
-    format_param: Annotated[
-        str,
-        typer.Option("--format", help="Formato de salida: table o json."),
-    ] = "table",
-) -> None:
-    """Lista los proveedores y sus estrategias declaradas en el manifiesto."""
-    normalized_format = format_param.casefold().strip()
-    if normalized_format not in {"table", "json"}:
-        sys.stderr.write("Error: --format debe ser 'table' o 'json'.\n")
-        raise typer.Exit(code=1)
-
-    records: list[dict[str, object]] = [
+def _provider_records(
+    manifest: dict[str, ProviderDefinition],
+) -> list[dict[str, object]]:
+    return [
         {
             "id": provider_id,
             "name": definition.name,
+            "enabled": definition.enabled,
+            "drivers": [strategy.driver for strategy in definition.strategies],
             "strategies": [strategy.driver for strategy in definition.strategies],
             "requires_browser": definition.requires_browser,
             "datacenter_waf_sensitive": definition.datacenter_waf_sensitive,
             "recommended_limit": definition.recommended_limit,
         }
-        for provider_id, definition in _PROVIDER_MANIFEST.items()
+        for provider_id, definition in manifest.items()
     ]
+
+
+def _write_provider_records(
+    manifest: dict[str, ProviderDefinition],
+    format_param: str,
+) -> None:
+    normalized_format = format_param.casefold().strip()
+    if normalized_format not in {"table", "json"}:
+        sys.stderr.write("Error: --format debe ser 'table' o 'json'.\n")
+        raise typer.Exit(code=1)
+
+    records = _provider_records(manifest)
     if normalized_format == "json":
         sys.stdout.write(json.dumps(records, ensure_ascii=False, indent=2) + "\n")
         return
@@ -672,17 +762,19 @@ def providers_command(
     headers = (
         "id",
         "name",
-        "strategies",
+        "enabled",
+        "drivers",
         "requires_browser",
         "datacenter_waf_sensitive",
         "recommended_limit",
     )
     rows: list[tuple[str, ...]] = []
-    for provider_id, definition in _PROVIDER_MANIFEST.items():
+    for provider_id, definition in manifest.items():
         rows.append(
             (
                 provider_id,
                 definition.name,
+                str(definition.enabled).lower(),
                 ",".join(strategy.driver for strategy in definition.strategies),
                 str(definition.requires_browser).lower(),
                 str(definition.datacenter_waf_sensitive).lower(),
@@ -696,6 +788,300 @@ def providers_command(
     sys.stdout.write("  ".join(header.ljust(widths[index]) for index, header in enumerate(headers)) + "\n")
     for row in rows:
         sys.stdout.write("  ".join(value.ljust(widths[index]) for index, value in enumerate(row)) + "\n")
+
+
+def _manifest_target_path(
+    path: Path | None,
+    context: typer.Context | None = None,
+) -> Path:
+    if path is not None:
+        return path.expanduser().resolve()
+    current: Any = context
+    while current is not None:
+        data = current.obj
+        if isinstance(data, dict) and isinstance(data.get("providers_file"), Path):
+            return data["providers_file"]
+        current = current.parent
+    configured = os.environ.get("CDEXER_PROVIDERS_FILE", "").strip()
+    if configured:
+        return Path(configured).expanduser().resolve()
+    return Path(__file__).resolve().parent / "mappings" / "providers.yml"
+
+
+def _write_manifest_atomically(path: Path, document: dict[str, Any]) -> None:
+    if not path.parent.is_dir():
+        raise FileNotFoundError(f"Manifest directory does not exist: {path.parent}")
+    rendered = yaml.safe_dump(document, allow_unicode=True, sort_keys=False)
+    validate_provider_manifest_data(yaml.safe_load(rendered))
+    temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            newline="\n",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".part",
+            delete=False,
+        ) as temporary:
+            temporary_path = Path(temporary.name)
+            temporary.write(rendered)
+            temporary.flush()
+            os.fsync(temporary.fileno())
+        os.replace(temporary_path, path)
+        clear_provider_manifest_cache()
+    except BaseException:
+        if temporary_path is not None:
+            try:
+                temporary_path.unlink(missing_ok=True)
+            except OSError:
+                logger.exception("Could not remove temporary manifest %s", temporary_path)
+        raise
+
+
+def _load_manifest_document(path: Path) -> dict[str, Any]:
+    loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(loaded, dict) or not isinstance(loaded.get("providers"), list):
+        raise ValueError("providers.yml must contain a 'providers' list")
+    return loaded
+
+
+def _command_manifest(
+    path: Path | None,
+    context: typer.Context,
+) -> tuple[Path, dict[str, ProviderDefinition]]:
+    target = _manifest_target_path(path, context)
+    return target, load_provider_manifest(target)
+
+
+providers_app = typer.Typer(
+    invoke_without_command=True,
+    no_args_is_help=False,
+    add_completion=False,
+)
+
+
+@providers_app.callback()
+def providers_callback(
+    ctx: typer.Context,
+    format_param: Annotated[
+        str,
+        typer.Option("--format", help="Formato de salida: table o json."),
+    ] = "table",
+    providers_file: Annotated[
+        Path | None,
+        typer.Option("--providers-file", help="Manifiesto providers.yml autoritativo."),
+    ] = None,
+) -> None:
+    """Gestiona el manifiesto activo; sin subcomando conserva la lista clásica."""
+    target = _manifest_target_path(providers_file, ctx)
+    ctx.obj = {"providers_file": target, "manifest": load_provider_manifest(target)}
+    if ctx.invoked_subcommand is None:
+        _write_provider_records(ctx.obj["manifest"], format_param)
+
+
+@providers_app.command("list")
+def providers_list_command(
+    ctx: typer.Context,
+    providers_file: Annotated[
+        Path | None,
+        typer.Option("--providers-file", help="Manifiesto providers.yml autoritativo."),
+    ] = None,
+    format_param: Annotated[
+        str,
+        typer.Option("--format", help="Formato de salida: table o json."),
+    ] = "table",
+) -> None:
+    """Lista los proveedores declarados y su estado."""
+    _, manifest = _command_manifest(providers_file, ctx)
+    _write_provider_records(manifest, format_param)
+
+
+@providers_app.command("validate")
+def providers_validate_command(
+    ctx: typer.Context,
+    providers_file: Annotated[
+        Path | None,
+        typer.Option("--providers-file", help="Manifiesto providers.yml autoritativo."),
+    ] = None,
+    format_param: Annotated[
+        str,
+        typer.Option("--format", help="Formato de salida: table o json."),
+    ] = "table",
+) -> None:
+    """Valida el esquema y los conflictos del manifiesto sin acceder a la red."""
+    try:
+        target, manifest = _command_manifest(providers_file, ctx)
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        sys.stderr.write(f"Manifest validation failed: {exc}\n")
+        raise typer.Exit(code=1) from exc
+    normalized_format = format_param.casefold().strip()
+    if normalized_format == "json":
+        sys.stdout.write(
+            json.dumps(
+                {"valid": True, "path": str(target), "provider_count": len(manifest)},
+                ensure_ascii=False,
+                sort_keys=True,
+            )
+            + "\n"
+        )
+    elif normalized_format == "table":
+        sys.stdout.write(f"Valid: {len(manifest)} providers ({target})\n")
+    else:
+        sys.stderr.write("Error: --format debe ser 'table' o 'json'.\n")
+        raise typer.Exit(code=1)
+
+
+@providers_app.command("set")
+def providers_set_command(
+    ctx: typer.Context,
+    from_json: Annotated[
+        str,
+        typer.Option("--from-json", help="Archivo JSON de proveedor o '-' para stdin."),
+    ],
+    providers_file: Annotated[
+        Path | None,
+        typer.Option("--providers-file", help="Manifiesto destino."),
+    ] = None,
+) -> None:
+    """Añade o actualiza un proveedor y escribe el manifiesto atómicamente."""
+    target = _manifest_target_path(providers_file, ctx)
+    try:
+        raw_json = sys.stdin.read() if from_json == "-" else Path(from_json).read_text(encoding="utf-8")
+        try:
+            new_value = json.loads(raw_json)
+        except json.JSONDecodeError:
+            new_value = yaml.safe_load(raw_json)
+        if isinstance(new_value, dict) and isinstance(new_value.get("suggested_provider"), dict):
+            new_provider = new_value["suggested_provider"]
+        elif isinstance(new_value, dict) and isinstance(new_value.get("providers"), list):
+            entries = new_value["providers"]
+            if len(entries) != 1:
+                raise ValueError("--from-json must contain exactly one provider")
+            new_provider = entries[0]
+        else:
+            new_provider = new_value
+        if not isinstance(new_provider, dict) or not isinstance(new_provider.get("id"), str):
+            raise ValueError("--from-json must contain a provider object with an id")
+        document = _load_manifest_document(target)
+        providers = document["providers"]
+        replaced = False
+        for index, existing in enumerate(providers):
+            if isinstance(existing, dict) and existing.get("id") == new_provider["id"]:
+                providers[index] = new_provider
+                replaced = True
+                break
+        if not replaced:
+            providers.append(new_provider)
+        _write_manifest_atomically(target, document)
+    except (OSError, ValueError, TypeError, yaml.YAMLError) as exc:
+        sys.stderr.write(f"Could not set provider: {exc}\n")
+        raise typer.Exit(code=1) from exc
+    sys.stdout.write(f"{'Updated' if replaced else 'Added'} provider {new_provider['id']}\n")
+
+
+@providers_app.command("remove")
+def providers_remove_command(
+    ctx: typer.Context,
+    provider_id: str,
+    providers_file: Annotated[
+        Path | None,
+        typer.Option("--providers-file", help="Manifiesto destino."),
+    ] = None,
+) -> None:
+    """Elimina un proveedor y escribe el manifiesto atómicamente."""
+    target = _manifest_target_path(providers_file, ctx)
+    try:
+        document = _load_manifest_document(target)
+        providers = document["providers"]
+        remaining = [
+            item
+            for item in providers
+            if not (isinstance(item, dict) and item.get("id") == provider_id)
+        ]
+        if len(remaining) == len(providers):
+            raise ValueError(f"Provider not found: {provider_id}")
+        document["providers"] = remaining
+        _write_manifest_atomically(target, document)
+    except (OSError, ValueError, TypeError, yaml.YAMLError) as exc:
+        sys.stderr.write(f"Could not remove provider: {exc}\n")
+        raise typer.Exit(code=1) from exc
+    sys.stdout.write(f"Removed provider {provider_id}\n")
+
+
+app.add_typer(providers_app, name="providers")
+
+
+@app.command("probe")
+def probe_command(
+    seed_url: str,
+    provider_id: Annotated[
+        str | None,
+        typer.Option("--id", help="ID de proveedor sugerido."),
+    ] = None,
+    provider_name: Annotated[
+        str | None,
+        typer.Option("--name", help="Nombre de proveedor sugerido."),
+    ] = None,
+    sample_size: Annotated[
+        int,
+        typer.Option("--sample-size", min=1, max=8, help="Máximo de fichas de muestra."),
+    ] = 4,
+    try_browser: Annotated[
+        bool,
+        typer.Option("--try-browser/--no-try-browser", help="Probar Playwright si HTTP no alcanza 60 puntos."),
+    ] = False,
+    format_param: Annotated[
+        str,
+        typer.Option("--format", help="Formato de salida: table o json."),
+    ] = "table",
+    json_output: Annotated[
+        bool,
+        typer.Option("--json", help="Alias de --format json."),
+    ] = False,
+) -> None:
+    """Sondea una URL pública con presupuestos acotados y sugiere un perfil YAML."""
+    normalized_format = "json" if json_output else format_param.casefold().strip()
+    if normalized_format not in {"table", "json"}:
+        sys.stderr.write("Error: --format debe ser 'table' o 'json'.\n")
+        raise typer.Exit(code=1)
+    try:
+        result = probe_site(
+            seed_url,
+            provider_id=provider_id,
+            provider_name=provider_name,
+            sample_size=sample_size,
+            try_browser=try_browser,
+        )
+    except (OSError, ValueError) as exc:
+        sys.stderr.write(f"Probe failed: {exc}\n")
+        raise typer.Exit(code=1) from exc
+
+    if normalized_format == "json":
+        sys.stdout.write(
+            json.dumps(result, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+            + "\n"
+        )
+        return
+
+    sys.stdout.write(f"Probe compatible: {str(result['compatible']).lower()}\n")
+    sys.stdout.write(
+        f"Requests: {result.get('requests_used', 0)} | "
+        f"WAF: {str(result['waf']['waf_detected']).lower()}\n"
+    )
+    for strategy in result["strategies_evaluated"]:
+        sys.stdout.write(
+            f"{strategy['transport']}/{strategy['parser']}: "
+            f"{strategy['score']}/100 ({strategy['sample_count']} samples)\n"
+        )
+    if result["sample_courses"]:
+        sys.stdout.write("\nSample courses:\n")
+        for course in result["sample_courses"]:
+            sys.stdout.write(f"- {course.get('name', 'Unknown')}: {course.get('url', '')}\n")
+    suggested = result.get("suggested_provider")
+    if suggested:
+        sys.stdout.write("\nSuggested provider YAML:\n")
+        sys.stdout.write(yaml.safe_dump(suggested, allow_unicode=True, sort_keys=False))
 
 
 @app.callback(invoke_without_command=True)
@@ -777,9 +1163,29 @@ def main_callback(
         str | None,
         typer.Option("--cache-dir", help="Directorio opcional para caché persistente de detalles."),
     ] = None,
+    providers_file: Annotated[
+        Path | None,
+        typer.Option("--providers-file", help="Manifiesto providers.yml autoritativo."),
+    ] = None,
+    allow_disabled: Annotated[
+        bool,
+        typer.Option("--allow-disabled", help="Permite ejecutar un proveedor marcado como disabled."),
+    ] = False,
 ) -> None:
-    """Punto de entrada general de Cursodex."""
+    """Punto de entrada general de cdexer."""
     del version
+    active_path = _manifest_target_path(providers_file, ctx)
+    active_manifest = (
+        _PROVIDER_MANIFEST
+        if providers_file is None
+        and not os.environ.get("CDEXER_PROVIDERS_FILE", "").strip()
+        else load_provider_manifest(active_path)
+    )
+    ctx.obj = {
+        "manifest": active_manifest,
+        "providers_file": active_path,
+        "allow_disabled": allow_disabled,
+    }
     if ctx.invoked_subcommand is None:
         if url or provider:
             _execute_scrape(
@@ -796,6 +1202,8 @@ def main_callback(
                 resume=resume,
                 since=since,
                 cache_dir=cache_dir,
+                manifest=active_manifest,
+                allow_disabled=allow_disabled,
             )
         else:
             sys.stderr.write(

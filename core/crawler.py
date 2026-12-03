@@ -5,34 +5,33 @@ from __future__ import annotations
 import collections
 import ipaddress
 import socket
+import threading
 import time
-from collections.abc import Collection, Iterator
+from collections.abc import Collection, Iterable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urljoin, urlsplit
 
+import httpcore
 import httpx
-from playwright.sync_api import (
-    Browser,
-    BrowserContext,
-    Page,
-    Playwright,
-    sync_playwright,
-)
-from playwright.sync_api import Error as PlaywrightError
+from httpcore._backends.base import SOCKET_OPTION
+from httpcore._backends.sync import SyncBackend
 
 from config import config
 from core.exceptions import (
+    BrowserUnavailableError,
     HTTPStatusError,
     NetworkError,
-    ScraperException,
     UpstreamFormatError,
     WAFChallengeError,
 )
 from schemas.models import Course
 from utils.logger import get_logger
+
+if TYPE_CHECKING:
+    from playwright.sync_api import Page
 
 logger = get_logger(__name__)
 
@@ -85,25 +84,133 @@ _MAX_REDIRECTS = 10
 _LOGIN_SEGMENTS = {"login", "signin", "auth"}
 
 
+def _normalize_hostname(host: str) -> str:
+    value = host.casefold().rstrip(".")
+    try:
+        return str(ipaddress.ip_address(value.split("%", 1)[0]))
+    except ValueError:
+        try:
+            return value.encode("idna").decode("ascii")
+        except UnicodeError:
+            return value
+
+
+class _PinnedSyncBackend(SyncBackend):
+    def __init__(self) -> None:
+        self._pins: dict[str, tuple[str, ...]] = {}
+        self._lock = threading.Lock()
+
+    def set_pins(self, host: str, addresses: Collection[str]) -> None:
+        normalized_host = _normalize_hostname(host)
+        public_addresses: list[str] = []
+        for value in addresses:
+            address = ipaddress.ip_address(value.split("%", 1)[0])
+            if not address.is_global:
+                raise ValueError("Pinned connection addresses must be globally routable")
+            normalized = str(address)
+            if normalized not in public_addresses:
+                public_addresses.append(normalized)
+        if not public_addresses:
+            raise ValueError("At least one validated public IP address is required")
+        with self._lock:
+            self._pins[normalized_host] = tuple(public_addresses)
+
+    def get_pins(self) -> dict[str, tuple[str, ...]]:
+        with self._lock:
+            return dict(self._pins)
+
+    def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options: Iterable[SOCKET_OPTION] | None = None,
+    ) -> httpcore.NetworkStream:
+        normalized_host = _normalize_hostname(host)
+        with self._lock:
+            addresses = self._pins.get(normalized_host)
+        if not addresses:
+            raise httpcore.ConnectError(
+                f"No validated public IP is pinned for {normalized_host}"
+            )
+        last_error: httpcore.ConnectError | httpcore.ConnectTimeout | None = None
+        for address in addresses:
+            try:
+                return super().connect_tcp(
+                    address,
+                    port,
+                    timeout=timeout,
+                    local_address=local_address,
+                    socket_options=socket_options,
+                )
+            except (httpcore.ConnectError, httpcore.ConnectTimeout) as exc:
+                last_error = exc
+        if last_error is None:
+            raise httpcore.ConnectError(f"No usable public IP is pinned for {normalized_host}")
+        raise last_error
+
+
+class _PinnedHTTPTransport(httpx.HTTPTransport):
+    def __init__(self) -> None:
+        super().__init__(trust_env=False)
+        self._pinned_backend = _PinnedSyncBackend()
+        self._pool._network_backend = self._pinned_backend
+
+    def set_pins(self, host: str, addresses: Collection[str]) -> None:
+        self._pinned_backend.set_pins(host, addresses)
+
+    def get_pins(self) -> dict[str, tuple[str, ...]]:
+        return self._pinned_backend.get_pins()
+
+
+def sync_playwright() -> Any:
+    from playwright.sync_api import sync_playwright as load_sync_playwright
+
+    return load_sync_playwright()
+
+
 class Crawler:
-    def __init__(self, render: bool = False) -> None:
+    def __init__(
+        self,
+        render: bool = False,
+        *,
+        timeout: float | None = None,
+        max_response_bytes: int = MAX_RESPONSE_BYTES,
+        max_request_duration: float = MAX_REQUEST_DURATION_SECONDS,
+        max_redirects: int = _MAX_REDIRECTS,
+        max_requests: int | None = None,
+        revalidate_dns: bool = False,
+        delay: float | None = None,
+    ) -> None:
         self.headers = {"User-Agent": config.USER_AGENT}
-        self.timeout = min(max(config.HTTP_TIMEOUT, 0.1), 25.0)
-        self.delay = config.COURTESY_DELAY
+        self.timeout = min(max(timeout if timeout is not None else config.HTTP_TIMEOUT, 0.1), 25.0)
+        self.max_response_bytes = max(1, max_response_bytes)
+        self.max_request_duration = max(0.1, max_request_duration)
+        self.max_redirects = max(0, max_redirects)
+        self.max_requests = max_requests
+        self._browser_request_count = 0
+        self.revalidate_dns = revalidate_dns
+        self.delay = config.COURTESY_DELAY if delay is None else max(0.0, delay)
         self.render = render
         self._last_request_time: float = 0.0
         self._client: httpx.Client | None = None
-        self._playwright: Playwright | None = None
-        self._browser: Browser | None = None
-        self._browser_context: BrowserContext | None = None
-        self._validated_public_hosts: set[str] = set()
+        self._playwright: Any | None = None
+        self._browser: Any | None = None
+        self._browser_context: Any | None = None
+        self._validated_public_hosts: dict[str, tuple[str, ...]] = {}
+        self._http_transport: _PinnedHTTPTransport | None = None
+        self._browser_host_pins: dict[str, tuple[str, ...]] = {}
 
     def __enter__(self) -> Crawler:
         if self._client is None:
+            self._http_transport = self._new_pinned_transport()
             self._client = httpx.Client(
                 headers=self.headers,
                 timeout=self.timeout,
                 follow_redirects=False,
+                trust_env=False,
+                transport=self._http_transport,
             )
         return self
 
@@ -111,20 +218,29 @@ class Crawler:
         self.close()
 
     def close(self) -> None:
+        self._close_browser()
+        client = self._client
+        self._client = None
+        self._http_transport = None
+        if client is not None:
+            try:
+                client.close()
+            except Exception as exc:
+                logger.warning("Failed to close crawler resource %s: %s", "close", exc)
+
+    def _close_browser(self) -> None:
         context = self._browser_context
         browser = self._browser
         playwright = self._playwright
-        client = self._client
         self._browser_context = None
         self._browser = None
         self._playwright = None
-        self._client = None
+        self._browser_host_pins = {}
 
         for resource, close_method in (
             (context, "close"),
             (browser, "close"),
             (playwright, "stop"),
-            (client, "close"),
         ):
             if resource is None:
                 continue
@@ -143,16 +259,43 @@ class Crawler:
                 time.sleep(delay)
         self._last_request_time = time.monotonic()
 
-    def _ensure_browser_context(self) -> BrowserContext:
-        if self._browser_context is not None:
+    def _ensure_browser_context(self, host_pins: dict[str, tuple[str, ...]]) -> Any:
+        if (
+            self._browser_context is not None
+            and all(
+                self._browser_host_pins.get(host) == ips
+                for host, ips in host_pins.items()
+            )
+        ):
             return self._browser_context
+        if self._browser_context is not None:
+            self._close_browser()
+        try:
+            from playwright.sync_api import Error as PlaywrightError
+        except ImportError as exc:
+            raise BrowserUnavailableError(
+                "Browser transport requires the Playwright Python package."
+            ) from exc
         try:
             self._playwright = sync_playwright().start()
-            self._browser = self._playwright.chromium.launch(headless=True)
+            resolver_rules = [
+                f"MAP {host} {addresses[0]}"
+                for host, addresses in sorted(host_pins.items())
+                if not _is_ip_address(host)
+            ]
+            resolver_rules.append("MAP * ~NOTFOUND")
+            self._browser = self._playwright.chromium.launch(
+                headless=True,
+                args=[
+                    "--no-proxy-server",
+                    f"--host-resolver-rules={','.join(resolver_rules)}",
+                ],
+            )
             self._browser_context = self._browser.new_context(user_agent=config.USER_AGENT)
+            self._browser_host_pins = dict(host_pins)
         except PlaywrightError as exc:
-            self.close()
-            raise ScraperException(
+            self._close_browser()
+            raise BrowserUnavailableError(
                 "Could not start Chromium. Install the Playwright browser with "
                 "'uv run playwright install chromium'."
             ) from exc
@@ -166,19 +309,49 @@ class Crawler:
         allowed_hosts: Collection[str] | None = None,
         reject_login_path: bool = False,
     ) -> Iterator[Page]:
+        try:
+            from playwright.sync_api import Error as PlaywrightError
+        except ImportError as exc:
+            raise BrowserUnavailableError(
+                "Browser transport requires the Playwright Python package."
+            ) from exc
         self._validate_safe_url(url, allowed_hosts, reject_login_path)
+        host_pins = self._browser_pins_for(url, allowed_hosts)
         self._wait_for_courtesy_delay()
-        context = self._ensure_browser_context()
+        context = self._ensure_browser_context(host_pins)
         page = context.new_page()
         blocked_requests: list[str] = []
+        navigation_count = 0
+        request_budget_exceeded = False
 
         def guard_route(route: Any) -> None:
+            nonlocal navigation_count, request_budget_exceeded
             request = route.request
             request_url = request.url
+            self._browser_request_count += 1
+            if (
+                self.max_requests is not None
+                and self._browser_request_count > self.max_requests
+            ):
+                request_budget_exceeded = True
+                blocked_requests.append(request_url)
+                route.abort()
+                return
             try:
+                request_host = _normalize_hostname(urlsplit(request_url).hostname or "")
+                if request_host not in self._browser_host_pins:
+                    raise NetworkError(
+                        f"Browser request host has no pinned public IP: {request_host}"
+                    )
                 main_navigation = (
                     request.is_navigation_request() and request.frame == page.main_frame
                 )
+                if main_navigation:
+                    navigation_count += 1
+                    if navigation_count > self.max_redirects + 1:
+                        blocked_requests.append(request_url)
+                        route.abort()
+                        return
                 self._validate_safe_url(
                     request_url,
                     allowed_hosts if main_navigation else None,
@@ -207,6 +380,8 @@ class Crawler:
                     ) from exc
                 raise
             final_url = page.url if isinstance(page.url, str) else url
+            if request_budget_exceeded:
+                raise NetworkError("Browser request budget exceeded")
             self._validate_safe_url(final_url, allowed_hosts, reject_login_path)
             status = getattr(response, "status", None)
             if response is not None and isinstance(status, int) and status >= 400:
@@ -238,11 +413,12 @@ class Crawler:
         headers: dict[str, str] | None = None,
         expected_format: ExpectedFormat | None = None,
         retries: int = 1,
-        max_bytes: int = MAX_RESPONSE_BYTES,
+        max_bytes: int | None = None,
         allowed_hosts: Collection[str] | None = None,
         reject_login_path: bool = False,
         **kwargs: Any,
     ) -> str:
+        byte_limit = self.max_response_bytes if max_bytes is None else max_bytes
         use_render = self.render if render is None else render
         if use_render:
             with self.open_page(
@@ -251,9 +427,9 @@ class Crawler:
                 reject_login_path=reject_login_path,
             ) as page:
                 body = page.content()
-                if len(body.encode("utf-8")) > max_bytes:
+                if len(body.encode("utf-8")) > byte_limit:
                     raise UpstreamFormatError(
-                        f"Response exceeded the {max_bytes}-byte limit from {page.url}"
+                        f"Response exceeded the {byte_limit}-byte limit from {page.url}"
                     )
                 return body
 
@@ -262,7 +438,7 @@ class Crawler:
             headers,
             expected_format=expected_format,
             retries=retries,
-            max_bytes=max_bytes,
+            max_bytes=byte_limit,
             allowed_hosts=allowed_hosts,
             reject_login_path=reject_login_path,
             **kwargs,
@@ -274,22 +450,48 @@ class Crawler:
         headers: dict[str, str] | None = None,
         expected_format: ExpectedFormat | None = None,
         retries: int = 1,
-        max_bytes: int = MAX_RESPONSE_BYTES,
+        max_bytes: int | None = None,
         allowed_hosts: Collection[str] | None = None,
         reject_login_path: bool = False,
         **kwargs: Any,
     ) -> bytes:
         """Fetch response bytes using the shared HTTP client and request policy."""
+        byte_limit = self.max_response_bytes if max_bytes is None else max_bytes
         return self._get_http_response(
             url,
             headers,
             expected_format=expected_format,
             retries=retries,
-            max_bytes=max_bytes,
+            max_bytes=byte_limit,
             allowed_hosts=allowed_hosts,
             reject_login_path=reject_login_path,
             **kwargs,
         ).content
+
+    def get_response(
+        self,
+        url: str,
+        *,
+        headers: dict[str, str] | None = None,
+        expected_format: ExpectedFormat | None = None,
+        retries: int = 0,
+        max_bytes: int | None = None,
+        allowed_hosts: Collection[str] | None = None,
+        reject_login_path: bool = False,
+        **kwargs: Any,
+    ) -> httpx.Response:
+        """Return a bounded HTTP response, including its validated final URL."""
+        byte_limit = self.max_response_bytes if max_bytes is None else max_bytes
+        return self._get_http_response(
+            url,
+            headers,
+            expected_format=expected_format,
+            retries=retries,
+            max_bytes=byte_limit,
+            allowed_hosts=allowed_hosts,
+            reject_login_path=reject_login_path,
+            **kwargs,
+        )
 
     def _get_http_response(
         self,
@@ -297,24 +499,28 @@ class Crawler:
         headers: dict[str, str] | None,
         expected_format: ExpectedFormat | None = None,
         retries: int = 1,
-        max_bytes: int = MAX_RESPONSE_BYTES,
+        max_bytes: int | None = None,
         allowed_hosts: Collection[str] | None = None,
         reject_login_path: bool = False,
         **kwargs: Any,
     ) -> httpx.Response:
+        max_bytes = self.max_response_bytes if max_bytes is None else max_bytes
         merged_headers = {**self.headers, **(headers or {})}
         attempt_limit = min(max(0, retries), MAX_RETRIES)
-        deadline = time.monotonic() + MAX_REQUEST_DURATION_SECONDS
+        deadline = time.monotonic() + self.max_request_duration
         for attempt in range(attempt_limit + 1):
             if time.monotonic() >= deadline:
                 raise NetworkError(f"Request exceeded its time budget for {url}")
             request_url = url
             try:
                 if self._client is None:
+                    transport = self._new_pinned_transport()
                     with httpx.Client(
                         headers=merged_headers,
                         timeout=self.timeout,
                         follow_redirects=False,
+                        trust_env=False,
+                        transport=transport,
                     ) as client:
                         response = self._request_limited(
                             client,
@@ -346,6 +552,9 @@ class Crawler:
                         time.sleep(delay)
                         continue
                 raise NetworkError(f"Request failed for {url}: {exc}") from exc
+            finally:
+                if self._client is None:
+                    self._http_transport = None
 
             challenge = ResponseGuard.is_waf_challenge(response)
             retryable = response.status_code == 429 or 500 <= response.status_code <= 599
@@ -400,7 +609,7 @@ class Crawler:
             raise ValueError("max_bytes must be positive")
 
         current_url = url
-        for redirect_count in range(_MAX_REDIRECTS + 1):
+        for redirect_count in range(self.max_redirects + 1):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise NetworkError(f"Request exceeded its time budget for {url}")
@@ -426,7 +635,7 @@ class Crawler:
                     location = response.headers.get("location")
                     if not location:
                         break
-                    if redirect_count == _MAX_REDIRECTS:
+                    if redirect_count == self.max_redirects:
                         raise NetworkError(f"Too many redirects while requesting {url}")
                     current_url = urljoin(str(response.url), location)
                     self._validate_safe_url(current_url, allowed_hosts, reject_login_path)
@@ -481,23 +690,62 @@ class Crawler:
         allowed_hosts: Collection[str] | None = None,
         reject_login_path: bool = False,
     ) -> None:
-        Crawler._validate_url(
+        addresses = Crawler._validate_url(
             url,
             allowed_hosts,
             reject_login_path,
-            self._validated_public_hosts,
+            None if self.revalidate_dns else self._validated_public_hosts,
         )
+        host = _normalize_hostname(urlsplit(url).hostname or "")
+        self._validated_public_hosts[host] = addresses
+        if self._http_transport is not None:
+            self._http_transport.set_pins(host, addresses)
+
+    def _new_pinned_transport(self) -> _PinnedHTTPTransport:
+        transport = _PinnedHTTPTransport()
+        for host, addresses in self._validated_public_hosts.items():
+            transport.set_pins(host, addresses)
+        self._http_transport = transport
+        return transport
+
+    def _browser_pins_for(
+        self,
+        url: str,
+        allowed_hosts: Collection[str] | None,
+    ) -> dict[str, tuple[str, ...]]:
+        requested_host = _normalize_hostname(urlsplit(url).hostname or "")
+        pins = {requested_host: self._validated_public_hosts[requested_host]}
+        for allowed_host in allowed_hosts or ():
+            normalized = _normalize_hostname(allowed_host)
+            if normalized in pins:
+                continue
+            try:
+                addresses = Crawler._validate_url(
+                    f"https://{allowed_host}/",
+                    allowed_hosts,
+                    False,
+                    self._validated_public_hosts if not self.revalidate_dns else None,
+                )
+            except NetworkError:
+                logger.warning(
+                    "Browser host %s could not be pinned and will be blocked",
+                    allowed_host,
+                )
+                continue
+            self._validated_public_hosts[normalized] = addresses
+            pins[normalized] = addresses
+        return pins
 
     @staticmethod
     def _validate_url(
         url: str,
         allowed_hosts: Collection[str] | None,
         reject_login_path: bool,
-        validated_public_hosts: set[str] | None = None,
-    ) -> None:
+        validated_public_hosts: dict[str, tuple[str, ...]] | None = None,
+    ) -> tuple[str, ...]:
         try:
             parsed = urlsplit(url)
-            host = (parsed.hostname or "").casefold().rstrip(".")
+            host = _normalize_hostname(parsed.hostname or "")
             port = parsed.port
         except ValueError as exc:
             raise NetworkError(f"Invalid URL: {url}") from exc
@@ -518,21 +766,28 @@ class Crawler:
             raise NetworkError(f"Non-public IP destinations are not allowed: {url}")
 
         if allowed_hosts is not None:
-            permitted = {entry.casefold().rstrip(".") for entry in allowed_hosts}
-            if host not in permitted:
+            permitted = {_normalize_hostname(entry) for entry in allowed_hosts}
+            if not any(
+                host == allowed or host.endswith(f".{allowed}")
+                for allowed in permitted
+            ):
                 raise NetworkError(f"URL host is not allowed: {host}")
-        if address is None and (
-            validated_public_hosts is None or host not in validated_public_hosts
-        ):
+        addresses: tuple[str, ...]
+        if address is not None:
+            addresses = (str(address),)
+        elif validated_public_hosts is not None and host in validated_public_hosts:
+            addresses = validated_public_hosts[host]
+        else:
             try:
-                addresses = socket.getaddrinfo(
+                records = socket.getaddrinfo(
                     host,
                     port or 443,
                     type=socket.SOCK_STREAM,
                 )
             except socket.gaierror as exc:
                 raise NetworkError(f"Could not resolve URL host: {host}") from exc
-            for entry in addresses:
+            resolved_addresses: list[str] = []
+            for entry in records:
                 resolved_host_value = entry[4][0]
                 if not isinstance(resolved_host_value, str):
                     raise NetworkError(
@@ -549,13 +804,28 @@ class Crawler:
                     raise NetworkError(
                         f"URL host resolves to a non-public IP address: {host}"
                     )
+                normalized_address = str(resolved_address)
+                if normalized_address not in resolved_addresses:
+                    resolved_addresses.append(normalized_address)
+            addresses = tuple(resolved_addresses)
+            if not addresses:
+                raise NetworkError(f"URL host has no public IP addresses: {host}")
             if validated_public_hosts is not None:
-                validated_public_hosts.add(host)
+                validated_public_hosts[host] = addresses
         if reject_login_path and any(
             segment.casefold() in _LOGIN_SEGMENTS
             for segment in parsed.path.split("/")
         ):
             raise NetworkError(f"Login URLs are not allowed: {url}")
+        return addresses
+
+
+def _is_ip_address(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return True
 
 
 class ResponseGuard:

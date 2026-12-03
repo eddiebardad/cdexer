@@ -319,7 +319,11 @@ def test_rendered_requests_reuse_chromium_and_close_each_page(
     assert results == ["<html>0</html>", "<html>1</html>", "<html>2</html>"]
     playwright_factory.assert_called_once_with()
     manager.start.assert_called_once_with()
-    playwright.chromium.launch.assert_called_once_with(headless=True)
+    playwright.chromium.launch.assert_called_once()
+    launch_kwargs = playwright.chromium.launch.call_args.kwargs
+    assert launch_kwargs["headless"] is True
+    assert "--no-proxy-server" in launch_kwargs["args"]
+    assert launch_kwargs["args"][-1].endswith("MAP * ~NOTFOUND")
     browser.new_context.assert_called_once_with(
         user_agent="CursodexBot/1.0 (+https://cursodex.com; academic research index)"
     )

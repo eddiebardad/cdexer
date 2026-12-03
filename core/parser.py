@@ -2,15 +2,25 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import tempfile
 import urllib.parse
+from collections import Counter
+from collections.abc import Iterable, Iterator
 from typing import Any
 
 from bs4 import BeautifulSoup
 from pydantic import ValidationError
 
-from core.extractor import detect_access_type_from_html, extract_course_candidates
-from schemas.models import Course
+from core.extractor import (
+    detect_access_type_from_html,
+    extract_course_candidates,
+    extract_ssr_json_candidates,
+)
+from core.manifest import _compile_safe_pattern
+from core.quality import is_placeholder_course_title
+from schemas.models import Course, clean_text_field
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -196,6 +206,221 @@ class Parser:
         if not candidates and allow_dom_fallback:
             return Parser._parse_dom_fallback(html, url, defaults)
         return None
+
+
+class CoursehoodGate:
+    """Require course evidence before accepting declarative catalog pages."""
+
+    _CURRICULUM_SIGNALS = (
+        "curriculum",
+        "syllabus",
+        "lesson",
+        "module",
+        "unit",
+        "learning objective",
+        "course content",
+        "duration",
+        "certificate",
+        "enroll",
+        "instructor",
+    )
+
+    @classmethod
+    def parse_page(
+        cls,
+        html: str,
+        url: str,
+        defaults: dict[str, Any],
+        params: dict[str, Any],
+        *,
+        allow_dom_fallback: bool,
+    ) -> tuple[Course, str] | None:
+        for candidate in (
+            *extract_course_candidates(html, url),
+            *extract_ssr_json_candidates(html, url),
+        ):
+            course = cls.make_course(candidate, url, defaults)
+            if course is not None:
+                return course, "structured"
+
+        selectors = params.get("selectors")
+        if isinstance(selectors, dict):
+            selected = cls._parse_selectors(html, url, defaults, selectors)
+            if selected is not None:
+                return selected, "selectors"
+
+        if allow_dom_fallback:
+            dom_course = cls._parse_heuristic_dom(html, url, defaults, params)
+            if dom_course is not None:
+                return dom_course, "dom"
+        return None
+
+    @staticmethod
+    def make_course(
+        values: dict[str, Any],
+        url: str,
+        defaults: dict[str, Any],
+    ) -> Course | None:
+        course_values = dict(values)
+        for key, value in defaults.items():
+            if key == "provider" or course_values.get(key) is None:
+                course_values[key] = value
+        course_values["url"] = values.get("url") or url
+        try:
+            return Course(**course_values)
+        except (ValidationError, ValueError, TypeError):
+            return None
+
+    @classmethod
+    def _parse_selectors(
+        cls,
+        html: str,
+        url: str,
+        defaults: dict[str, Any],
+        selectors: dict[str, Any],
+    ) -> Course | None:
+        title_selector = selectors.get("title")
+        description_selector = selectors.get("description")
+        if not isinstance(title_selector, str) or not isinstance(description_selector, str):
+            return None
+        soup = BeautifulSoup(html, "html.parser")
+        marker_selector = selectors.get("course_marker")
+        if isinstance(marker_selector, str) and soup.select_one(marker_selector) is None:
+            return None
+        title_element = soup.select_one(title_selector)
+        description_element = soup.select_one(description_selector)
+        if title_element is None or description_element is None:
+            return None
+        title = clean_text_field(title_element.get_text(" ", strip=True))
+        description = clean_text_field(description_element.get_text(" ", strip=True))
+        if (
+            title is None
+            or is_placeholder_course_title(title)
+            or description is None
+            or len(description) < 40
+        ):
+            return None
+
+        values: dict[str, Any] = {
+            "name": title,
+            "description": description,
+            "url": url,
+        }
+        for source, target in (
+            ("language", "in_language"),
+            ("level", "educational_level"),
+            ("duration", "time_required"),
+            ("category", "category"),
+            ("author", "authors"),
+            ("image", "image"),
+        ):
+            selector = selectors.get(source)
+            if not isinstance(selector, str):
+                continue
+            element = soup.select_one(selector)
+            if element is None:
+                continue
+            if source == "image":
+                value = element.get("src") or element.get("content") or element.get_text(" ", strip=True)
+            else:
+                value = element.get_text(" ", strip=True)
+            if isinstance(value, str) and value.strip():
+                values[target] = [value.strip()] if target == "authors" else value.strip()
+        return cls.make_course(values, url, defaults)
+
+    @classmethod
+    def _parse_heuristic_dom(
+        cls,
+        html: str,
+        url: str,
+        defaults: dict[str, Any],
+        params: dict[str, Any],
+    ) -> Course | None:
+        patterns = params.get("url_include")
+        if not isinstance(patterns, list) or not patterns:
+            return None
+        try:
+            if not any(
+                _compile_safe_pattern(pattern).search(url)
+                for pattern in patterns
+                if isinstance(pattern, str)
+            ):
+                return None
+        except ValueError:
+            return None
+        if Parser._blocked_fallback_path(url):
+            return None
+
+        soup = BeautifulSoup(html, "html.parser")
+        heading = soup.find("h1")
+        if heading is None:
+            return None
+        title = clean_text_field(heading.get_text(" ", strip=True))
+        if title is None or is_placeholder_course_title(title):
+            return None
+        main_content = soup.find(["main", "article"]) or soup.body or soup
+        paragraphs = [
+            clean_text_field(paragraph.get_text(" ", strip=True))
+            for paragraph in main_content.find_all("p")
+        ]
+        description = next(
+            (value for value in paragraphs if value is not None and len(value) >= 60),
+            None,
+        )
+        if description is None:
+            meta = Parser._meta_content(soup, property_name="description", name=True)
+            description = clean_text_field(meta)
+        if description is None or len(description) < 60:
+            return None
+
+        visible_text = main_content.get_text(" ", strip=True).casefold()
+        if sum(signal in visible_text for signal in cls._CURRICULUM_SIGNALS) < 2:
+            return None
+        html_element = soup.find("html")
+        language = html_element.get("lang") if html_element else None
+        image = Parser._meta_content(soup, property_name="og:image")
+        values: dict[str, Any] = {
+            "name": title,
+            "description": description,
+            "url": url,
+            "in_language": language,
+            "image": image,
+        }
+        return cls.make_course(values, url, defaults)
+
+    @staticmethod
+    def _description_fingerprint(course: Course) -> str:
+        normalized = " ".join((course.description or "").casefold().split())
+        return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+
+    @classmethod
+    def filter_batch(
+        cls,
+        records: Iterable[tuple[Course, str]],
+    ) -> Iterator[Course]:
+        counts: Counter[str] = Counter()
+        with tempfile.TemporaryFile(mode="w+t", encoding="utf-8", newline="\n") as stage:
+            for course, evidence in records:
+                fingerprint = cls._description_fingerprint(course)
+                counts[fingerprint] += 1
+                stage.write(
+                    json.dumps(
+                        {
+                            "course": course.model_dump(mode="json"),
+                            "evidence": evidence,
+                            "description": fingerprint,
+                        },
+                        ensure_ascii=False,
+                        separators=(",", ":"),
+                    )
+                    + "\n"
+                )
+            stage.seek(0)
+            for line in stage:
+                record = json.loads(line)
+                if record["evidence"] == "dom" and counts[record["description"]] > 1:
+                    continue
+                yield Course.model_validate(record["course"])
 
 
 def parse_course_page(

@@ -2,7 +2,7 @@
 
 [Documentación web en GitHub Pages](https://eddiebardad.github.io/cdexer/) · [Repositorio en GitHub](https://github.com/eddiebardad/cdexer) · [Releases](https://github.com/eddiebardad/cdexer/releases)
 
-**cdexer 1.0.0** es un programa CLI independiente en Python para extraer, normalizar y clasificar metadatos de cursos abiertos. Emite JSONL, JSON-LD o CSV y enlaza a los proveedores originales; no aloja sus contenidos.
+**cdexer 1.1.0** es un programa CLI independiente en Python para extraer, normalizar y clasificar metadatos de cursos abiertos. Emite JSONL, JSON-LD o CSV y enlaza a los proveedores originales; no aloja sus contenidos.
 
 La instalación y el uso del CLI no requieren servidor, base de datos externa, n8n, Omeka S ni DexGrid. Sí se necesita acceso de red a las fuentes seleccionadas para obtener sus metadatos.
 
@@ -18,7 +18,7 @@ flowchart LR
 
 El proceso es stateless: lee fuentes, normaliza un modelo común y escribe la salida solicitada. No conecta con un repositorio de destino.
 
-## Proveedores activos en v1.0.0
+## Proveedores activos en v1.1.0
 
 | Identificador | Fuente y motor | Idioma predominante | Política de acceso |
 |---|---|---|---|
@@ -33,7 +33,11 @@ OpenLearn prueba primero HTTPX para sitemaps y páginas. Si Cloudflare devuelve 
 
 El catálogo, las credenciales por defecto y su modo de resolución se declaran en [`mappings/providers.yml`](mappings/providers.yml) y se validan con Pydantic. `access_type_mode: fixed` hace heredar `default_access_type` a todos los cursos gratuitos; `detect` conserva la credencial inferida de metadatos/HTML y usa el default solo si no hay señal explícita. Los cursos de pago se siguen omitiendo antes de consumir `--limit`. `BatchQualityGate` no rechaza por credencial y solo exige `is_accessible_for_free is true`. El driver genérico `sitemap_jsonld` permite incorporar fuentes estándar con una entrada YAML.
 
-El comando principal es `cdexer`; el binario `cursodex` se conserva como alias de compatibilidad. Ambos aceptan `--version` y `-V`, que informan `cdexer 1.0.0`. Los conectores omiten títulos de prueba conocidos antes de aplicar `--limit`; Aprende.org elimina únicamente los saludos de plantilla iniciales y cierres promocionales finales, sin recortar texto intermedio ni invalidar descripciones vacías. Proveedores estándar respaldados por drivers genéricos, como `sitemap_jsonld`, pueden declararse solo en YAML; los flujos que requieren APIs o transformaciones específicas siguen necesitando un conector dedicado.
+El comando principal es `cdexer`; el binario `cursodex` se mantiene como alias de compatibilidad hacia `cdexer`. Ambos aceptan `--version` y `-V`, que informan `cdexer 1.1.0`. Los conectores omiten títulos de prueba conocidos antes de aplicar `--limit`; Aprende.org elimina únicamente los saludos de plantilla iniciales y cierres promocionales finales, sin recortar texto intermedio ni invalidar descripciones vacías.
+
+El manifiesto activo es único y se resuelve en este orden: `--providers-file <ruta>`, `CDEXER_PROVIDERS_FILE` y `mappings/providers.yml`. El manifiesto de usuario sustituye por completo al manifiesto semilla; no se mezclan listas. Los perfiles pueden usar los drivers `sitemap_html`, `jsonld_itemlist`, `html_catalog` y `rss_catalog`, además de los conectores existentes. `CoursehoodGate` exige evidencia estructurada, selectores explícitos o señales DOM controladas antes de aceptar una ficha.
+
+`cdexer probe <seed_url> --json` realiza un sondeo acotado de una fuente pública y devuelve puntuaciones, señales WAF y un perfil YAML sugerido. `cdexer providers list|validate` consulta y valida offline el manifiesto activo; `cdexer providers set --from-json <archivo|->` y `remove <id>` modifican un manifiesto con escritura atómica. Los proveedores con `enabled: false` se omiten de `--provider all`; una ejecución explícita requiere `--allow-disabled`.
 
 ## Inicio rápido
 
@@ -81,12 +85,19 @@ Ayuda verificada con `uv run cdexer run --help`:
 | `--resume` | Reanuda una extracción JSONL interrumpida en un archivo | desactivado |
 | `--since` | Filtra sitemaps por `<lastmod>` anterior a una fecha ISO | — |
 | `--cache-dir` | Caché persistente opcional de detalles de Aprende.org | — |
+| `--providers-file` | Sustituye el manifiesto de proveedores para esta ejecución | `CDEXER_PROVIDERS_FILE` o `mappings/providers.yml` |
+| `--allow-disabled` | Permite ejecutar explícitamente un proveedor deshabilitado | desactivado |
 
 ```bash
 uv run cdexer providers
 uv run cdexer providers --format json
+uv run cdexer providers validate
+uv run cdexer providers list --providers-file providers.local.yml --format json
+uv run cdexer probe https://example.org/catalog --json
 uv run cdexer run --provider all --skip-waf-sensitive --limit 20 --output -
 ```
+
+Para administrar un manifiesto propio, copia `mappings/providers.yml` y pasa su ruta con `--providers-file` o configura `CDEXER_PROVIDERS_FILE`. `providers set --from-json` acepta un objeto de proveedor JSON, la salida JSON completa de `probe`, un perfil YAML o `-` para stdin; `set` y `remove` validan el archivo completo y reemplazan el destino atómicamente.
 
 Ejemplos:
 
@@ -118,7 +129,7 @@ uv run cdexer run -p openlearn --limit 0 --format jsonl --output openlearn.jsonl
 
 ## Taxonomía Cursodex
 
-El vocabulario de [mappings/vocab_map.yml](mappings/vocab_map.yml) contiene **17 etiquetas canónicas** basadas en UNESCO CINE-F 2013 y complementadas por DigComp 2.2, DigCompEdu, EntreComp, LifeComp y GreenComp. La versión 1.0.0 conserva las categorías y los contratos de exportación; JSONL incorpora un indicador retrocompatible de catálogo completo y protege los destinos ante lotes vacíos o truncados.
+El vocabulario de [mappings/vocab_map.yml](mappings/vocab_map.yml) contiene **17 etiquetas canónicas** basadas en UNESCO CINE-F 2013 y complementadas por DigComp 2.2, DigCompEdu, EntreComp, LifeComp y GreenComp. La versión 1.1.0 conserva las categorías y los contratos de exportación; JSONL incorpora un indicador retrocompatible de catálogo completo y protege los destinos ante lotes vacíos o truncados.
 
 | # | Código CINE-F | Categoría |
 |---:|---|---|
@@ -185,7 +196,7 @@ legacy/
 
 ## Desarrollo y verificación
 
-La suite actual contiene **530 casos** y usa respuestas simuladas; la verificación de release no debe hacer solicitudes reales a proveedores.
+La suite actual contiene **548 casos** y usa respuestas simuladas; la verificación de release no debe hacer solicitudes reales a proveedores.
 
 ```bash
 uv run pytest -v

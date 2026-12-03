@@ -79,6 +79,7 @@ def _clean_aprende_description(value: str | None) -> str | None:
 
 class AprendeProvider(ProviderBase):
     provider_name = "Aprende"
+    provider_id = "aprende"
     provider_aliases: ClassVar[tuple[str, ...]] = ("aprende", "capacitate")
     default_url = "https://aprende.org/cursos"
 

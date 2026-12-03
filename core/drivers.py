@@ -5,10 +5,11 @@ from __future__ import annotations
 import gzip
 import io
 import re
+from collections import deque
 from collections.abc import Callable, Iterable, Iterator
 from datetime import date, datetime
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 from defusedxml import ElementTree as ET
 from defusedxml.common import DefusedXmlException
@@ -21,8 +22,17 @@ from core.exceptions import (
     UpstreamFormatError,
     WAFChallengeError,
 )
-from core.extractor import detect_access_type_from_html, extract_course_candidates
-from core.manifest import ProviderDefinition
+from core.extractor import (
+    detect_access_type_from_html,
+    extract_course_candidates,
+    extract_itemlist_entries,
+)
+from core.manifest import (
+    ProviderDefinition,
+    _compile_safe_pattern,
+    provider_definition_scope,
+)
+from core.parser import CoursehoodGate, Parser
 from core.quality import is_placeholder_course_title
 from schemas.models import Course
 from utils.logger import get_logger
@@ -62,6 +72,7 @@ def run_driver(
     since: str | None = None,
     skip_urls: set[str] | None = None,
     cache_dir: str | None = None,
+    transport: str = "httpx",
 ) -> Iterable[Course]:
     driver = _DRIVERS.get(name)
     if driver is None:
@@ -71,8 +82,9 @@ def run_driver(
         _since=since,
         _skip_urls=skip_urls,
         _cache_dir=cache_dir,
+        _transport=transport,
     )
-    return driver(
+    results = driver(
         provider_adapter,
         url,
         provider,
@@ -80,6 +92,21 @@ def run_driver(
         limit,
         enable_modules,
     )
+    return _with_provider_definition(results, provider)
+
+
+def _with_provider_definition(
+    records: Iterable[Course],
+    provider: ProviderDefinition,
+) -> Iterator[Course]:
+    iterator = iter(records)
+    while True:
+        try:
+            with provider_definition_scope(provider):
+                record = next(iterator)
+        except StopIteration:
+            return
+        yield record
 
 
 def _adapter_scrape(
@@ -506,6 +533,561 @@ def _sitemap_jsonld(
             finally:
                 adapter.url_error_count = driver.url_error_count
                 adapter.enumeration_complete = driver.enumeration_complete
+
+    return iter_courses()
+
+
+def _course_defaults(provider: ProviderDefinition) -> dict[str, Any]:
+    return {
+        "provider": provider.name,
+        "in_language": provider.default_language,
+        "access_type": provider.default_access_type,
+    }
+
+
+def _matches_profile_url(url: str, params: dict[str, Any]) -> bool:
+    includes = params.get("url_include", [])
+    excludes = params.get("url_exclude", [])
+    try:
+        if includes and not any(
+            _compile_safe_pattern(pattern).search(url) for pattern in includes
+        ):
+            return False
+        return not any(_compile_safe_pattern(pattern).search(url) for pattern in excludes)
+    except (TypeError, ValueError):
+        return False
+
+
+def _safe_course_url(
+    crawler: Crawler,
+    provider: ProviderDefinition,
+    url: str,
+) -> bool:
+    try:
+        crawler._validate_safe_url(url, provider.allowed_hosts, reject_login_path=True)
+    except NetworkError:
+        return False
+    parsed = urlsplit(url)
+    return bool(parsed.path and parsed.path != "/")
+
+
+def _fetch_course_records(
+    crawler: Crawler,
+    provider: ProviderDefinition,
+    params: dict[str, Any],
+    urls: Iterable[str],
+    *,
+    allow_dom_fallback: bool,
+    state: dict[str, Any],
+) -> Iterator[tuple[Course, str]]:
+    seen: set[str] = set()
+    defaults = _course_defaults(provider)
+    for url in urls:
+        if url in seen or not _matches_profile_url(url, params):
+            continue
+        seen.add(url)
+        if not _safe_course_url(crawler, provider, url):
+            state["url_error_count"] += 1
+            state["complete"] = False
+            continue
+        try:
+            html = crawler.get(
+                url,
+                render=params.get("_transport") == "browser",
+                expected_format="html",
+                allowed_hosts=provider.allowed_hosts,
+                reject_login_path=True,
+                max_bytes=MAX_RESPONSE_BYTES,
+            )
+        except (NetworkError, ParsingError) as exc:
+            state["url_error_count"] += 1
+            state["complete"] = False
+            logger.warning("Generic course fetch skipped url=%s error=%s", url, exc)
+            continue
+        parsed = CoursehoodGate.parse_page(
+            html,
+            url,
+            defaults,
+            params,
+            allow_dom_fallback=allow_dom_fallback,
+        )
+        if parsed is not None:
+            yield parsed
+
+
+def _sitemap_locations(
+    crawler: Crawler,
+    provider: ProviderDefinition,
+    params: dict[str, Any],
+    state: dict[str, Any],
+) -> list[str]:
+    configured = params.get("sitemap_urls")
+    sitemap_urls = list(configured) if isinstance(configured, list) else []
+    max_pages = int(params.get("max_pages", 100))
+    if not sitemap_urls:
+        origin = f"https://{urlsplit(provider.base_url).netloc}"
+        robots_url = params.get("robots_url") or f"{origin}/robots.txt"
+        try:
+            robots = crawler.get(
+                str(robots_url),
+                allowed_hosts=provider.allowed_hosts,
+                max_bytes=MAX_RESPONSE_BYTES,
+            )
+        except (NetworkError, ParsingError) as exc:
+            state["url_error_count"] += 1
+            state["complete"] = False
+            logger.warning("Could not read robots.txt for provider=%s: %s", provider.id, exc)
+            robots = ""
+        for line in robots.splitlines():
+            directive, separator, value = line.partition(":")
+            if separator and directive.strip().casefold() == "sitemap":
+                sitemap_urls.append(value.strip())
+        sitemap_urls.append(f"{origin}/sitemap.xml")
+
+    discovered: list[str] = []
+    seen_sitemaps: set[str] = set()
+    seen_courses: set[str] = set()
+    document_count = 0
+    truncated = False
+
+    def visit(sitemap_url: str, depth: int) -> None:
+        nonlocal document_count, truncated
+        if depth > 10 or document_count >= 100 or len(seen_courses) >= MAX_SITEMAP_URLS:
+            truncated = True
+            return
+        if sitemap_url in seen_sitemaps:
+            return
+        seen_sitemaps.add(sitemap_url)
+        if not _safe_sitemap_url(crawler, provider, sitemap_url):
+            state["url_error_count"] += 1
+            state["complete"] = False
+            return
+        document_count += 1
+        try:
+            payload = crawler.get_bytes(
+                sitemap_url,
+                expected_format="xml",
+                allowed_hosts=provider.allowed_hosts,
+                max_bytes=MAX_RESPONSE_BYTES,
+            )
+            if payload.startswith(b"\x1f\x8b"):
+                with gzip.GzipFile(fileobj=io.BytesIO(payload)) as compressed:
+                    payload = compressed.read(MAX_RESPONSE_BYTES + 1)
+                if len(payload) > MAX_RESPONSE_BYTES:
+                    raise UpstreamFormatError("Decompressed sitemap exceeded the byte limit")
+            root = ET.fromstring(payload)
+        except (NetworkError, ParsingError, OSError, EOFError, ET.ParseError, DefusedXmlException) as exc:
+            state["url_error_count"] += 1
+            state["complete"] = False
+            logger.warning("Generic sitemap skipped url=%s error=%s", sitemap_url, exc)
+            return
+
+        root_name = root.tag.rsplit("}", 1)[-1].casefold()
+        if root_name not in {"urlset", "sitemapindex"}:
+            state["url_error_count"] += 1
+            state["complete"] = False
+            return
+        for entry in root.iter():
+            if len(discovered) >= max_pages:
+                truncated = True
+                return
+            if entry.tag.rsplit("}", 1)[-1].casefold() != "loc" or not entry.text:
+                continue
+            location = entry.text.strip()
+            if root_name == "sitemapindex":
+                if location.casefold().endswith((".xml", ".xml.gz")):
+                    visit(location, depth + 1)
+                continue
+            if (
+                location not in seen_courses
+                and len(seen_courses) < MAX_SITEMAP_URLS
+                and _safe_course_url(crawler, provider, location)
+                and _matches_profile_url(location, params)
+            ):
+                seen_courses.add(location)
+                discovered.append(location)
+        if len(discovered) >= max_pages:
+            truncated = True
+
+    for sitemap_url in sitemap_urls:
+        if len(discovered) >= max_pages:
+            truncated = True
+            break
+        visit(sitemap_url, 0)
+    if truncated:
+        state["complete"] = False
+    return discovered[:max_pages]
+
+
+def _safe_sitemap_url(
+    crawler: Crawler,
+    provider: ProviderDefinition,
+    url: str,
+) -> bool:
+    if not url.casefold().split("?", 1)[0].endswith((".xml", ".xml.gz")):
+        return False
+    try:
+        crawler._validate_safe_url(url, provider.allowed_hosts)
+    except NetworkError:
+        return False
+    return True
+
+
+@register_driver("sitemap_html")
+def _sitemap_html(
+    adapter: Any,
+    url: str,
+    provider: ProviderDefinition,
+    params: dict[str, Any],
+    limit: int,
+    enable_modules: bool,
+) -> Iterable[Course]:
+    del url, enable_modules
+
+    def iter_courses() -> Iterator[Course]:
+        state: dict[str, Any] = {"url_error_count": 0, "complete": True}
+        emitted = 0
+        try:
+            with Crawler(render=params.get("_transport") == "browser") as crawler:
+                urls = _sitemap_locations(crawler, provider, params, state)
+                records = _fetch_course_records(
+                    crawler,
+                    provider,
+                    params,
+                    urls,
+                    allow_dom_fallback=bool(params.get("allow_dom_fallback", True)),
+                    state=state,
+                )
+                for course in CoursehoodGate.filter_batch(records):
+                    yield course
+                    emitted += 1
+                    if limit > 0 and emitted >= limit:
+                        state["complete"] = False
+                        break
+        finally:
+            adapter.url_error_count = state["url_error_count"]
+            adapter.enumeration_complete = bool(
+                state["complete"] and limit == 0 and state["url_error_count"] == 0
+            )
+
+    return iter_courses()
+
+
+@register_driver("jsonld_itemlist")
+def _jsonld_itemlist(
+    adapter: Any,
+    url: str,
+    provider: ProviderDefinition,
+    params: dict[str, Any],
+    limit: int,
+    enable_modules: bool,
+) -> Iterable[Course]:
+    del enable_modules
+
+    def iter_courses() -> Iterator[Course]:
+        state: dict[str, Any] = {"url_error_count": 0, "complete": True}
+        seeds = params.get("seed_urls") or [params.get("base_url") or url]
+        max_pages = int(params.get("max_pages", 100))
+        emitted = 0
+        entry_count = 0
+        enumeration_verified = False
+        try:
+            with Crawler(render=params.get("_transport") == "browser") as crawler:
+                detail_urls: list[str] = []
+                records: list[tuple[Course, str]] = []
+                defaults = _course_defaults(provider)
+                for seed_index, seed in enumerate(seeds):
+                    if not _safe_course_url(crawler, provider, seed):
+                        state["url_error_count"] += 1
+                        state["complete"] = False
+                        continue
+                    try:
+                        html = crawler.get(
+                            seed,
+                            render=params.get("_transport") == "browser",
+                            expected_format="html",
+                            allowed_hosts=provider.allowed_hosts,
+                            reject_login_path=True,
+                        )
+                    except (NetworkError, ParsingError) as exc:
+                        state["url_error_count"] += 1
+                        state["complete"] = False
+                        logger.warning("ItemList seed skipped url=%s error=%s", seed, exc)
+                        continue
+                    entries = extract_itemlist_entries(
+                        html,
+                        seed,
+                        max_entries=max_pages + 1,
+                    )
+                    if entries:
+                        enumeration_verified = True
+                    remaining_capacity = max_pages - entry_count
+                    if len(entries) > remaining_capacity:
+                        state["complete"] = False
+                    for candidate, detail_url in entries[:remaining_capacity]:
+                        if entry_count >= max_pages:
+                            state["complete"] = False
+                            break
+                        entry_count += 1
+                        if detail_url and _matches_profile_url(detail_url, params):
+                            if params.get("follow_detail", True):
+                                detail_urls.append(detail_url)
+                            elif candidate is not None:
+                                course = CoursehoodGate.make_course(candidate, detail_url, defaults)
+                                if course is not None:
+                                    records.append((course, "structured"))
+                        elif candidate is not None:
+                            course = CoursehoodGate.make_course(candidate, seed, defaults)
+                            if course is not None:
+                                records.append((course, "structured"))
+                    if entry_count >= max_pages and seed_index < len(seeds) - 1:
+                        state["complete"] = False
+                        break
+                if params.get("follow_detail", True):
+                    records.extend(
+                        _fetch_course_records(
+                            crawler,
+                            provider,
+                            params,
+                            detail_urls,
+                            allow_dom_fallback=True,
+                            state=state,
+                        )
+                    )
+                for course in CoursehoodGate.filter_batch(iter(records)):
+                    yield course
+                    emitted += 1
+                    if limit > 0 and emitted >= limit:
+                        state["complete"] = False
+                        break
+        finally:
+            adapter.url_error_count = state["url_error_count"]
+            adapter.enumeration_complete = bool(
+                enumeration_verified
+                and state["complete"]
+                and limit == 0
+                and state["url_error_count"] == 0
+            )
+
+    return iter_courses()
+
+
+@register_driver("html_catalog")
+def _html_catalog(
+    adapter: Any,
+    url: str,
+    provider: ProviderDefinition,
+    params: dict[str, Any],
+    limit: int,
+    enable_modules: bool,
+) -> Iterable[Course]:
+    del enable_modules
+
+    def iter_courses() -> Iterator[Course]:
+        state: dict[str, Any] = {"url_error_count": 0, "complete": True}
+        seeds = params.get("seed_urls") or [params.get("base_url") or url]
+        max_pages = int(params.get("max_pages", 20))
+        max_queued_urls = max_pages * 100
+        visited: set[str] = set()
+        queue = deque(seeds)
+        emitted = 0
+        reached_page_cap = False
+        try:
+            with Crawler(render=params.get("_transport") == "browser") as crawler:
+                def records() -> Iterator[tuple[Course, str]]:
+                    nonlocal reached_page_cap
+                    while queue:
+                        if len(visited) >= max_pages:
+                            reached_page_cap = True
+                            state["complete"] = False
+                            return
+                        page_url = queue.popleft()
+                        if page_url in visited:
+                            continue
+                        if not _safe_course_url(crawler, provider, page_url):
+                            state["url_error_count"] += 1
+                            state["complete"] = False
+                            continue
+                        visited.add(page_url)
+                        if not _matches_profile_url(page_url, params):
+                            continue
+                        try:
+                            html = crawler.get(
+                                page_url,
+                                render=params.get("_transport") == "browser",
+                                expected_format="html",
+                                allowed_hosts=provider.allowed_hosts,
+                                reject_login_path=True,
+                            )
+                        except (NetworkError, ParsingError) as exc:
+                            state["url_error_count"] += 1
+                            state["complete"] = False
+                            logger.warning("HTML catalog page skipped url=%s error=%s", page_url, exc)
+                            continue
+                        parsed = CoursehoodGate.parse_page(
+                            html,
+                            page_url,
+                            _course_defaults(provider),
+                            params,
+                            allow_dom_fallback=bool(params.get("allow_dom_fallback", True)),
+                        )
+                        if parsed is not None:
+                            yield parsed
+                            continue
+                        soup = Parser.parse_html(html)
+                        for link in Parser.extract_internal_links(soup, page_url):
+                            if link in visited or not _matches_profile_url(link, params):
+                                continue
+                            if len(queue) + len(visited) >= max_queued_urls:
+                                state["complete"] = False
+                                break
+                            queue.append(link)
+                        next_selector = params.get("next_page_selector")
+                        if isinstance(next_selector, str):
+                            next_link = soup.select_one(next_selector)
+                            href = next_link.get("href") if next_link is not None else None
+                            if isinstance(href, str):
+                                next_url = urljoin(page_url, href)
+                                if next_url not in visited and _matches_profile_url(next_url, params):
+                                    if len(queue) + len(visited) >= max_queued_urls:
+                                        state["complete"] = False
+                                    else:
+                                        queue.append(next_url)
+
+                for course in CoursehoodGate.filter_batch(records()):
+                    yield course
+                    emitted += 1
+                    if limit > 0 and emitted >= limit:
+                        state["complete"] = False
+                        break
+        finally:
+            adapter.url_error_count = state["url_error_count"]
+            adapter.enumeration_complete = bool(
+                params.get("complete_when_exhausted", False)
+                and state["complete"]
+                and not reached_page_cap
+                and limit == 0
+                and state["url_error_count"] == 0
+            )
+
+    return iter_courses()
+
+
+@register_driver("rss_catalog")
+def _rss_catalog(
+    adapter: Any,
+    url: str,
+    provider: ProviderDefinition,
+    params: dict[str, Any],
+    limit: int,
+    enable_modules: bool,
+) -> Iterable[Course]:
+    del enable_modules
+
+    def iter_courses() -> Iterator[Course]:
+        state: dict[str, Any] = {"url_error_count": 0, "complete": True}
+        feeds = params.get("feed_urls") or params.get("seed_urls") or [url]
+        max_pages = int(params.get("max_pages", 100))
+        entry_count = 0
+        emitted = 0
+        try:
+            with Crawler(render=params.get("_transport") == "browser") as crawler:
+                records: list[tuple[Course, str]] = []
+                detail_urls: list[str] = []
+                defaults = _course_defaults(provider)
+                for feed_url in feeds:
+                    if not _safe_sitemap_url(crawler, provider, feed_url):
+                        # RSS and Atom feeds need not use an XML filename.
+                        if not _safe_course_url(crawler, provider, feed_url):
+                            state["url_error_count"] += 1
+                            state["complete"] = False
+                            continue
+                    try:
+                        payload = crawler.get_bytes(
+                            feed_url,
+                            expected_format="xml",
+                            allowed_hosts=provider.allowed_hosts,
+                        )
+                        root = ET.fromstring(payload)
+                        if root.tag.rsplit("}", 1)[-1].casefold() not in {"rss", "feed"}:
+                            raise UpstreamFormatError("Expected an RSS 2.0 or Atom feed")
+                    except (NetworkError, ParsingError, ET.ParseError, DefusedXmlException) as exc:
+                        state["url_error_count"] += 1
+                        state["complete"] = False
+                        logger.warning("RSS feed skipped url=%s error=%s", feed_url, exc)
+                        continue
+                    for entry in root.iter():
+                        if entry.tag.rsplit("}", 1)[-1].casefold() not in {"item", "entry"}:
+                            continue
+                        if entry_count >= max_pages:
+                            state["complete"] = False
+                            break
+                        entry_count += 1
+                        fields = {
+                            child.tag.rsplit("}", 1)[-1].casefold(): child
+                            for child in entry
+                        }
+                        title = fields.get("title")
+                        description = fields.get("description") or fields.get("summary") or fields.get("content")
+                        link_element = fields.get("link")
+                        link = ""
+                        if link_element is not None:
+                            link = str(link_element.attrib.get("href") or link_element.text or "").strip()
+                        link = urljoin(feed_url, link)
+                        categories = " ".join(
+                            child.attrib.get("term", "") or child.text or ""
+                            for child in entry
+                            if child.tag.rsplit("}", 1)[-1].casefold() == "category"
+                        ).casefold()
+                        if (
+                            not link
+                            or not _matches_profile_url(link, params)
+                            or not _safe_course_url(crawler, provider, link)
+                        ):
+                            continue
+                        if params.get("follow_detail", True):
+                            detail_urls.append(link)
+                            continue
+                        title_text = (title.text or "").strip() if title is not None else ""
+                        description_text = (
+                            "".join(description.itertext()).strip()
+                            if description is not None
+                            else ""
+                        )
+                        if (
+                            len(description_text) < 40
+                            or not any(marker in categories for marker in ("course", "curso", "learning"))
+                        ):
+                            continue
+                        course = CoursehoodGate.make_course(
+                            {"name": title_text, "description": description_text, "url": link},
+                            link,
+                            defaults,
+                        )
+                        if course is not None:
+                            records.append((course, "structured"))
+                if params.get("follow_detail", True):
+                    records.extend(
+                        _fetch_course_records(
+                            crawler,
+                            provider,
+                            params,
+                            detail_urls,
+                            allow_dom_fallback=True,
+                            state=state,
+                        )
+                    )
+                for course in CoursehoodGate.filter_batch(iter(records)):
+                    yield course
+                    emitted += 1
+                    if limit > 0 and emitted >= limit:
+                        state["complete"] = False
+                        break
+        finally:
+            adapter.url_error_count = state["url_error_count"]
+            adapter.enumeration_complete = bool(
+                state["complete"] and limit == 0 and state["url_error_count"] == 0
+            )
 
     return iter_courses()
 

@@ -1,6 +1,6 @@
 [project]
 name = "cdexer"
-version = "1.0.0"
+version = "1.1.0"
 description = "CLI stateless in Python to extract, normalize, and classify open-course metadata as JSONL, JSON-LD, and CSV."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -11,6 +11,7 @@ keywords = ["open-data", "semantic-web", "schema.org", "dublin-core", "omeka-s",
 dependencies = [
     # --- HTTP y renderizado dinámico ---
     "httpx>=0.27.0",
+    "httpcore>=1.0.0,<2.0.0",
     "playwright>=1.40.0",
 
     # --- Parseo HTML y extracción semántica ---

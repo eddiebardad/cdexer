@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 
 from core.drivers import run_driver
 from core.exceptions import (
+    BrowserUnavailableError,
     HTTPStatusError,
     NetworkError,
     ParsingError,
@@ -24,6 +25,12 @@ from schemas.models import AccessType, Course
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
+_TRANSPORT_AWARE_DRIVERS = {
+    "sitemap_html",
+    "jsonld_itemlist",
+    "html_catalog",
+    "rss_catalog",
+}
 
 
 class _ObservedSkipUrls(set[str]):
@@ -98,6 +105,8 @@ class StrategyRunner:
                     driver_options["since"] = since
                 if cache_dir is not None:
                     driver_options["cache_dir"] = cache_dir
+                if strategy.driver in _TRANSPORT_AWARE_DRIVERS:
+                    driver_options["transport"] = strategy.transport
                 raw_courses = run_driver(
                     strategy.driver,
                     adapter,
@@ -112,7 +121,7 @@ class StrategyRunner:
                     Course.model_validate(
                         {
                             **course.model_dump(),
-                            "provider": course.provider or provider.name,
+                            "provider": provider.name,
                             "in_language": course.in_language or provider.default_language,
                             "access_type": (
                                 provider.default_access_type
@@ -142,7 +151,13 @@ class StrategyRunner:
                         http_waf_hosts.add(exc.host)
                 self._warn(provider_id, strategy, exc)
                 continue
-            except (NetworkError, UpstreamFormatError, ParsingError, QualityGateError) as exc:
+            except (
+                BrowserUnavailableError,
+                NetworkError,
+                UpstreamFormatError,
+                ParsingError,
+                QualityGateError,
+            ) as exc:
                 last_error = exc
                 self._warn(provider_id, strategy, exc)
                 continue
@@ -218,18 +233,33 @@ class StrategyRunner:
                     encoding="utf-8",
                     newline="\n",
                 ) as stage:
-                    raw_courses = run_driver(
-                        strategy.driver,
-                        adapter,
-                        url,
-                        provider,
-                        strategy.params,
-                        limit,
-                        enable_modules,
-                        since,
-                        observed_skip_urls,
-                        cache_dir,
-                    )
+                    if strategy.driver in _TRANSPORT_AWARE_DRIVERS:
+                        raw_courses = run_driver(
+                            strategy.driver,
+                            adapter,
+                            url,
+                            provider,
+                            strategy.params,
+                            limit,
+                            enable_modules,
+                            since,
+                            observed_skip_urls,
+                            cache_dir,
+                            strategy.transport,
+                        )
+                    else:
+                        raw_courses = run_driver(
+                            strategy.driver,
+                            adapter,
+                            url,
+                            provider,
+                            strategy.params,
+                            limit,
+                            enable_modules,
+                            since,
+                            observed_skip_urls,
+                            cache_dir,
+                        )
 
                     def normalized_courses(
                         candidates=raw_courses,
@@ -238,7 +268,7 @@ class StrategyRunner:
                             yield Course.model_validate(
                                 {
                                     **course.model_dump(),
-                                    "provider": course.provider or provider.name,
+                                    "provider": provider.name,
                                     "in_language": (
                                         course.in_language or provider.default_language
                                     ),
@@ -286,7 +316,13 @@ class StrategyRunner:
                     else:
                         http_waf_hosts.add(exc.host)
                 self._warn(provider_id, strategy, exc)
-            except (NetworkError, UpstreamFormatError, ParsingError, QualityGateError) as exc:
+            except (
+                BrowserUnavailableError,
+                NetworkError,
+                UpstreamFormatError,
+                ParsingError,
+                QualityGateError,
+            ) as exc:
                 last_error = exc
                 self._warn(provider_id, strategy, exc)
 
@@ -301,6 +337,9 @@ class StrategyRunner:
         target = (
             strategy.params.get("url")
             or strategy.params.get("sitemap_url")
+            or next(iter(strategy.params.get("sitemap_urls", [])), None)
+            or next(iter(strategy.params.get("feed_urls", [])), None)
+            or next(iter(strategy.params.get("seed_urls", [])), None)
             or strategy.params.get("host")
             or provider.base_url
         )

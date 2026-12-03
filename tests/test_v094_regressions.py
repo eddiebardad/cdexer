@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import socket
+import ssl
 import time
 import unicodedata
 from pathlib import Path
@@ -477,6 +478,108 @@ def test_crawler_caches_public_dns_validation_per_instance(
     crawler._validate_safe_url("https://courses.example/a")
     crawler._validate_safe_url("https://courses.example/b")
     assert calls == 1
+    assert crawler._validated_public_hosts["courses.example"] == ("8.8.8.8",)
+
+
+def test_pinned_backend_connects_to_validated_ip_and_keeps_hostname_for_tls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import httpcore
+    from httpcore._backends.sync import SyncBackend
+
+    calls: list[str] = []
+    tls_hosts: list[str | None] = []
+    tls_contexts: list[ssl.SSLContext] = []
+
+    class FakeStream:
+        def start_tls(
+            self,
+            ssl_context: object,
+            server_hostname: str | None = None,
+            timeout: float | None = None,
+        ) -> FakeStream:
+            del timeout
+            assert isinstance(ssl_context, ssl.SSLContext)
+            tls_contexts.append(ssl_context)
+            tls_hosts.append(server_hostname)
+            return self
+
+        def get_extra_info(self, info: str) -> None:
+            del info
+            return None
+
+    stream = FakeStream()
+
+    def connect_tcp(
+        self: SyncBackend,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options: Any = None,
+    ) -> FakeStream:
+        del self, port, timeout, local_address, socket_options
+        calls.append(host)
+        return stream
+
+    monkeypatch.setattr(SyncBackend, "connect_tcp", connect_tcp)
+    from core.crawler import _PinnedSyncBackend
+
+    backend = _PinnedSyncBackend()
+    backend.set_pins("courses.example", ["93.184.216.34"])
+    connection = httpcore.HTTPConnection(
+        origin=httpcore.URL("https://courses.example").origin,
+        network_backend=backend,
+    )
+    request = httpcore.Request("GET", "https://courses.example/catalog")
+
+    connection._connect(request)
+
+    assert calls == ["93.184.216.34"]
+    assert tls_hosts == ["courses.example"]
+    assert tls_contexts[0].check_hostname is True
+    assert tls_contexts[0].verify_mode == ssl.CERT_REQUIRED
+
+
+def test_crawler_rejects_dns_rebinding_before_http_connect(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    answers = iter(
+        [
+            [
+                (
+                    socket.AF_INET,
+                    socket.SOCK_STREAM,
+                    socket.IPPROTO_TCP,
+                    "",
+                    ("93.184.216.34", 443),
+                )
+            ],
+            [
+                (
+                    socket.AF_INET,
+                    socket.SOCK_STREAM,
+                    socket.IPPROTO_TCP,
+                    "",
+                    ("127.0.0.1", 443),
+                )
+            ],
+        ]
+    )
+    monkeypatch.setattr(
+        "core.crawler.socket.getaddrinfo",
+        lambda *args, **kwargs: next(answers),
+    )
+    from core.crawler import Crawler
+
+    crawler = Crawler(revalidate_dns=True)
+    crawler._validate_safe_url("https://courses.example/catalog")
+    transport = crawler._new_pinned_transport()
+
+    with pytest.raises(NetworkError, match="non-public IP"):
+        crawler._validate_safe_url("https://courses.example/next")
+
+    assert transport.get_pins()["courses.example"] == ("93.184.216.34",)
 
 
 def test_aprende_detail_cache_expires_and_removes_old_fingerprints(

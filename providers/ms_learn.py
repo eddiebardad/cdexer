@@ -26,6 +26,7 @@ _DEFAULT_LOCALE = "es-es"
 
 class MicrosoftLearnProvider(ProviderBase):
     provider_name = "Microsoft Learn"
+    provider_id = "ms_learn"
     provider_aliases: ClassVar[tuple[str, ...]] = (
         "ms_learn",
         "mslearn",

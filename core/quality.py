@@ -125,6 +125,16 @@ class BatchQualityGate:
                 rejected.append(f"record {index}: {exc}")
                 continue
 
+            if course.provider != provider.name:
+                try:
+                    course = Course.model_validate(
+                        {**course.model_dump(), "provider": provider.name}
+                    )
+                except (ValidationError, ValueError, TypeError) as exc:
+                    total += 1
+                    rejected.append(f"record {index}: {exc}")
+                    continue
+
             reason = BatchQualityGate._invalid_reason(course, provider)
             if reason:
                 total += 1
@@ -198,6 +208,18 @@ class BatchQualityGate:
                 if len(rejection_samples) < 50:
                     rejection_samples.append(f"record {index}: {exc}")
                 continue
+
+            if course.provider != provider.name:
+                try:
+                    course = Course.model_validate(
+                        {**course.model_dump(), "provider": provider.name}
+                    )
+                except (ValidationError, ValueError, TypeError) as exc:
+                    total += 1
+                    rejected += 1
+                    if len(rejection_samples) < 50:
+                        rejection_samples.append(f"record {index}: {exc}")
+                    continue
 
             reason = BatchQualityGate._invalid_reason(course, provider)
             if reason:
@@ -288,7 +310,10 @@ class BatchQualityGate:
                 or parsed.username is not None
                 or parsed.password is not None
                 or port not in {None, 443}
-                or host not in provider.allowed_hosts
+                or not any(
+                    host == allowed or host.endswith(f".{allowed}")
+                    for allowed in provider.allowed_hosts
+                )
             ):
                 return "URL must use HTTPS, contain no credentials, and use an allowed provider host"
             if host == "localhost" or host.endswith((".localhost", ".local")):
@@ -306,8 +331,8 @@ class BatchQualityGate:
                 for segment in parsed.path.split("/")
             ):
                 return "URL points to a login/authentication path"
-        if not course.provider or not course.provider.strip():
-            return "missing provider"
+        if course.provider != provider.name:
+            return "provider does not match the active manifest"
         if course.is_accessible_for_free is not True:
             return "course is not explicitly free"
         if (

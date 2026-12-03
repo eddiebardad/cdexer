@@ -118,7 +118,7 @@ wheels = [
 
 [[package]]
 name = "cdexer"
-version = "1.0.0"
+version = "1.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "beautifulsoup4" },
@@ -126,6 +126,7 @@ dependencies = [
     { name = "defusedxml" },
     { name = "extruct" },
     { name = "html5lib" },
+    { name = "httpcore" },
     { name = "httpx" },
     { name = "lxml" },
     { name = "lxml-html-clean" },
@@ -151,6 +152,7 @@ requires-dist = [
     { name = "defusedxml", specifier = ">=0.7.1" },
     { name = "extruct", specifier = ">=0.16.0" },
     { name = "html5lib", specifier = ">=1.1" },
+    { name = "httpcore", specifier = ">=1.0.0,<2.0.0" },
     { name = "httpx", specifier = ">=0.27.0" },
     { name = "lxml", specifier = ">=5.0.0" },
     { name = "lxml-html-clean", specifier = ">=0.4.0" },

@@ -126,6 +126,7 @@ _BROWSER_FETCH_SCRIPT = """async ({url, timeoutMs, maxBytes}) => {
 
 class OpenLearnProvider(ProviderBase):
     provider_name = "OpenLearn (The Open University)"
+    provider_id = "openlearn"
     provider_aliases: ClassVar[tuple[str, ...]] = ("openlearn", "open_learn", "OpenLearn")
     default_url = "https://www.open.edu/openlearn/free-courses/full-catalogue"
     allowed_hosts: ClassVar[tuple[str, ...]] = ("open.edu", "www.open.edu")
