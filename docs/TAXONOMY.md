@@ -1,13 +1,13 @@
 # Taxonomía normativa y guía semántica de Cursodex
 
-**Versión de referencia:** cdexer `v1.0.0`
+**Versión de referencia:** cdexer `v1.1.0`
 
 **Fuentes de verdad del comportamiento:** [`mappings/vocab_map.yml`](../mappings/vocab_map.yml) y [`schemas/models.py`](../schemas/models.py).
 **Propósito:** catalogación consistente, auditoría de resultados y base de conocimiento para el futuro generador de rutas `schema:ItemList` (Hito 4).
 
 Este manual distingue el vocabulario que el software aplica hoy de la interpretación disciplinar que guía a curadores y a sistemas de recomendación. Los disparadores enumerados por categoría son los literales del YAML vigente; no se deben tratar como un clasificador semántico entrenado ni como una garantía de que cualquier frase coincidente pertenezca a la disciplina.
 
-La extracción usa `mappings/providers.yml` como manifiesto de estrategias y hosts permitidos. `StrategyRunner` ejecuta drivers en orden, mientras `BatchQualityGate` valida los metadatos nucleares sin convertir la ausencia de descripción, categoría, nivel o duración en motivo de descarte. Para pistas no canónicas, la resolución evalúa el título antes de keywords y usa una categoría estructurada como fallback; las etiquetas paraguas multitemáticas no clasifican por sí solas. La inferencia contextual evita que menciones genéricas como «condición física», «salud» o «medio ambiente» determinen una categoría. Si la evidencia explícita sigue siendo ambigua, conserva `Pendiente_Categoria`.
+La extracción usa un único manifiesto activo de estrategias y hosts por ejecución, resuelto por `--providers-file` > `CDEXER_PROVIDERS_FILE` > `mappings/providers.yml`. No hay overlays ni fusiones; si se elige un archivo externo, la semilla queda completamente ignorada y ese archivo determina los proveedores disponibles. `StrategyRunner` ejecuta drivers en orden, mientras `BatchQualityGate` valida los metadatos nucleares sin convertir la ausencia de descripción, categoría, nivel o duración en motivo de descarte. Para pistas no canónicas, la resolución evalúa el título antes de keywords y usa una categoría estructurada como fallback; las etiquetas paraguas multitemáticas no clasifican por sí solas. La inferencia contextual evita que menciones genéricas como «condición física», «salud» o «medio ambiente» determinen una categoría. Si la evidencia explícita sigue siendo ambigua, conserva `Pendiente_Categoria`.
 
 ## 1. Arquitectura Semántica de Catalogación en Cursodex
 

@@ -18,7 +18,7 @@ flowchart LR
 
 El proceso es stateless: lee fuentes, normaliza un modelo común y escribe la salida solicitada. No conecta con un repositorio de destino.
 
-## Proveedores activos en v1.1.0
+## Perfiles incluidos en el manifiesto semilla
 
 | Identificador | Fuente y motor | Idioma predominante | Política de acceso |
 |---|---|---|---|
@@ -27,17 +27,21 @@ El proceso es stateless: lee fuentes, normaliza un modelo común y escribe la sa
 | `aprende` | Aprende.org; API JSON (lista raíz o contenedores) y detalle perezoso | Español | Cursos gratuitos con `Gratis con certificado` por configuración fija |
 | `netacad` | Cisco Networking Academy; SPA con Playwright | Inglés y otros | Requiere precio gratuito explícito; aplica `Gratis con certificado` por configuración fija, aunque la tarjeta no lo mencione |
 
+Estos son los perfiles del manifiesto predeterminado del repositorio, no una lista fija. Al seleccionar un manifiesto externo, solo están disponibles los perfiles definidos en ese archivo.
+
 HubSpot Academy no forma parte del catálogo activo. Se retiró tras comprobar que su sitemap ya no publicaba rutas `/courses/` y que la página observada era una shell SPA sin datos de curso aprovechables en HTML estático.
 
 OpenLearn prueba primero HTTPX para sitemaps y páginas. Si Cloudflare devuelve un 403 de desafío, el manifiesto permite probar una ruta HTTP alternativa y después un respaldo Chromium con un solo contexto y página; si Chromium también recibe un desafío/CAPTCHA, el extractor se detiene sin intentar eludirlo. El proveedor conserva `datacenter_waf_sensitive: true`, por lo que `--skip-waf-sensitive` permite omitirlo en ejecuciones donde ese proveedor esté marcado como sensible a WAF.
 
-El catálogo, las credenciales por defecto y su modo de resolución se declaran en [`mappings/providers.yml`](mappings/providers.yml) y se validan con Pydantic. `access_type_mode: fixed` hace heredar `default_access_type` a todos los cursos gratuitos; `detect` conserva la credencial inferida de metadatos/HTML y usa el default solo si no hay señal explícita. Los cursos de pago se siguen omitiendo antes de consumir `--limit`. `BatchQualityGate` no rechaza por credencial y solo exige `is_accessible_for_free is true`. El driver genérico `sitemap_jsonld` permite incorporar fuentes estándar con una entrada YAML.
+El manifiesto semilla [`mappings/providers.yml`](mappings/providers.yml) contiene los cuatro perfiles iniciales, sus credenciales y estrategias, y se valida con Pydantic. `access_type_mode: fixed` hace heredar `default_access_type` a todos los cursos gratuitos; `detect` conserva la credencial inferida de metadatos/HTML y usa el default solo si no hay señal explícita. Los cursos de pago se siguen omitiendo antes de consumir `--limit`. `BatchQualityGate` no rechaza por credencial y solo exige `is_accessible_for_free is true`.
 
 El comando principal es `cdexer`; el binario `cursodex` se mantiene como alias de compatibilidad hacia `cdexer`. Ambos aceptan `--version` y `-V`, que informan `cdexer 1.1.0`. Los conectores omiten títulos de prueba conocidos antes de aplicar `--limit`; Aprende.org elimina únicamente los saludos de plantilla iniciales y cierres promocionales finales, sin recortar texto intermedio ni invalidar descripciones vacías.
 
-El manifiesto activo es único y se resuelve en este orden: `--providers-file <ruta>`, `CDEXER_PROVIDERS_FILE` y `mappings/providers.yml`. El manifiesto de usuario sustituye por completo al manifiesto semilla; no se mezclan listas. Los perfiles pueden usar los drivers `sitemap_html`, `jsonld_itemlist`, `html_catalog` y `rss_catalog`, además de los conectores existentes. `CoursehoodGate` exige evidencia estructurada, selectores explícitos o señales DOM controladas antes de aceptar una ficha.
+Cada ejecución carga **un único manifiesto activo**, sin overlays ni fusiones ocultas, con esta precedencia: `--providers-file <ruta>` > `CDEXER_PROVIDERS_FILE` > `mappings/providers.yml`. Si se configura un archivo externo (por ejemplo, `/etc/cdexer/providers.yml`), el manifiesto semilla queda completamente ignorado: el archivo externo decide por sí solo qué proveedores existen. Puede editar, deshabilitar con `enabled: false` o eliminar cualquiera de los perfiles semilla; no se reintroducen automáticamente desde el archivo del repositorio. `enabled: false` excluye el perfil de `--provider all`; para ejecutarlo por ID se requiere `--allow-disabled`.
 
-`cdexer probe <seed_url> --json` realiza un sondeo acotado de una fuente pública y devuelve puntuaciones, señales WAF y un perfil YAML sugerido. `cdexer providers list|validate` consulta y valida offline el manifiesto activo; `cdexer providers set --from-json <archivo|->` y `remove <id>` modifican un manifiesto con escritura atómica. Los proveedores con `enabled: false` se omiten de `--provider all`; una ejecución explícita requiere `--allow-disabled`.
+Los drivers genéricos `sitemap_jsonld`, `sitemap_html`, `jsonld_itemlist`, `html_catalog` y `rss_catalog` permiten declarar fuentes comunes sin código Python. `CoursehoodGate` acepta datos estructurados de curso, selectores explícitos validados o, si se habilita, una heurística DOM con URL, título, descripción y señales curriculares; OpenGraph por sí solo no aprueba una ficha. El crawler y `probe` validan destinos públicos y fijan las IP resueltas al conectar: HTTPX conserva el hostname para SNI y validación TLS, mientras Playwright restringe la resolución del navegador a hosts fijados.
+
+`cdexer probe <seed_url> [--json]` realiza un sondeo de red acotado de una fuente pública y presenta motores, puntuaciones, señales WAF y el perfil sugerido. `cdexer providers list|validate|set|remove` permite consultar, validar y administrar el manifiesto activo; `set` y `remove` validan el documento completo y escriben mediante reemplazo atómico. Para incorporar un proveedor sin tocar Python, sigue el flujo de esta guía: `probe` → revisión del perfil → `providers set` → `providers validate` → `run`.
 
 ## Inicio rápido
 
@@ -71,7 +75,7 @@ Ayuda verificada con `uv run cdexer run --help`:
 
 | Opción | Descripción | Valor por defecto |
 |---|---|---|
-| `--version`, `-V` | Muestra `cdexer 1.0.0` y sale con código `0` | — |
+| `--version`, `-V` | Muestra `cdexer 1.1.0` y sale con código `0` | — |
 | `--url`, `-u` | URL de catálogo o curso; el dominio detecta el proveedor | — |
 | `--provider`, `-p` | Identificador del manifiesto o `all` | — |
 | `--output`, `-o` | Archivo CSV/JSON-LD/JSONL o `-` para `stdout` (JSON-LD por defecto) | `results.csv` |
@@ -85,19 +89,42 @@ Ayuda verificada con `uv run cdexer run --help`:
 | `--resume` | Reanuda una extracción JSONL interrumpida en un archivo | desactivado |
 | `--since` | Filtra sitemaps por `<lastmod>` anterior a una fecha ISO | — |
 | `--cache-dir` | Caché persistente opcional de detalles de Aprende.org | — |
-| `--providers-file` | Sustituye el manifiesto de proveedores para esta ejecución | `CDEXER_PROVIDERS_FILE` o `mappings/providers.yml` |
+| `--providers-file` | Selecciona el único manifiesto autoritativo de esta ejecución | `CDEXER_PROVIDERS_FILE` o `mappings/providers.yml` |
 | `--allow-disabled` | Permite ejecutar explícitamente un proveedor deshabilitado | desactivado |
 
 ```bash
 uv run cdexer providers
 uv run cdexer providers --format json
 uv run cdexer providers validate
-uv run cdexer providers list --providers-file providers.local.yml --format json
+uv run cdexer providers list --providers-file config/providers.yml --format json
 uv run cdexer probe https://example.org/catalog --json
 uv run cdexer run --provider all --skip-waf-sensitive --limit 20 --output -
 ```
 
-Para administrar un manifiesto propio, copia `mappings/providers.yml` y pasa su ruta con `--providers-file` o configura `CDEXER_PROVIDERS_FILE`. `providers set --from-json` acepta un objeto de proveedor JSON, la salida JSON completa de `probe`, un perfil YAML o `-` para stdin; `set` y `remove` validan el archivo completo y reemplazan el destino atómicamente.
+Para administrar un manifiesto propio, crea el archivo destino copiando la semilla (o prepara un `providers.yml` válido) y selecciona esa ruta con `--providers-file` o `CDEXER_PROVIDERS_FILE`. El archivo externo sustituye a la semilla, no la complementa; conserva en él los proveedores que quieras seguir usando.
+
+### Añadir un proveedor declarativo sin escribir Python
+
+`probe` visita una muestra pequeña de páginas públicas; no es una simulación offline ni una garantía de extracción completa. Revisa el informe y el perfil sugerido antes de incorporarlo. La salida JSON completa incluye `suggested_provider`, que `providers set` extrae directamente.
+
+```bash
+# 1. Sondear la URL semilla y guardar el informe JSON para revisarlo
+uv run cdexer probe https://example.org/catalog --json > probe.json
+
+# 2. Crear el archivo autoritativo inicial si aún no existe
+Copy-Item mappings/providers.yml config/providers.yml
+
+# 3. Revisar probe.json; luego añadir el perfil sugerido
+uv run cdexer providers set --providers-file config/providers.yml --from-json probe.json
+
+# 4. Validar el manifiesto completo localmente, sin acceder a proveedores
+uv run cdexer providers validate --providers-file config/providers.yml
+
+# 5. Ejecutar el perfil declarado
+uv run cdexer run --provider example_org --providers-file config/providers.yml --limit 5 --output -
+```
+
+En Linux o macOS, usa `cp mappings/providers.yml config/providers.yml` en lugar de `Copy-Item`. `--from-json` acepta un perfil JSON/YAML, el informe JSON de `probe` o `-` para stdin. Si el ID ya existe, `set` lo actualiza; `remove <id>` lo elimina. Ambas operaciones validan el manifiesto resultante y lo publican mediante `.part` y reemplazo atómico.
 
 Ejemplos:
 
@@ -196,7 +223,7 @@ legacy/
 
 ## Desarrollo y verificación
 
-La suite actual contiene **548 casos** y usa respuestas simuladas; la verificación de release no debe hacer solicitudes reales a proveedores.
+La suite actual contiene **553 tests** y usa respuestas simuladas; la verificación de release no debe hacer solicitudes reales a proveedores.
 
 ```bash
 uv run pytest -v

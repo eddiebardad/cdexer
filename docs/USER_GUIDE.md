@@ -1,10 +1,10 @@
 # Guía de usuario y operación
 
-Guía práctica para ejecutar cdexer 1.0.0 como programa CLI independiente en Python. Extrae, normaliza y clasifica metadatos de cursos abiertos; no descarga ni aloja el contenido del curso.
+Guía práctica para ejecutar cdexer 1.1.0 como programa CLI independiente en Python. Extrae, normaliza y clasifica metadatos de cursos abiertos; no descarga ni aloja el contenido del curso.
 
 El CLI no requiere servidor, base de datos externa, n8n, Omeka S ni DexGrid. Para extraer datos sí necesita acceso de red a los catálogos de los proveedores seleccionados.
 
-El comando principal es `cdexer`; el ejecutable `cursodex` se mantiene como alias de compatibilidad y ambos muestran `cdexer 1.0.0`.
+El comando principal es `cdexer`; el ejecutable `cursodex` se mantiene como alias de compatibilidad hacia `cdexer` y ambos muestran `cdexer 1.1.0`.
 
 ## 1. Instalación desde cero
 
@@ -73,14 +73,67 @@ COURTESY_DELAY=1.0 HTTP_TIMEOUT=30 \
 
 ## 2. Recetario práctico
 
-Los proveedores activos y sus estrategias se mantienen en [`mappings/providers.yml`](../mappings/providers.yml). Consulta el inventario desde el CLI:
+Los cuatro proveedores iniciales y sus estrategias se mantienen en [`mappings/providers.yml`](../mappings/providers.yml). Consulta el manifiesto activo desde el CLI:
 
 ```bash
 uv run cdexer providers
 uv run cdexer providers --format json
 ```
 
-El manifiesto también define `default_access_type` y `access_type_mode`. En modo `fixed`, cada curso gratuito hereda el tipo por defecto del proveedor; los cursos de pago siguen descartándose antes de aplicar el límite. En modo `detect`, el conector conserva la credencial que encuentre en metadatos o HTML y aplica el valor por defecto únicamente cuando no hay señal explícita. Los cuatro proveedores actuales usan `Gratis con certificado` en modo `fixed`. El quality gate acepta los tres tipos de acceso siempre que `is_accessible_for_free` sea `true`.
+#### Manifiesto autoritativo: exactamente un archivo por ejecución
+
+No hay overlays, fusión con la semilla ni proveedores añadidos implícitamente. El único manifiesto activo se resuelve en este orden:
+
+1. `--providers-file <ruta>`
+2. `CDEXER_PROVIDERS_FILE`
+3. `mappings/providers.yml` (semilla predeterminada del repositorio)
+
+Cuando se elige una ruta externa, por ejemplo `/etc/cdexer/providers.yml`, `mappings/providers.yml` queda completamente ignorado. El archivo externo gobierna el catálogo al 100 %: puedes editar o eliminar perfiles semilla, y un perfil eliminado no sigue disponible como adaptador Python oculto. `enabled: false` conserva el perfil en la lista, lo excluye de `--provider all` y requiere `--allow-disabled` para invocarlo explícitamente.
+
+El manifiesto también define `default_access_type` y `access_type_mode`. En modo `fixed`, cada curso gratuito hereda el tipo por defecto del proveedor; los cursos de pago siguen descartándose antes de aplicar el límite. En modo `detect`, el conector conserva la credencial que encuentre en metadatos o HTML y aplica el valor por defecto únicamente cuando no hay señal explícita. Los cuatro proveedores semilla usan `Gratis con certificado` en modo `fixed`. El quality gate acepta los tres tipos de acceso siempre que `is_accessible_for_free` sea `true`.
+
+La opción `--providers-file` está disponible para `run` y para los comandos `providers`; también se puede seleccionar el mismo archivo mediante `CDEXER_PROVIDERS_FILE`:
+
+```bash
+uv run cdexer providers list --providers-file config/providers.yml --format table
+uv run cdexer providers validate --providers-file config/providers.yml
+uv run cdexer run --provider openlearn --providers-file config/providers.yml --limit 5 --output -
+```
+
+### Añadir un proveedor declarativo sin escribir Python
+
+El flujo es `probe` → revisión humana del perfil → `providers set` → `providers validate` → `run`. El sondeo consulta una pequeña muestra de una fuente pública y **sí usa la red**; revisa el resultado antes de guardarlo. `providers validate` sí es local/offline.
+
+```bash
+# Sondear la semilla y guardar el informe JSON determinista
+uv run cdexer probe https://example.org/catalog --id example_org --name "Example Academy" --json > probe.json
+
+# Preparar un manifiesto propio si aún no existe; será el único manifiesto activo
+Copy-Item mappings/providers.yml config/providers.yml
+
+# Revisa probe.json y su suggested_provider antes de incorporarlo
+uv run cdexer providers set --providers-file config/providers.yml --from-json probe.json
+uv run cdexer providers validate --providers-file config/providers.yml
+
+# Ejecutar el proveedor incorporado desde ese manifiesto
+uv run cdexer run --provider example_org --providers-file config/providers.yml --limit 5 --output -
+```
+
+En Linux o macOS, sustituye `Copy-Item` por `cp`. Si el archivo destino ya existe, `set` añade el perfil o reemplaza la entrada del mismo ID. El comando admite el JSON completo de `probe` (extrae `suggested_provider`), un objeto de proveedor JSON/YAML o `-` para stdin. `remove <id>` retira el perfil incluso si era semilla; `set` y `remove` validan el documento final y lo publican mediante un `.part`, `fsync` y reemplazo atómico. La familia de comandos es `cdexer providers list|validate|set|remove`; `cdexer providers` y `cdexer providers --format json` mantienen la lista clásica.
+
+### Drivers declarativos y aceptación de fichas
+
+| Driver | Descubrimiento y uso |
+|---|---|
+| `sitemap_jsonld` | Sitemap XML/XML.GZ (incluidos índices) y fichas con `schema:Course` JSON-LD. |
+| `sitemap_html` | URLs de sitemap o sitemaps anunciados por `robots.txt`; extrae fichas con parsers estructurados, SSR JSON y selectores/DOM configurados. |
+| `jsonld_itemlist` | Descubre entradas de `schema:ItemList` / `CollectionPage`; opcionalmente sigue enlaces a fichas. |
+| `html_catalog` | Descubre enlaces de una o más páginas HTML, con selector de paginación y tope `max_pages`. La enumeración queda incompleta por defecto salvo que se configure explícitamente su condición de finalización. |
+| `rss_catalog` | Descubre enlaces desde feeds RSS 2.0 o Atom y opcionalmente consulta las fichas. |
+
+`CoursehoodGate` evita convertir páginas genéricas en cursos: prioriza JSON-LD/Microdata y datos SSR con forma de curso; acepta selectores CSS explícitos con título real y descripción de al menos 40 caracteres; el fallback DOM, si se habilita, exige URL incluida, `<h1>`, descripción de al menos 60 caracteres y señales curriculares. Las descripciones DOM repetidas dentro del lote se descartan. OpenGraph solo enriquece una ficha aprobada; por sí solo no basta. Los selectores y patrones del manifiesto se validan y acotan al cargarlo.
+
+El crawler y `probe` comprueban HTTPS, hosts permitidos y direcciones IP públicas en cada solicitud y redirección. HTTPX conecta a una IP pública fijada tras validarla, pero conserva el hostname de la URL para SNI y la comprobación del certificado TLS. Playwright fija la resolución DNS de Chromium y bloquea solicitudes a hosts sin pin público validado. Esto reduce el riesgo de DNS rebinding/SSRF; no convierte el sondeo en una prueba de fiabilidad o legitimidad de la fuente.
 
 Para recorrer todas las fuentes en el orden declarado, usa `--provider all`. Si el entorno de ejecución es sensible a bloqueos, `--skip-waf-sensitive` omite los proveedores marcados para WAF, actualmente OpenLearn. Un fallo técnico agotadas las estrategias termina con código `1`; si todas terminan limpiamente sin cursos, el código sigue siendo `2`.
 
@@ -132,7 +185,7 @@ uv run cdexer run -p openlearn --limit 0 --output openlearn.jsonl.gz --resume
 
 `--output -` selecciona JSON-LD si no se especifica otro formato. `stdout` se reserva para los datos; `stderr` lleva logs y el resumen estructurado.
 
-El comando raíz `uv run cdexer --version` o `uv run cdexer -V` imprime exactamente `cdexer 1.0.0` y termina con código `0`, sin logs ni `run_summary`. `uv run cdexer --help` también termina con código `0`.
+El comando raíz `uv run cdexer --version` o `uv run cdexer -V` imprime exactamente `cdexer 1.1.0` y termina con código `0`, sin logs ni `run_summary`. `uv run cdexer --help` también termina con código `0`.
 
 Los conectores descartan títulos exactos de registros de prueba o contenedores de staging antes de consumir `--limit`; no filtran cursos reales que mencionan pruebas de software o activos digitales. Aprende.org retira únicamente las frases de bienvenida al comienzo y las muletillas promocionales al final de las descripciones. El texto intermedio permanece intacto y, si el recorte deja una descripción vacía, el curso se conserva con `description=None`.
 
@@ -176,7 +229,7 @@ uv run cdexer run -p ms_learn --enable-modules --limit 10 --output -
 
 `StrategyRunner` prueba estrategias declaradas en orden; tras un WAF por HTTP solo permite una alternativa configurada con `fallback_on_waf` o `transport: browser`. Si el navegador también recibe un desafío, se detiene para no insistir con el host. `ResponseGuard` distingue fallos de formato upstream y estados HTTP. `BatchQualityGate` requiere título, URL HTTPS de un host permitido, proveedor, acceso gratuito e idioma válido; descripción, categoría, nivel y duración pueden faltar sin invalidar la ficha.
 
-El driver reutilizable `sitemap_jsonld` admite sitemaps XML, XML.GZ e índices, y extrae `schema:Course` desde JSON-LD, incluidos bloques `@graph`. Para Aprende, el detalle del curso se consulta solo si falta descripción o la categoría del listado queda pendiente; si el detalle no responde, se conserva el registro del catálogo.
+Los drivers reutilizables `sitemap_jsonld`, `sitemap_html`, `jsonld_itemlist`, `html_catalog` y `rss_catalog` cubren sitemaps, páginas `ItemList`, catálogos HTML paginados y feeds. `CoursehoodGate` valida las señales de curso antes de emitir candidatos DOM/selector; `sitemap_jsonld` extrae `schema:Course` desde JSON-LD, incluidos bloques `@graph`. Para Aprende, el detalle del curso se consulta solo si falta descripción o la categoría del listado queda pendiente; si el detalle no responde, se conserva el registro del catálogo.
 
 OpenLearn usa HTTPX primero. Si una respuesta 403 con `cf-mitigated: challenge` afecta a `robots.txt`, el sitemap o el catálogo, puede activarse la ruta Chromium declarada en el manifiesto. El navegador consulta el sitemap anunciado en `robots.txt` y mantiene un contexto/página durante la extracción; si aparece otro desafío o CAPTCHA, el circuito se detiene.
 
