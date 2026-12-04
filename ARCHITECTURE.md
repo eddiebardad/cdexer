@@ -1,6 +1,6 @@
 # ARCHITECTURE.md — cdexer
 
-> **Versión:** 1.1.0 · **cdexer: manifiesto único, proveedores declarativos y sondeo acotado**
+> **Versión:** 1.2.0 · **cdexer: descubrimiento genérico multi-arquetipo y sondeo acotado**
 > Documento de referencia técnica para el CLI autónomo de este repositorio.
 > Cualquier cambio arquitectónico debe reflejarse aquí antes de implementarse.
 
@@ -108,7 +108,7 @@ cdexer/
 └── legacy/                  # Scripts obsoletos (en .gitignore — no se publican en Git)
 ```
 
-`core/extractor.py` extrae JSON-LD, Microdata, OpenGraph y JSON SSR; `core/parser.py` aporta el fallback DOM y `CoursehoodGate` evita aceptar páginas sin señales suficientes de curso. La suite contiene actualmente **553 tests offline** distribuidos en los módulos de prueba listados arriba.
+`core/extractor.py` extrae JSON-LD, Microdata, OpenGraph y JSON SSR; `core/parser.py` aporta el fallback DOM y `CoursehoodGate` evita aceptar páginas sin señales suficientes de curso. Las rutas de ficha Open edX `/courses/<id>/about` no se tratan como rutas institucionales `/about`; las páginas institucionales localizadas como `/es/about-us` siguen excluidas. La suite contiene actualmente **597 tests offline** distribuidos en los módulos de prueba listados arriba.
 
 ---
 
@@ -382,7 +382,7 @@ FOLLOW_REDIRECTS = True
 
 ---
 
-## 8. Proveedores y manifiesto (v1.1.0)
+## 8. Proveedores y manifiesto (v1.2.0)
 
 La tabla muestra los cuatro perfiles que vienen en el manifiesto semilla; no fija el catálogo de otras ejecuciones. La selección de un manifiesto externo reemplaza por completo esa semilla.
 
@@ -405,9 +405,9 @@ La política declarativa de credenciales tiene dos modos:
 
 Los cuatro perfiles de la semilla declaran `default_access_type: Gratis con certificado` y `access_type_mode: fixed`; un manifiesto externo puede definir otros proveedores y políticas. `BatchQualityGate` no filtra por credencial: acepta cualquiera de los tres `AccessType` si `is_accessible_for_free` es `true`; únicamente descarta cursos cuyo acceso no sea gratuito.
 
-`core/drivers.py` registra drivers específicos y los drivers declarativos `sitemap_jsonld`, `sitemap_html`, `jsonld_itemlist`, `html_catalog` y `rss_catalog`. `sitemap_jsonld` extrae `schema:Course` desde sitemaps XML/XML.GZ e índices. `sitemap_html` descubre desde sitemaps/robots y combina extracción estructurada, JSON de hidratación SSR y selectores/DOM. `jsonld_itemlist` descubre `ItemList` / `CollectionPage` y puede seguir las fichas; `html_catalog` sigue enlaces y paginación limitada; `rss_catalog` descubre fichas desde RSS 2.0 o Atom. Los perfiles genéricos funcionan sin clase Python cuando no necesitan una API o transformación específica.
+`core/drivers.py` registra drivers específicos y los drivers declarativos `sitemap_jsonld`, `sitemap_html`, `jsonld_itemlist`, `html_catalog` y `rss_catalog`. `sitemap_jsonld` extrae `schema:Course` desde sitemaps XML/XML.GZ e índices. `sitemap_html` descubre desde sitemaps/robots y combina extracción estructurada, JSON de hidratación SSR y selectores/DOM. `jsonld_itemlist` descubre `ItemList` / `CollectionPage` y puede seguir las fichas; `html_catalog` sigue enlaces y paginación limitada; `rss_catalog` descubre fichas desde RSS 2.0 o Atom. El descubrimiento genérico conserva IDs en query strings (`id`, `course_id`, `cid`, `categoryid`, `path_id`, `collection_id`), reconoce slugs de una sección solo cuando aparecen en clusters de tarjetas repetidas del contenido principal, y relega o descarta navegación cuando hay candidatas de contenido. Las tarjetas verificadas aportan pistas de título, resumen y metadatos al parseo de ficha; el rescate ante login requiere un resumen curricular único de al menos 80 caracteres. `probe` reemplaza candidatas fallidas dentro de sus presupuestos y valida un perfil sugerido `html_catalog` cuyas semillas incluyen las muestras confirmadas, preservando la paridad con `StrategyRunner`. Se permiten hasta dos saltos de catálogo/categoría/ficha. En un `sitemapindex`, prioriza sub-sitemaps curriculares y descarta rutas de blog/noticias antes de gastar el presupuesto. Los perfiles genéricos funcionan sin clase Python cuando no necesitan una API o transformación específica.
 
-`CoursehoodGate` es la compuerta previa a la emisión de cursos genéricos. Primero acepta datos estructurados JSON-LD/Microdata o SSR con candidatos de curso; después admite selectores CSS configurados con título real y descripción de al menos 40 caracteres. El fallback DOM solo opera con `allow_dom_fallback`, coincidencia `url_include`, ruta permitida, `<h1>`, descripción de al menos 60 caracteres y dos señales curriculares; descripciones DOM idénticas se filtran en el lote. OpenGraph solo aporta enriquecimiento, nunca evidencia suficiente por sí misma. Los límites de URL, regex y selectores se validan en el manifiesto.
+`CoursehoodGate` es la compuerta previa a la emisión de cursos genéricos. Rechaza tipos JSON-LD de catálogo sin evidencia individual, títulos genéricos y listados multi-ficha. Primero acepta datos estructurados JSON-LD/Microdata o SSR con candidatos de curso; después admite selectores CSS configurados con título real y descripción de al menos 40 caracteres. El fallback DOM solo opera con `allow_dom_fallback`, coincidencia `url_include`, ruta permitida, título de `<h1>`, `<h2>` principal u OpenGraph, descripción de al menos 60 caracteres y dos señales curriculares en ES/EN/PT/FR; las descripciones DOM idénticas se filtran en el lote. El enriquecimiento de idioma, nivel, duración y categoría se limita a valores explícitos de metadatos o contenido etiquetado. OpenGraph solo aporta enriquecimiento, nunca evidencia suficiente por sí misma. Los patrones permiten literales escapados y repetición acotada de una clase de caracteres, no cuantificadores ilimitados.
 
 `core/strategy.py::StrategyRunner` ejecuta las estrategias secuencialmente, conserva el código de salida `2` para resultados vacíos limpios y solo permite repetir un host bloqueado cuando la estrategia siguiente declara `fallback_on_waf` o usa `transport: browser`; un desafío en el navegador abre el circuito del host. `--skip-waf-sensitive` omite proveedores marcados como sensibles al ejecutar todos.
 
@@ -415,7 +415,7 @@ Los cuatro perfiles de la semilla declaran `default_access_type: Gratis con cert
 
 `is_placeholder_course_title()` descarta títulos internos exactos como `Dummy`, `Capacitate Assets` y placeholders de staging. Los adaptadores aplican el filtro antes de contar `--limit`, y `BatchQualityGate` lo conserva como red de seguridad. Las expresiones no coinciden con nombres legítimos como `Unit Testing en Python` o `Gestión de Digital Assets`. Aprende.org limpia solo saludos al inicio y frases promocionales al cierre de la descripción; si solo queda la muletilla, conserva `description=None`.
 
-El comando principal es `cdexer`; `cursodex` se conserva como alias de compatibilidad. Ambos aceptan `--version` y `-V`, que emiten `cdexer 1.1.0` en `stdout`, terminan con código `0` y no generan `run_summary`.
+El comando principal es `cdexer`; `cursodex` se conserva como alias de compatibilidad. Ambos aceptan `--version` y `-V`, que emiten `cdexer 1.2.0` en `stdout`, terminan con código `0` y no generan `run_summary`.
 
 El crawler acepta solo HTTPS, rechaza credenciales, destinos locales o direcciones IP no públicas, valida cada salto de redirección y limita respuestas a 64 MiB y 240 segundos por solicitud. Tras validar DNS, el transporte HTTPX conecta a una IP pública fijada y conserva el hostname solicitado para SNI y validación del certificado TLS. Playwright configura reglas de resolución DNS a IPs validadas, desactiva el proxy del sistema y bloquea solicitudes a hosts no fijados; cada navegación/redirección pasa además por la política de URL. El probe aplica el mismo principio de pinning por solicitud y redirección. Estas medidas cierran la brecha entre validar una respuesta DNS y conectarse a una resolución posterior.
 
@@ -423,7 +423,7 @@ Los reintentos ante `429`/`503` solo respetan `Retry-After` de hasta 15 segundos
 
 ### 8.1.1 Sondeo y gestión del manifiesto
 
-`cdexer probe <seed_url> [--json]` evalúa de forma acotada un sitio público: HTTPS/puerto 443, resolución pública por salto, pinning DNS en el transporte, límites de tiempo/bytes/solicitudes/redirecciones, muestra máxima de ocho fichas y señales de WAF. `--json` produce un informe determinista con candidatos, motores evaluados, cursos de muestra y `suggested_provider`. El sondeo es la única parte de este flujo que visita la fuente; `providers validate` no hace solicitudes de red.
+`cdexer probe <seed_url> [--json]` evalúa de forma acotada un sitio público: promueve una semilla `http://` a HTTPS, valida y fija IPs públicas en cada salto, permite hasta cinco redirecciones iniciales entre hosts, usa un deadline máximo de 20 segundos, un timeout máximo de ocho segundos por solicitud, un máximo de 12 solicitudes y 4 MiB por respuesta HTTP; la muestra tiene como máximo ocho fichas. Detecta proveedores que ya cubren el host de origen/final y distingue CDN pasivo de bloqueos/challenges WAF. `--json` incluye `final_url`, `score`, `extraction_hit_rate`, muestras intentadas y válidas, `compatible`, `diagnostic_reason`, `existing_provider_match`, `cdn_detected`, `waf`, hosts de catálogos externos, candidatos y motores. `score` promedia calidad solo entre cursos válidos; la compatibilidad exige dos cursos válidos, o uno cuando solo hay un candidato. Si HTTP entrega 2xx insuficiente o 403/503 sin desafío y `--try-browser` está activo, puede renderizar semilla y fichas; un desafío WAF no se reintenta. En Playwright se abortan imágenes, medios y fuentes, se fijan hosts de subrecursos públicos verificados y se bloquean subrecursos sin pin. El sondeo es la única parte de este flujo que visita la fuente; `providers validate` no hace solicitudes de red.
 
 Flujo recomendado para alta sin código Python:
 
@@ -447,7 +447,7 @@ Para JSONL, los drivers y `StrategyRunner.run_streaming()` procesan cursos itera
 
 CSV y JSON-LD serializan un registro a la vez. Para las salidas a archivo, los tres exportadores escriben primero en un `.part` del mismo directorio, vacían y sincronizan el archivo y solo entonces lo publican mediante reemplazo atómico; cualquier excepción elimina el temporal y conserva el destino anterior. JSON-LD se emite como un array con un elemento por registro y CSV conserva su encabezado de 27 columnas. JSONL conserva su footer de lote y validación previa a la publicación.
 
-Las fuentes declaradas solo en el manifiesto activo funcionan sin clase Python cuando sus estrategias usan drivers genéricos registrados, como `sitemap_jsonld` o `sitemap_html`. Una fuente que requiere una API específica, navegación propia o transformación particular necesita un conector dedicado.
+Las fuentes declaradas solo en el manifiesto activo funcionan sin clase Python cuando sus estrategias usan drivers genéricos registrados. El flujo de alta recomendado es `cdexer probe <seed_url> [--json]` → revisión humana del perfil → `cdexer providers set --providers-file <ruta> --from-json <informe>` → `cdexer providers validate --providers-file <ruta>` → `cdexer run --provider <id> --providers-file <ruta>`. Una fuente que requiere una API específica, navegación propia o transformación particular necesita un conector dedicado.
 
 Para pistas no canónicas, la resolución prioriza el título, después keywords y finalmente la categoría estructurada; las etiquetas paraguas solo sirven como fallback. Aprende conserva `sector.name` como keyword y solicita el detalle si falta descripción o la categoría del listado queda pendiente. Si sigue sin clasificación, el modelo aplica inferencia léxica local y ponderada sobre slug y descripción; no realiza peticiones y mantiene `Pendiente_Categoria` ante empates o ausencia de evidencia.
 

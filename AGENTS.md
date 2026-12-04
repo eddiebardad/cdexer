@@ -10,9 +10,9 @@ Cualquier agente de IA o desarrollador que trabaje en este proyecto en Visual St
 
 ## 1. Contexto y Orden de Lectura Obligatoria
 
-El repositorio completó los Pasos 1, 2, 3, 4A–4C y H6.1.
+El repositorio completó los Pasos 1, 2, 3, 4A–4C, H6.1, H6.3 y H6.4.
 
-La release actual del CLI es `cdexer v1.1.0`, con `cursodex` como alias de compatibilidad: exporta JSONL con footer verificable, JSON-LD y CSV; conserva 17 categorías, 3 niveles educativos y 3 tipos de credencial/acceso. La suite contiene 553 tests offline.
+La release actual del CLI es `cdexer v1.2.0`, con `cursodex` como alias de compatibilidad: exporta JSONL con footer verificable, JSON-LD y CSV; conserva 17 categorías, 3 niveles educativos y 3 tipos de credencial/acceso. La suite contiene 597 tests offline.
 
 `mappings/providers.yml` contiene los cuatro perfiles semilla iniciales, no una lista fija para todas las ejecuciones. Cada ejecución carga un único manifiesto, sin overlays ni fusiones, por precedencia `--providers-file <ruta>` > `CDEXER_PROVIDERS_FILE` > `mappings/providers.yml`. Si se selecciona un archivo externo, la semilla queda ignorada y ese archivo gobierna por completo la existencia, edición, estado `enabled` y eliminación de proveedores.
 
@@ -51,9 +51,9 @@ Antes de realizar cambios, diagnosticar errores o planificar tareas, consulta en
   * `content_hash`: SHA-256 sobre campos descriptivos/pedagógicos con listas ordenadas case-insensitive (`key=str.lower`), excluyendo timestamps y notas.
 * **G17 (CSV sin BOM):** Codificación UTF-8 pura sin BOM; columnas separadas por coma, listas multivalor por `;` y puntos y comas internos sustituidos por comas antes de concatenar.
 
-El manifiesto semilla contiene `ms_learn`, `openlearn`, `aprende` y `netacad`; un manifiesto externo puede declarar cualquier conjunto válido. Microsoft Learn extrae `learningPaths` por defecto. Los drivers genéricos son `sitemap_jsonld`, `sitemap_html`, `jsonld_itemlist`, `html_catalog` y `rss_catalog`; `CoursehoodGate` evita aceptar fichas genéricas sin evidencia suficiente.
+El manifiesto semilla contiene `ms_learn`, `openlearn`, `aprende` y `netacad`; un manifiesto externo puede declarar cualquier conjunto válido. Microsoft Learn extrae `learningPaths` por defecto. Los drivers genéricos son `sitemap_jsonld`, `sitemap_html`, `jsonld_itemlist`, `html_catalog` y `rss_catalog`; `CoursehoodGate` rechaza índices genéricos y exige evidencia suficiente para emitir una ficha. El motor no incorpora reglas por dominio: conserva IDs de query strings, sigue hasta dos saltos de catálogo, prioriza sitemaps curriculares, enriquece solo desde evidencia explícita y extrae JSON-LD/SSR acotado. Los clusters de tarjetas repetidas del contenido principal se priorizan sobre menús y pueden aportar pistas a la ficha; el rescate sin detalle requiere resumen curricular único de al menos 80 caracteres y una página de login. `probe` reemplaza candidatos fallidos dentro de sus presupuestos y emite perfiles `html_catalog` validados con semillas de las muestras válidas para conservar la paridad con `run`.
 
-`cdexer probe` sondea fuentes públicas con límites y validación/pinning de IP por solicitud y redirección. HTTPX conserva el hostname original para SNI y validación del certificado; Playwright fija la resolución DNS del navegador a hosts públicos validados. `cdexer providers list|validate|set|remove` inspecciona y administra el único manifiesto activo; las operaciones de escritura validan y reemplazan el archivo atómicamente.
+`cdexer probe` sondea fuentes públicas con límites y validación/pinning de IP por solicitud y redirección; diferencia CDN pasivo de WAF y no reintenta desafíos antibot en Playwright. HTTPX conserva el hostname original para SNI y validación del certificado; Playwright fija la resolución DNS del navegador a hosts públicos validados y aborta imágenes, medios y fuentes. `cdexer providers list|validate|set|remove` inspecciona y administra el único manifiesto activo; las operaciones de escritura validan y reemplazan el archivo atómicamente.
 
 ---
 

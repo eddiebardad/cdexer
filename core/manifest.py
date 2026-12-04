@@ -112,23 +112,44 @@ _SELECTOR_KEYS = {
 def _compile_safe_pattern(value: str) -> re.Pattern[str]:
     if not isinstance(value, str) or not value or len(value) > 256:
         raise ValueError("URL patterns must contain 1 to 256 characters")
+    if value == ".*":
+        return re.compile(value)
     in_class = False
     escaped = False
-    for character in value:
+    index = 0
+    while index < len(value):
+        character = value[index]
         if escaped:
             escaped = False
+            index += 1
             continue
         if character == "\\":
             escaped = True
+            index += 1
             continue
         if character == "[":
             in_class = True
         elif character == "]":
             in_class = False
+        elif not in_class and character == "{":
+            quantifier = re.match(r"\{(\d+),(\d+)\}", value[index:])
+            if (
+                quantifier is None
+                or index == 0
+                or value[index - 1] != "]"
+                or int(quantifier.group(2)) > 256
+                or int(quantifier.group(1)) > int(quantifier.group(2))
+            ):
+                raise ValueError(
+                    "URL patterns only allow bounded repetition of character classes"
+                )
+            index += quantifier.end()
+            continue
         elif not in_class and character in "*+?{}()|":
             raise ValueError(
                 "URL patterns use a bounded subset; quantifiers, groups, and alternation are not allowed"
             )
+        index += 1
     try:
         return re.compile(value)
     except re.error as exc:

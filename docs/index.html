@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Referencia técnica de cdexer 1.1.0: CLI autónomo en Python con manifiesto único, proveedores declarativos, probe y exportación semántica.">
+  <meta name="description" content="Referencia técnica de cdexer 1.2.0: CLI autónomo en Python con manifiesto único, descubrimiento declarativo multi-arquetipo, probe y exportación semántica.">
   <title>cdexer — Documentación Técnica</title>
   <style>
     :root {
@@ -207,7 +207,7 @@
 <body>
   <div class="layout">
     <aside class="sidebar" aria-label="Navegación de la documentación técnica">
-      <a class="brand" href="#inicio">CDEXER <span>Referencia técnica · v1.1.0</span></a>
+      <a class="brand" href="#inicio">CDEXER <span>Referencia técnica · v1.2.0</span></a>
       <nav>
         <a href="#arquitectura">Arquitectura</a>
         <a href="#proveedores">Proveedores</a>
@@ -225,7 +225,7 @@
 
     <main>
       <header class="hero" id="inicio">
-        <div class="eyebrow">Versión 1.1.0 · 553 tests offline</div>
+        <div class="eyebrow">Versión 1.2.0 · 597 tests offline</div>
         <h1>cdexer — Documentación Técnica</h1>
         <p class="lead">
           Programa CLI independiente en Python para extraer, normalizar con Pydantic v2
@@ -316,13 +316,13 @@
         </div>
         <p class="notice warning"><strong>Filtro anti-falsos gratis:</strong> no se acepta acceso obligatorio de pago ni una prueba temporal como curso gratuito.</p>
         <p>El manifiesto seleccionado centraliza IDs, hosts, límites, estrategias y credenciales. En modo <code>fixed</code>, todo curso gratuito hereda <code>default_access_type</code>; en <code>detect</code>, se conserva la credencial inferida de metadatos/HTML y el default solo cubre la falta de señales. Los cursos de pago se omiten antes de aplicar el límite. <code>BatchQualityGate</code> acepta cualquier tipo de credencial válida si <code>is_accessible_for_free</code> es true.</p>
-        <p>Los drivers declarativos <code>sitemap_jsonld</code>, <code>sitemap_html</code>, <code>jsonld_itemlist</code>, <code>html_catalog</code> y <code>rss_catalog</code> permiten proveedores YAML sin clase Python. <code>CoursehoodGate</code> exige señales estructuradas, selectores explícitos válidos o heurística DOM controlada antes de aceptar una ficha; OpenGraph por sí solo no basta. JSONL ofrece salida en streaming con footer SHA-256, compresión y reanudación; <code>--since</code> filtra por <code>&lt;lastmod&gt;</code> y <code>--cache-dir</code> reutiliza detalles de Aprende. En OpenLearn, un 403 de Cloudflare por HTTPX activa el fallback Chromium configurado; si el navegador encuentra un desafío, el host se detiene sin evasión.</p>
+        <p>Los drivers declarativos <code>sitemap_jsonld</code>, <code>sitemap_html</code>, <code>jsonld_itemlist</code>, <code>html_catalog</code> y <code>rss_catalog</code> permiten proveedores YAML sin clase Python. <code>CoursehoodGate</code> descarta páginas JSON-LD de catálogo, rótulos genéricos e índices de varias fichas; acepta evidencia estructurada, selectores explícitos o DOM con título real, descripción sustantiva y señales curriculares ES/EN/PT/FR. El enriquecimiento de idioma, nivel, duración y categoría requiere evidencia de la página. El descubrimiento prioriza clusters de tarjetas repetidas en el contenido principal sobre menús, y fusiona pistas de tarjeta verificadas; el rescate ante login exige resumen curricular único de al menos 80 caracteres. <code>probe</code> reemplaza candidatas fallidas dentro de sus presupuestos y emite un perfil <code>html_catalog</code> validado con URLs confirmadas para mantener la paridad con <code>run</code>. El descubrimiento genérico preserva IDs de query strings, sigue hasta dos saltos y prioriza sitemaps curriculares. JSONL ofrece salida en streaming con footer SHA-256, compresión y reanudación; <code>--since</code> filtra por <code>&lt;lastmod&gt;</code> y <code>--cache-dir</code> reutiliza detalles de Aprende. En OpenLearn, un 403 de Cloudflare por HTTPX activa el fallback Chromium configurado; si el navegador encuentra un desafío, el host se detiene sin evasión.</p>
       </section>
 
       <section id="manifiesto">
         <h2>Manifiesto único, probe y proveedores declarativos</h2>
         <p><strong>Solo hay un manifiesto activo por ejecución; no existen overlays ni fusiones:</strong> <code>--providers-file &lt;ruta&gt;</code> &gt; <code>CDEXER_PROVIDERS_FILE</code> &gt; <code>mappings/providers.yml</code> (semilla predeterminada). Al seleccionar un archivo externo, la semilla queda completamente ignorada. El archivo externo determina el 100 % de proveedores disponibles y puede editar, deshabilitar con <code>enabled: false</code> o eliminar los perfiles semilla; un perfil eliminado no permanece activo como proveedor Python fantasma. Los perfiles deshabilitados se omiten de <code>--provider all</code> y requieren <code>--allow-disabled</code> para una ejecución explícita.</p>
-        <p>Para añadir un proveedor sin escribir Python, ejecuta <code>cdexer probe &lt;seed_url&gt; --json</code>, revisa manualmente el informe y su <code>suggested_provider</code>, prepara un archivo destino copiando la semilla si aún no existe, y ejecuta <code>cdexer providers set --providers-file &lt;ruta&gt; --from-json &lt;informe&gt;</code>. Después valida con <code>cdexer providers validate --providers-file &lt;ruta&gt;</code> y prueba con <code>cdexer run --provider &lt;id&gt; --providers-file &lt;ruta&gt;</code>. El sondeo visita una muestra pública y tiene presupuestos estrictos; la validación del manifiesto es offline.</p>
+        <p>Para añadir un proveedor sin escribir Python, ejecuta <code>cdexer probe &lt;seed_url&gt; [--json]</code>, revisa manualmente el informe y su <code>suggested_provider</code>, prepara un archivo destino copiando la semilla si aún no existe, y ejecuta <code>cdexer providers set --providers-file &lt;ruta&gt; --from-json &lt;informe&gt;</code>. Después valida con <code>cdexer providers validate --providers-file &lt;ruta&gt;</code> y prueba con <code>cdexer run --provider &lt;id&gt; --providers-file &lt;ruta&gt;</code>. El sondeo visita una muestra pública y tiene presupuestos estrictos; la validación del manifiesto es offline.</p>
         <pre><code>uv run cdexer probe https://example.org/catalog --id example_org --json &gt; probe.json
 Copy-Item mappings/providers.yml config/providers.yml
 # Revisa probe.json antes de guardar su perfil sugerido
@@ -330,7 +330,7 @@ uv run cdexer providers set --providers-file config/providers.yml --from-json pr
 uv run cdexer providers validate --providers-file config/providers.yml
 uv run cdexer run --provider example_org --providers-file config/providers.yml --limit 5 --output -</code></pre>
         <p><code>cdexer providers list|validate|set|remove</code> lista, valida y administra el archivo seleccionado. <code>set</code> y <code>remove</code> validan el documento final y escriben mediante un temporal <code>.part</code>, <code>fsync</code> y reemplazo atómico.</p>
-        <p>En HTTPX y <code>probe</code>, la IP pública validada queda fijada al conectar, mientras el hostname original se conserva para SNI y validación del certificado TLS. Playwright fija la resolución DNS de Chromium y bloquea hosts no fijados, incluida cada navegación/redirección. Así se evita que una segunda resolución DNS cambie el destino después de la validación anti-SSRF.</p>
+        <p><code>probe</code> promueve semillas HTTP a HTTPS, permite hasta cinco redirecciones iniciales entre hosts públicos y devuelve <code>final_url</code>, <code>score</code>, <code>extraction_hit_rate</code>, <code>diagnostic_reason</code>, <code>existing_provider_match</code>, <code>cdn_detected</code> y <code>waf</code>. La puntuación promedia calidad de cursos válidos sin dilución por fallos de extracción; la compatibilidad exige dos muestras válidas o una si solo había un candidato. Un CDN que entrega contenido útil no se etiqueta por sí solo como WAF. El navegador sirve de fallback ante HTML 2xx insuficiente o 403/503 no-desafío; un desafío WAF no se reintenta. En HTTPX y <code>probe</code>, la IP pública validada queda fijada al conectar, mientras el hostname original se conserva para SNI y validación del certificado TLS. Playwright fija la resolución DNS de Chromium, aborta imágenes/medios/fuentes y bloquea hosts sin pin público validado.</p>
       </section>
 
       <section id="unix">
@@ -468,7 +468,7 @@ uv run cdexer run --url "https://example.org/catalog" --enable-bfs --max-pages 2
             <thead><tr><th>Opción</th><th>Propósito</th></tr></thead>
             <tbody>
               <tr><td><code>--url, -u</code></td><td>URL de catálogo o curso; el dominio detecta el proveedor.</td></tr>
-              <tr><td><code>--version, -V</code></td><td>Muestra <code>cdexer 1.1.0</code> y sale limpiamente.</td></tr>
+              <tr><td><code>--version, -V</code></td><td>Muestra <code>cdexer 1.2.0</code> y sale limpiamente.</td></tr>
               <tr><td><code>--provider, -p</code></td><td>Un ID del manifiesto o <code>all</code>.</td></tr>
               <tr><td><code>--output, -o</code></td><td>Archivo de destino o <code>-</code> para stdout (JSON-LD por defecto).</td></tr>
               <tr><td><code>--format, -f</code></td><td><code>csv</code>, <code>jsonld</code> o <code>jsonl</code>; si se omite, se infiere por extensión y <code>-</code> usa JSON-LD.</td></tr>
@@ -623,7 +623,7 @@ uv run cdexer run --url "https://example.org/catalog" --enable-bfs --max-pages 2
       </section>
 
       <footer>
-        <p>Referencia técnica autocontenida de cdexer 1.1.0. No necesita JavaScript ni recursos externos para navegar, imprimir o guardarse como PDF.</p>
+        <p>Referencia técnica autocontenida de cdexer 1.2.0. No necesita JavaScript ni recursos externos para navegar, imprimir o guardarse como PDF.</p>
         <p><a href="https://github.com/eddiebardad/cdexer">Repositorio GitHub</a> · <a href="https://github.com/eddiebardad/cdexer/releases">Releases</a></p>
         <p><a href="https://github.com/eddiebardad/cdexer/blob/main/README.md">README.md</a> · <a href="https://github.com/eddiebardad/cdexer/blob/main/docs/USER_GUIDE.md">USER_GUIDE.md</a> · <a href="https://github.com/eddiebardad/cdexer/blob/main/ARCHITECTURE.md">ARCHITECTURE.md</a> · <a href="https://github.com/eddiebardad/cdexer/blob/main/docs/TAXONOMY.md">TAXONOMY.md</a> · <a href="https://github.com/eddiebardad/cdexer/blob/main/PLAN.md">PLAN.md</a></p>
       </footer>

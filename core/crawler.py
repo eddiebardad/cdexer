@@ -308,6 +308,7 @@ class Crawler:
         wait_until: WaitUntil = "domcontentloaded",
         allowed_hosts: Collection[str] | None = None,
         reject_login_path: bool = False,
+        resource_hosts: Collection[str] | None = None,
     ) -> Iterator[Page]:
         try:
             from playwright.sync_api import Error as PlaywrightError
@@ -316,7 +317,8 @@ class Crawler:
                 "Browser transport requires the Playwright Python package."
             ) from exc
         self._validate_safe_url(url, allowed_hosts, reject_login_path)
-        host_pins = self._browser_pins_for(url, allowed_hosts)
+        browser_hosts = tuple(dict.fromkeys([*(allowed_hosts or ()), *(resource_hosts or ())]))
+        host_pins = self._browser_pins_for(url, browser_hosts)
         self._wait_for_courtesy_delay()
         context = self._ensure_browser_context(host_pins)
         page = context.new_page()
@@ -328,6 +330,10 @@ class Crawler:
             nonlocal navigation_count, request_budget_exceeded
             request = route.request
             request_url = request.url
+            main_navigation = False
+            if getattr(request, "resource_type", "") in {"image", "media", "font"}:
+                route.abort()
+                return
             self._browser_request_count += 1
             if (
                 self.max_requests is not None
@@ -339,13 +345,13 @@ class Crawler:
                 return
             try:
                 request_host = _normalize_hostname(urlsplit(request_url).hostname or "")
+                main_navigation = (
+                    request.is_navigation_request() and request.frame == page.main_frame
+                )
                 if request_host not in self._browser_host_pins:
                     raise NetworkError(
                         f"Browser request host has no pinned public IP: {request_host}"
                     )
-                main_navigation = (
-                    request.is_navigation_request() and request.frame == page.main_frame
-                )
                 if main_navigation:
                     navigation_count += 1
                     if navigation_count > self.max_redirects + 1:
@@ -354,7 +360,7 @@ class Crawler:
                         return
                 self._validate_safe_url(
                     request_url,
-                    allowed_hosts if main_navigation else None,
+                    allowed_hosts if main_navigation else browser_hosts,
                     reject_login_path and main_navigation,
                 )
             except NetworkError:
@@ -416,6 +422,7 @@ class Crawler:
         max_bytes: int | None = None,
         allowed_hosts: Collection[str] | None = None,
         reject_login_path: bool = False,
+        resource_hosts: Collection[str] | None = None,
         **kwargs: Any,
     ) -> str:
         byte_limit = self.max_response_bytes if max_bytes is None else max_bytes
@@ -425,6 +432,7 @@ class Crawler:
                 url,
                 allowed_hosts=allowed_hosts,
                 reject_login_path=reject_login_path,
+                resource_hosts=resource_hosts,
             ) as page:
                 body = page.content()
                 if len(body.encode("utf-8")) > byte_limit:

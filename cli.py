@@ -1,7 +1,7 @@
 """
 cli.py
 ==============================================================================
-Punto de entrada de línea de comandos para cdexer (v1.1.0).
+Punto de entrada de línea de comandos para cdexer (v1.2.0).
 
 Cumple estrictamente el contrato Unix:
 1. stdout: reservado para datos estructurados limpios (--output -).
@@ -1029,7 +1029,10 @@ def probe_command(
     ] = 4,
     try_browser: Annotated[
         bool,
-        typer.Option("--try-browser/--no-try-browser", help="Probar Playwright si HTTP no alcanza 60 puntos."),
+        typer.Option(
+            "--try-browser/--no-try-browser",
+            help="Renderizar contenido HTTP 2xx insuficiente; no reintenta desafíos WAF.",
+        ),
     ] = False,
     format_param: Annotated[
         str,
@@ -1065,10 +1068,21 @@ def probe_command(
         return
 
     sys.stdout.write(f"Probe compatible: {str(result['compatible']).lower()}\n")
+    sys.stdout.write(f"Score: {result.get('score', 0)}/100\n")
+    sys.stdout.write(f"Final URL: {result.get('final_url', seed_url)}\n")
+    sys.stdout.write(f"Diagnostic: {result.get('diagnostic_reason', 'unknown')}\n")
     sys.stdout.write(
         f"Requests: {result.get('requests_used', 0)} | "
         f"WAF: {str(result['waf']['waf_detected']).lower()}\n"
     )
+    cdn_detected = result.get("cdn_detected", [])
+    sys.stdout.write(f"CDN: {', '.join(cdn_detected) if cdn_detected else 'none detected'}\n")
+    provider_match = result.get("existing_provider_match")
+    if provider_match:
+        sys.stdout.write(
+            "Existing provider: "
+            f"{provider_match['id']} ({provider_match['name']})\n"
+        )
     for strategy in result["strategies_evaluated"]:
         sys.stdout.write(
             f"{strategy['transport']}/{strategy['parser']}: "

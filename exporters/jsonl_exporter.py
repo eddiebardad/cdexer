@@ -14,7 +14,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
-from config import VERSION
+from config import SCHEMA_VERSION
 from exporters.base import BaseExporter
 from exporters.jsonld_exporter import course_to_omeka_jsonld
 from schemas.models import Course
@@ -277,7 +277,7 @@ class JSONLExporter(BaseExporter):
         )
         footer = {
             _FOOTER_KEY: True,
-            "schema_version": VERSION,
+            "schema_version": SCHEMA_VERSION,
             "provider": self.provider,
             "run_id": str(uuid.uuid4()),
             "record_count": count,

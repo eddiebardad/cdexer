@@ -2,13 +2,13 @@
 
 **Documento de Gobernanza y Plan Maestro de Implementación**  
 **Proyecto:** Cursodex — proyecto de máster para la extracción e interoperabilidad de metadatos de cursos abiertos
-**Versión:** 1.1.0 (H6.1 implementado; Pasos 4A–4C completados)
+**Versión:** 1.2.0 (H6.3 implementado; Pasos 4A–4C completados)
 **Fecha de corte:** Noviembre 2026 | **Hito Final:** 30 de abril de 2027  
 **Referencias normativas:** [ARCHITECTURE.md](./ARCHITECTURE.md), [.agent/rules/cursodex.md](./.agent/rules/cursodex.md)
 
 > **Alcance:** este plan conserva la arquitectura completa por fases. Este repositorio desarrolla y prueba exclusivamente el CLI autónomo de extracción en Python; no requiere servidor, base de datos externa, n8n, Omeka S ni DexGrid. Los hitos de integración, publicación y curación describen componentes externos del caso de uso en producción (`cursodex.com`), no dependencias para usar el CLI.
 >
-> **Release actual del CLI:** `cdexer v1.1.0`; `cursodex` se conserva como alias de compatibilidad. La ampliación H6.1 no elimina, fusiona ni resume fases o hitos del plan maestro, ni modifica los contratos interoperables aguas abajo.
+> **Release actual del CLI:** `cdexer v1.2.0`; `cursodex` se conserva como alias de compatibilidad. H6.3 amplía el descubrimiento genérico sin eliminar, fusionar ni resumir fases o hitos del plan maestro, ni modificar los contratos interoperables aguas abajo.
 
 ---
 
@@ -58,16 +58,16 @@ Cursodex es un proyecto de máster sobre metadatos abiertos, semánticos e inter
 
 ---
 
-## 2. Estado Actual Exacto del Repositorio (Snapshot v1.1.0)
+## 2. Estado Actual Exacto del Repositorio (Snapshot v1.2.0)
 
 **[Alcance: este repositorio — Extractor CLI]**
 
 ### 2.1 Componentes 100% Terminados y Verificados en Producción
 
-El repositorio ha superado los **Pasos 1, 2, 3, 4A–4C y H6.1**, con validación de pruebas offline, lint y tipado:
+El repositorio ha superado los **Pasos 1, 2, 3, 4A–4C, H6.1 y H6.3**, con validación de pruebas offline, lint y tipado:
 
 * **Gestión de Entorno y Gobernanza (`pyproject.toml`, `uv.lock`):**
-  * Entorno totalmente gestionado por `uv` (`link-mode = "copy"`), con paquete instalable y versión de release `1.1.0`.
+  * Entorno totalmente gestionado por `uv` (`link-mode = "copy"`), con paquete instalable y versión de release `1.2.0`.
   * Dependencias fijadas y reproducibles para HTTP (`httpx`, `playwright`), extracción (`extruct`, `beautifulsoup4`, `lxml`, `lxml-html-clean`, `html5lib`), modelo (`pydantic`, `pyyaml`) y CLI (`typer`, `click`, `typing-extensions`).
   * Dependencias de desarrollo completas (`pytest`, `pytest-httpx`, `respx`, `ruff`, `mypy`).
 
@@ -100,7 +100,7 @@ El repositorio ha superado los **Pasos 1, 2, 3, 4A–4C y H6.1**, con validació
   * Control de excepciones Click/Typer: captura `click.ClickException` para evitar la colisión nativa de código 2 de Click y anula el markup Rich (`rich_markup_mode=None`) para prevenir escapes ANSI en tuberías.
   * Invocación sin argumentos: emite mensaje a `stderr` con código 1 sin escribir en `stdout`.
 
-* **Calidad y Tests:** 553 tests offline, con mocks para proveedores y validación de Ruff/mypy incluyendo `tests/`.
+* **Calidad y Tests:** 597 tests offline, con mocks para proveedores y validación de Ruff/mypy incluyendo `tests/`.
 
 ---
 
@@ -114,9 +114,9 @@ El repositorio ha superado los **Pasos 1, 2, 3, 4A–4C y H6.1**, con validació
 
 El manifiesto semilla v1 contiene cuatro perfiles operativos: `ms_learn`, `openlearn`, `aprende` y `netacad`. El conjunto activo de cada ejecución, sin embargo, lo gobierna exclusivamente el manifiesto seleccionado por la precedencia documentada en H6.1; un archivo externo reemplaza por completo la semilla. HubSpot Academy se movió a `legacy/` y está excluido del tracking: su sitemap ya no publicaba rutas `/courses/` y la shell SPA española no ofrecía metadatos de curso utilizables en estático.
 
-### 2.3 Arquitectura modular y evolución hasta v1.1.0
+### 2.3 Arquitectura modular y evolución hasta v1.2.0
 
-`mappings/providers.yml` es el manifiesto semilla predeterminado: declara la identidad, los hosts válidos, el idioma y la política de credencial de sus perfiles, además de sus estrategias. En v1.1.0, el manifiesto activo se selecciona por `--providers-file` > `CDEXER_PROVIDERS_FILE` > semilla predeterminada, sin overlays ni fusiones; un archivo externo reemplaza por completo los perfiles semilla. `core/manifest.py` valida el contrato con Pydantic; `core/drivers.py` registra drivers específicos y declarativos, entre ellos `sitemap_jsonld` para proveedores con sitemaps XML/XML.GZ y Schema.org JSON-LD.
+`mappings/providers.yml` es el manifiesto semilla predeterminado: declara la identidad, los hosts válidos, el idioma y la política de credencial de sus perfiles, además de sus estrategias. En v1.1.0 se incorporó el manifiesto activo único por `--providers-file` > `CDEXER_PROVIDERS_FILE` > semilla predeterminada, sin overlays ni fusiones; esta regla permanece en v1.2.0. H6.3 amplía los drivers genéricos con descubrimiento de query IDs, tarjetas repetidas de slugs simples, dos saltos de navegación, priorización de sitemaps curriculares, SSR/Next Flight y diagnósticos separados para CDN pasivo y WAF. `core/manifest.py` valida el contrato con Pydantic y `core/drivers.py` registra los drivers específicos y declarativos.
 
 `StrategyRunner` ejecuta las estrategias en orden y aplica fallback ante errores de formato, transporte, calidad o lotes vacíos. Tras un WAF por HTTP solo permite continuar si la alternativa declara `fallback_on_waf` o usa `transport: browser`; un desafío detectado por Chromium detiene el host. `BatchQualityGate` valida el núcleo obligatorio y poda registros inválidos individualmente cuando el lote conserva calidad suficiente. La falta de descripción, categoría, nivel o duración no invalida una ficha. `ResponseGuard` aplica fail-fast a estados definitivos/desafíos, valida HTML inesperado en endpoints JSON/XML y limita reintentos a fallos transitorios.
 
@@ -488,6 +488,20 @@ La integración con n8n, Omeka S, CSV Import / Bulk Import y DexGrid sigue siend
 H6.1 incorpora un manifiesto de proveedores único y seleccionable por `--providers-file` o `CDEXER_PROVIDERS_FILE`, con `mappings/providers.yml` como semilla predeterminada. No hay overlays: un archivo externo reemplaza por completo la semilla y controla todos los proveedores activos. Se añaden los drivers declarativos `sitemap_html`, `jsonld_itemlist`, `html_catalog` y `rss_catalog`, `CoursehoodGate`, el comando acotado `cdexer probe` y los subcomandos `cdexer providers list|validate|set|remove` con escritura atómica.
 
 El hardening anti-SSRF fija al conectar la IP pública previamente validada: HTTPX mantiene SNI y validación TLS del hostname original, y Playwright limita la resolución a hosts públicos fijados, bloqueando hosts desconocidos. La suite contiene **553 tests offline**. Se preservan los contratos downstream `_cursodex_meta`, `_cursodex_batch_eof`, `urn:cursodex:sha256:<content_hash>`, `property_id: "auto"` y el espejo `schema:*` ↔ `dcterms:*`.
+
+**[Alcance: despliegue externo — cursodex.com]**
+
+La integración con n8n, Omeka S, CSV Import / Bulk Import y DexGrid sigue siendo opcional y externa al repositorio; no es requisito para instalar ni ejecutar el CLI.
+
+## 9. Cierre del release `cdexer v1.2.0`
+
+**[Alcance: este repositorio — Extractor CLI]**
+
+H6.3-Final cierra la guardia anti-catálogo para JSON-LD anidado, fallback DOM e índices con fichas repetidas; en la reproducción local actual los 64 archivos de portada/hub dieron cero falsos positivos. El enriquecimiento cubre idioma en cascada, metadatos curriculares explícitos y señales ES/EN/PT/FR. `probe` compara calidad de cursos válidos por separado de `extraction_hit_rate`, aplica el umbral mínimo de muestras y sugiere patrones de ruta/query acotados. El sondeo conserva la promoción HTTP→HTTPS, hasta cinco redirecciones iniciales entre hosts públicos, el aviso de proveedor existente y la separación de CDN/WAF. Playwright puede probar contenido insuficiente o 403/503 no-desafío con pinning público; nunca reintenta desafíos. La evaluación empírica se ejecuta offline sobre el corpus externo y no lo incorpora al repositorio.
+
+H6.4 mantiene `VERSION = "1.2.0"` y los presupuestos de `probe`; añade ranking de clusters de tarjetas del contenido principal frente a navegación, fusión de pistas verificadas de tarjeta con ficha y rescate restringido para detalle que devuelva muro de login. El muestreo reemplaza dinámicamente candidatas fallidas y el perfil compatible usa `html_catalog` con URLs de muestras válidas para validar el ciclo `probe` → `suggested_provider` → `StrategyRunner`. H6.4-OpenEdX-Fix acepta fichas de detalle `/courses/<id>/about`, conserva el bloqueo de páginas institucionales `/about` y `/es/about-us` y permite validar evidencia curricular desde rutas explícitas como `/training/modules/<slug>` sin hardcodear dominios. La comprobación de regresión utiliza únicamente fixtures y reproducciones in-memory; las mediciones del corpus externo se leen sin modificarlo ni abrir red.
+
+La suite offline contiene **597 tests**. Las pruebas de corpus y auditoría usan fixtures reducidos, dobles y transporte local simulado; no necesitan acceso a Internet ni copian el corpus externo al repositorio. Se preservan `schema_version = "1.0.0"`, `_cursodex_meta`, `_cursodex_batch_eof`, `urn:cursodex:sha256:<content_hash>`, `property_id: "auto"` y el espejo `schema:*` ↔ `dcterms:*`. Los cuatro conectores originales y `mappings/providers.yml` permanecen sin cambios.
 
 **[Alcance: despliegue externo — cursodex.com]**
 

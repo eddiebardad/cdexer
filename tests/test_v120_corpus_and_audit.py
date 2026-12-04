@@ -1,0 +1,1555 @@
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from urllib.parse import urlsplit
+
+import pytest
+
+from core import drivers, probe
+from core.crawler import Crawler
+from core.extractor import (
+    extract_course_candidates,
+    extract_page_language,
+    extract_ssr_json_candidates,
+)
+from core.manifest import ProviderDefinition
+from core.parser import CoursehoodGate, Parser
+from core.strategy import StrategyRunner
+from schemas.models import Course
+
+_NEW_CORPUS_HOSTS = (
+    "cognitiveclass.ai",
+    "knowledge.iadb.org",
+    "agora.unicef.org",
+    "moodle.dgb.cultura.gob.mx",
+    "nonprofitready.org",
+    "open.hpi.de",
+    "iep.edu.es",
+    "gobiernodigital.mintic.gov.co",
+    "codeiot.org.br",
+    "futurelearn.com",
+    "help.elearning.ext.coe.int",
+    "academy.hubspot.com",
+    "learndigital.withgoogle.com",
+    "skillshop.exceedlms.com",
+    "openwho.org",
+    "iedra.uned.es",
+    "upvx.es",
+    "anthropic.skilljar.com",
+    "learn.mongodb.com",
+    "developers.cloudflare.com",
+    "freecodecamp.org",
+    "kaggle.com",
+    "huggingface.co",
+    "web.dev",
+    "ocw.mit.edu",
+    "learn.saylor.org",
+    "miriadax.net",
+)
+
+_DESCRIPTION = (
+    "A practical curriculum introduces foundational concepts, guided lessons, "
+    "and applied exercises for learners."
+)
+
+
+class _Response:
+    def __init__(
+        self,
+        status: int = 200,
+        body: bytes = b"",
+        headers: dict[str, str] | None = None,
+    ) -> None:
+        self.status_code = status
+        self.headers = headers or {}
+        self.body = body
+
+    def __enter__(self) -> _Response:
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        del args
+
+    def iter_bytes(self):
+        yield self.body
+
+
+class _Client:
+    def __init__(self, responses: dict[str, _Response], **kwargs: Any) -> None:
+        del kwargs
+        self.responses = responses
+
+    def __enter__(self) -> _Client:
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        del args
+
+    def stream(self, method: str, url: str, **kwargs: Any) -> _Response:
+        del kwargs
+        assert method == "GET"
+        return self.responses.get(url, _Response(status=404))
+
+
+def _client_factory(responses: dict[str, _Response]):
+    return lambda **kwargs: _Client(responses, **kwargs)
+
+
+def _resolver(host: str) -> list[str]:
+    if host in {"127.0.0.1", "localhost"} or host.startswith("private."):
+        return ["127.0.0.1"]
+    return ["93.184.216.34"]
+
+
+def test_no_new_corpus_hosts_are_hardcoded_in_runtime_modules() -> None:
+    root = Path(__file__).resolve().parents[1]
+    source_paths = [
+        root / "cli.py",
+        *root.joinpath("core").rglob("*.py"),
+        *root.joinpath("providers").rglob("*.py"),
+        *root.joinpath("schemas").rglob("*.py"),
+        *root.joinpath("exporters").rglob("*.py"),
+    ]
+    violations = [
+        f"{path.relative_to(root)} contains {host}"
+        for path in source_paths
+        for host in _NEW_CORPUS_HOSTS
+        if host in path.read_text(encoding="utf-8").casefold()
+    ]
+    assert violations == []
+
+
+def test_http_seed_is_promoted_and_standard_port_is_removed() -> None:
+    assert (
+        probe._promote_seed_url("http://catalog.example.test:80/courses?id=2")
+        == "https://catalog.example.test/courses?id=2"
+    )
+
+
+def test_passive_cdn_is_not_reported_as_waf_but_challenge_is() -> None:
+    passive = probe._waf_result(
+        200,
+        {"server": "cloudflare", "cf-ray": "abc"},
+        b"<html><title>Course catalog</title><script src='/challenge-platform.js'>"
+        b"</script><main>Useful course catalog content</main></html>",
+    )
+    challenge = probe._waf_result(
+        403,
+        {"server": "cloudflare", "cf-mitigated": "challenge"},
+        b"challenge-platform",
+    )
+
+    assert passive[0] is False
+    assert passive[2] == ["cloudflare"]
+    assert challenge[0] is True
+    assert "cloudflare" in challenge[1]
+
+
+def test_probe_follows_public_cross_domain_seed_redirect_and_matches_provider() -> None:
+    course_url = "https://www.netacad.com/es/courses/a-course"
+    course_html = (
+        '<html lang="en"><script type="application/ld+json">'
+        + json.dumps(
+            {
+                "@context": "https://schema.org",
+                "@type": "Course",
+                "name": "A Practical Course",
+                "description": _DESCRIPTION,
+                "url": course_url,
+                "isAccessibleForFree": True,
+                "inLanguage": "en",
+                "educationalLevel": "Beginner",
+                "timeRequired": "PT3H",
+                "keywords": ["learning"],
+            }
+        )
+        + "</script><a href='/es/courses/a-course'>Course</a></html>"
+    ).encode()
+    result = probe.probe_site(
+        "https://skills.example.test/catalog",
+        resolver=_resolver,
+        client_factory=_client_factory(
+            {
+                "https://skills.example.test/catalog": _Response(
+                    status=302,
+                    headers={"location": "https://www.netacad.com/es/"},
+                ),
+                "https://www.netacad.com/es/": _Response(body=course_html),
+                course_url: _Response(body=course_html),
+            }
+        ),
+    )
+
+    assert result["final_url"] == "https://www.netacad.com/es/"
+    assert result["existing_provider_match"]["id"] == "netacad"
+    assert result["diagnostic_reason"] == "already_covered_by_provider"
+    assert result["compatible"] is True
+    assert result["score"] >= 60
+    assert result["sample_count"] >= 1
+
+
+def test_catalog_links_keep_query_ids_and_repeated_single_segment_cards() -> None:
+    html = """
+    <article class="course-card"><a href="/intro">Introduction</a></article>
+    <article class="course-card"><a href="/advanced">Advanced</a></article>
+    <a href="/course/view.php?id=42">Moodle course</a>
+    """
+    links = Parser.extract_catalog_links(
+        Parser.parse_html(html),
+        "https://catalog.example.test/course/index.php",
+    )
+
+    assert "https://catalog.example.test/course/view.php?id=42" in links
+    assert "https://catalog.example.test/intro" in links
+    assert "https://catalog.example.test/advanced" in links
+
+
+def test_suggested_url_pattern_preserves_course_identity_query_keys() -> None:
+    pattern = probe._suggested_include(
+        [
+            "https://catalog.example.test/course/view.php?id=12",
+            "https://catalog.example.test/course/view.php?id=34",
+        ]
+    )[0]
+
+    assert re.search(pattern, "https://catalog.example.test/course/view.php?id=12")
+    assert not re.search(
+        pattern,
+        "https://catalog.example.test/course/view.php?categoryid=12",
+    )
+
+
+def test_sitemap_index_prioritizes_course_maps_and_drops_blog_maps() -> None:
+    sitemap_urls = [
+        *(f"https://example.test/sitemap-blog-{index}.xml" for index in range(50)),
+        "https://example.test/sitemap-courses.xml",
+    ]
+
+    prioritized = probe._prioritize_sitemap_urls(sitemap_urls)
+
+    assert prioritized == ["https://example.test/sitemap-courses.xml"]
+    assert drivers._prioritize_sitemap_locations(sitemap_urls) == [
+        "https://example.test/sitemap-courses.xml"
+    ]
+
+
+def test_sitemap_jsonld_skips_irrelevant_child_maps_before_fetching(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = "https://catalog.example.test"
+    index_url = f"{root}/sitemap-index.xml"
+    course_map = f"{root}/sitemap-courses.xml"
+    sitemap_index = (
+        "<sitemapindex>"
+        + "".join(
+            f"<sitemap><loc>{root}/sitemap-blog-{number}.xml</loc></sitemap>"
+            for number in range(50)
+        )
+        + f"<sitemap><loc>{course_map}</loc></sitemap></sitemapindex>"
+    ).encode()
+    course_sitemap = (
+        f"<urlset><url><loc>{root}/course</loc></url></urlset>"
+    ).encode()
+    fetched: list[str] = []
+
+    def get_bytes(url: str, **kwargs: Any) -> bytes:
+        del kwargs
+        fetched.append(url)
+        return {
+            index_url: sitemap_index,
+            course_map: course_sitemap,
+        }[url]
+
+    def validate_safe_url(
+        url: str,
+        allowed_hosts: Any = None,
+        reject_login_path: bool = False,
+    ) -> None:
+        del allowed_hosts, reject_login_path
+        assert urlsplit(url).hostname == "catalog.example.test"
+
+    provider = ProviderDefinition.model_validate(
+        {
+            "id": "test_sitemap",
+            "name": "Test Sitemap",
+            "base_url": f"{root}/",
+            "allowed_hosts": ["catalog.example.test"],
+            "default_language": "en",
+            "recommended_limit": 0,
+            "requires_browser": False,
+            "datacenter_waf_sensitive": False,
+            "strategies": [
+                {"driver": "sitemap_jsonld", "params": {"sitemap_url": index_url}}
+            ],
+        }
+    )
+    with Crawler() as crawler:
+        monkeypatch.setattr(crawler, "get_bytes", get_bytes)
+        monkeypatch.setattr(crawler, "_validate_safe_url", validate_safe_url)
+        driver = drivers.SitemapJsonLdDriver(
+            crawler,
+            provider,
+            {"sitemap_url": index_url},
+        )
+
+        assert driver._sitemap_urls(index_url) == [f"{root}/course"]
+        assert fetched == [index_url, course_map]
+
+
+def test_next_flight_payload_can_supply_scoped_course_json() -> None:
+    flight_json = json.dumps(
+        {
+            "course": {
+                "name": "Hydrated Course",
+                "description": _DESCRIPTION,
+                "url": "/courses/hydrated",
+            }
+        }
+    )
+    flight_string = json.dumps([1, flight_json])
+    html = f"<script>self.__next_f.push({flight_string});</script>"
+
+    candidates = extract_ssr_json_candidates(
+        html,
+        "https://catalog.example.test/",
+    )
+
+    assert any(candidate["name"] == "Hydrated Course" for candidate in candidates)
+
+
+def test_browser_resource_hosts_are_extracted_without_fetching_assets() -> None:
+    html = """
+    <script src="https://cdn.example.test/app.js"></script>
+    <script>fetch("https://api.example.test/courses")</script>
+    <img src="https://images.example.test/banner.jpg">
+    """
+
+    hosts = probe._browser_resource_hosts(
+        html,
+        "https://catalog.example.test/",
+    )
+
+    assert hosts == ["api.example.test", "cdn.example.test"]
+
+
+def test_html_catalog_two_hop_cycle_terminates_without_revisiting_pages(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = "https://catalog.example.test"
+    pages = {
+        f"{root}/catalog": '<a href="/category/hub?categoryid=2">Hub</a>',
+        f"{root}/category/hub?categoryid=2": (
+            '<a href="/catalog">Back</a>'
+            '<a href="/course/view.php?id=42">Course</a>'
+        ),
+        f"{root}/course/view.php?id=42": (
+            '<a href="/category/hub?categoryid=2">Back to hub</a>'
+        ),
+    }
+
+    class MemoryCrawler:
+        def __init__(self, **kwargs: Any) -> None:
+            del kwargs
+
+        def __enter__(self) -> MemoryCrawler:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            del args
+
+        def _validate_safe_url(self, url: str, *args: Any, **kwargs: Any) -> None:
+            del args, kwargs
+            assert urlsplit(url).hostname == "catalog.example.test"
+
+        def get(self, url: str, **kwargs: Any) -> str:
+            del kwargs
+            fetched.append(url)
+            return pages[url]
+
+    fetched: list[str] = []
+    monkeypatch.setattr(drivers, "Crawler", MemoryCrawler)
+    provider = ProviderDefinition.model_validate(
+        {
+            "id": "test_catalog",
+            "name": "Test Catalog",
+            "base_url": f"{root}/catalog",
+            "allowed_hosts": ["catalog.example.test"],
+            "default_language": "en",
+            "recommended_limit": 0,
+            "requires_browser": False,
+            "datacenter_waf_sensitive": False,
+            "strategies": [{"driver": "html_catalog"}],
+        }
+    )
+    adapter = type("Adapter", (), {"url_error_count": 0, "enumeration_complete": True})()
+    list(
+        drivers.run_driver(
+            "html_catalog",
+            adapter,
+            f"{root}/catalog",
+            provider,
+            {
+                "seed_urls": [f"{root}/catalog"],
+                "url_include": [r"/course/view\.php[\?&]id="],
+                "max_pages": 5,
+            },
+            limit=0,
+            enable_modules=False,
+        )
+    )
+
+    assert fetched == [
+        f"{root}/catalog",
+        f"{root}/category/hub?categoryid=2",
+        f"{root}/course/view.php?id=42",
+    ]
+
+
+def test_probe_stops_when_a_response_exceeds_the_byte_budget() -> None:
+    client = _Client(
+        {"https://catalog.example.test/": _Response(body=b"12345")}
+    )
+    transport = probe._PinnedHTTPTransport()
+    request_count = [0]
+    with pytest.raises(probe.ProbeError, match="byte limit"):
+        probe._fetch_bounded(
+            client,  # type: ignore[arg-type]
+            "https://catalog.example.test/",
+            deadline=probe.time.monotonic() + 5,
+            request_timeout=1,
+            max_response_bytes=4,
+            max_redirects=1,
+            max_requests=1,
+            request_count=request_count,
+            seed_host="catalog.example.test",
+            resolver=_resolver,
+            allowed_hosts={"catalog.example.test"},
+            allow_cross_domain_redirects=False,
+            transport=transport,
+        )
+
+
+@pytest.mark.parametrize(
+    ("html", "url"),
+    [
+        (
+            '<script type="application/ld+json">'
+            '{"@context":"https://schema.org","@graph":['
+            '{"@type":"CollectionPage","name":"Learning Catalog"},'
+            '{"@type":"WebSite","name":"Example"}]}'
+            "</script><main><h1>Learning Catalog</h1></main>",
+            "https://catalog.example.test/catalog",
+        ),
+        (
+            "<main><h2>Learn</h2><p>Browse all the available learning resources.</p>"
+            '<a href="/courses/one">One</a><a href="/courses/two">Two</a></main>',
+            "https://catalog.example.test/",
+        ),
+        (
+            '<script type="application/ld+json">'
+            '{"@context":"https://schema.org","@type":"Course",'
+            '"name":"Example Brand: Learning Catalog",'
+            '"description":"Browse all available courses."}'
+            "</script>",
+            "https://catalog.example.test/courses",
+        ),
+        (
+            '<script type="application/ld+json">'
+            '{"@context":"https://schema.org","@type":"Course",'
+            '"name":"Inicio","description":"Sitio institucional para información general."}'
+            "</script>",
+            "https://catalog.example.test/portal/inicio",
+        ),
+    ],
+)
+def test_catalog_and_generic_titles_are_rejected_with_dom_fallback(
+    html: str,
+    url: str,
+) -> None:
+    parsed = CoursehoodGate.parse_page(
+        html,
+        url,
+        {},
+        {"url_include": [r".*"]},
+        allow_dom_fallback=True,
+    )
+
+    assert parsed is None
+
+
+def test_openedx_about_course_routes_pass_without_accepting_institutional_about(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = "https://catalog.example.test"
+    course_url = f"{root}/courses/course-v1:ORG+101+2026/about"
+    second_course_url = f"{root}/courses/course-v1:ORG+102+2026/about"
+    course_html = (
+        "<main><h1>Introduction to Sensor Networks</h1>"
+        "<p>Explore foundational concepts for connected systems with clear "
+        "explanations and practical examples for learners in several contexts.</p></main>"
+    )
+    params = {
+        "url_include": probe._suggested_include([course_url, second_course_url]),
+        "allow_dom_fallback": True,
+    }
+    mixed_patterns = probe._suggested_include(
+        [
+            f"{root}/cursos/view/100213",
+            f"{root}/cursos/view/182",
+            f"{root}/centro-estudios/1456",
+            f"{root}/es/about-us",
+        ]
+    )
+    training_patterns = probe._suggested_include(
+        [
+            f"{root}/es-es/training/modules/module-one",
+            f"{root}/es-es/training/modules/module-two",
+            f"{root}/es-es/training/paths/path-one",
+            f"{root}/es-es/training/paths/path-two",
+        ]
+    )
+
+    parsed = CoursehoodGate.parse_page(
+        course_html,
+        course_url,
+        {"provider": "Test Provider"},
+        params,
+        allow_dom_fallback=True,
+    )
+    rejected_about = CoursehoodGate.parse_page(
+        course_html,
+        f"{root}/about",
+        {"provider": "Test Provider"},
+        {"url_include": [r".*"]},
+        allow_dom_fallback=True,
+    )
+    structured_about = CoursehoodGate.parse_page(
+        '<script type="application/ld+json">'
+        + json.dumps(
+            {
+                "@context": "https://schema.org",
+                "@type": "Course",
+                "name": "Introduction to Sensor Networks",
+                "description": (
+                    "Explore foundational concepts for connected systems with clear "
+                    "explanations and practical examples for learners."
+                ),
+                "url": f"{root}/es/about-us",
+                "isAccessibleForFree": True,
+            }
+        )
+        + "</script>",
+        f"{root}/es/about-us",
+        {"provider": "Test Provider"},
+        {"url_include": [r".*"]},
+        allow_dom_fallback=True,
+    )
+    links = Parser.extract_catalog_links(
+        Parser.parse_html(
+            f'<main><a href="{course_url}">Course details</a>'
+            '<a href="/about">Institution</a>'
+            '<a href="/es/about-us">Localized institution</a></main>'
+        ),
+        root,
+    )
+
+    provider = ProviderDefinition.model_validate(
+        {
+            "id": "openedx_about",
+            "name": "Test Provider",
+            "base_url": root,
+            "allowed_hosts": ["catalog.example.test"],
+            "default_language": "en",
+            "recommended_limit": 0,
+            "requires_browser": False,
+            "datacenter_waf_sensitive": False,
+            "strategies": [
+                {
+                    "driver": "html_catalog",
+                    "params": {
+                        **params,
+                        "seed_urls": [course_url],
+                    },
+                }
+            ],
+        }
+    )
+
+    class _OfflineCrawler:
+        def __init__(self, **kwargs: Any) -> None:
+            del kwargs
+
+        def __enter__(self) -> _OfflineCrawler:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            del args
+
+        def _validate_safe_url(self, *args: Any, **kwargs: Any) -> None:
+            del args, kwargs
+
+        def get(self, url: str, **kwargs: Any) -> str:
+            del kwargs
+            assert url == course_url
+            return course_html
+
+    monkeypatch.setattr(drivers, "Crawler", _OfflineCrawler)
+    courses = StrategyRunner({provider.id: provider}).run(
+        provider.id,
+        SimpleNamespace(url_error_count=0, enumeration_complete=False),
+        root,
+    )
+
+    assert parsed is not None
+    assert parsed[0].name == "Introduction to Sensor Networks"
+    assert rejected_about is None
+    assert structured_about is None
+    assert links == [course_url]
+    assert any(re.search(pattern, f"{root}/cursos/view/100213") for pattern in mixed_patterns)
+    assert not any(re.search(pattern, f"{root}/centro-estudios/1456") for pattern in mixed_patterns)
+    assert len(training_patterns) == 2
+    assert all("/training/" in pattern for pattern in training_patterns)
+    assert not any(pattern.endswith("/training/") for pattern in training_patterns)
+    assert len(courses) == 1
+    assert courses[0].canonical_url == course_url
+
+
+def test_dom_fallback_rescues_a_curriculum_detail_without_h1() -> None:
+    html = (
+        '<main><h2>Applied Data Analysis</h2>'
+        "<p>This course introduces practical methods for interpreting real-world data "
+        "and building clear analytical reports for professional teams.</p>"
+        "<p>Temario: módulos de análisis, visualización y comunicación de resultados.</p>"
+        "<p>Duración: 3 horas. Inscríbete para empezar.</p></main>"
+    )
+    parsed = CoursehoodGate.parse_page(
+        html,
+        "https://catalog.example.test/cursos/view/analysis",
+        {},
+        {"url_include": [r"/cursos/view/"]},
+        allow_dom_fallback=True,
+    )
+
+    assert parsed is not None
+    course, evidence = parsed
+    assert evidence == "dom"
+    assert course.name == "Applied Data Analysis"
+    assert len(course.description or "") >= 60
+
+
+def test_enrichment_uses_explicit_language_and_labeled_curriculum_fields() -> None:
+    values = probe.enrich_course_candidate_from_html(
+        {"name": "Introductory Programming", "url": "/courses/programming"},
+        """
+        <html lang="pt-BR"><main>
+          <dl><dt>Duration</dt><dd>3 hours</dd>
+              <dt>Level</dt><dd>Beginner</dd></dl>
+          <nav class="breadcrumb"><a>Technology</a></nav>
+          <meta name="keywords" content="programming, software">
+        </main></html>
+        """,
+        "https://catalog.example.test/courses/programming",
+    )
+
+    assert values["in_language"] == "pt"
+    assert values["time_required"] == "PT3H"
+    assert values["educational_level"] is not None
+
+
+def test_inline_duration_and_level_labels_are_normalized() -> None:
+    values = probe.enrich_course_candidate_from_html(
+        {"name": "Applied Security", "url": "/courses/security"},
+        "<main><p>Duración 5h · Dificultad Avanzado</p></main>",
+        "https://catalog.example.test/courses/security",
+    )
+
+    assert values["time_required"] == "PT5H"
+    assert values["educational_level"] == "Avanzado"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Temario y objetivos de aprendizaje. Inscríbete.", {"temario", "objetivos de aprendizaje", "inscribete"}),
+        ("Syllabus, assessment, and what you'll learn.", {"syllabus", "assessment", "what you ll learn"}),
+        ("Ementa, carga horária e inscreva-se.", {"ementa", "carga horaria", "inscreva se"}),
+        ("Durée, programme du cours et objectifs d'apprentissage.", {"durée", "programme du cours"}),
+    ],
+)
+def test_curriculum_signal_vocabulary_covers_supported_languages(
+    text: str,
+    expected: set[str],
+) -> None:
+    assert expected.issubset(CoursehoodGate._curriculum_signal_hits(text))
+
+
+def test_page_language_uses_locale_path_and_confident_visible_text() -> None:
+    assert extract_page_language("<main>Course curriculum</main>", "https://example.test/es-es/course") == "es"
+    assert extract_page_language(
+        '<html><meta property="og:locale" content="pt_BR"></html>',
+        "https://example.test/course",
+    ) == "pt"
+    assert extract_page_language(
+        "<main>Aprende el curso y completa sus módulos con certificado gratuito.</main>",
+        "https://example.test/course",
+    ) == "es"
+
+
+def test_explicit_free_access_allows_an_optional_paid_certificate() -> None:
+    url = "https://catalog.example.test/courses/free-audit"
+    html = (
+        '<script type="application/ld+json">'
+        + json.dumps(
+            {
+                "@context": "https://schema.org",
+                "@type": "Course",
+                "name": "Free Audit Course",
+                "description": _DESCRIPTION,
+                "url": url,
+                "isAccessibleForFree": True,
+                "offers": {
+                    "@type": "Offer",
+                    "price": "25",
+                    "name": "Optional certificate fee",
+                },
+            }
+        )
+        + "</script>"
+    )
+
+    [candidate] = extract_course_candidates(html, url)
+
+    assert candidate["is_accessible_for_free"] is True
+    assert candidate["access_type"] == "free_audit_paid_certificate"
+
+
+def test_same_site_respects_compound_suffixes_and_rejects_suffix_seeds() -> None:
+    assert probe._same_site("www.upvx.es", "cursos.upvx.es")
+    assert probe._same_site("www.open.edu", "api.open.edu")
+    assert probe._same_site("www.a.edu.es", "lms.a.edu.es")
+    assert probe._same_site("www.codeiot.org.br", "ava.codeiot.org.br")
+    assert probe._same_site("www.a.coe.int", "lms.a.coe.int")
+    assert not probe._same_site("a.edu.es", "b.edu.es")
+    assert not probe._same_site("edu.es", "school.edu.es")
+    assert not probe._same_site("org.br", "school.org.br")
+    with pytest.raises(probe.ProbeError, match="registrable"):
+        probe._validate_public_url("https://edu.es/", _resolver)
+    with pytest.raises(probe.ProbeError, match="registrable"):
+        probe._validate_public_url("https://org.br/", _resolver)
+
+
+def test_catalog_discovery_accepts_validated_sibling_hosts() -> None:
+    html = '<a href="https://lms.a.edu.es/courses/intro">Course</a>'
+    links = Parser.extract_catalog_links(
+        Parser.parse_html(html),
+        "https://www.a.edu.es/catalog",
+        same_site=probe._same_site,
+    )
+
+    assert links == ["https://lms.a.edu.es/courses/intro"]
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        r"/course/view\.php\?id=",
+        r"/courses/course-v1:Organization\+Course",
+        r"/cursos/view/",
+    ],
+)
+def test_escaped_moodle_open_edx_and_detail_patterns_are_safe(pattern: str) -> None:
+    from core.manifest import _compile_safe_pattern
+
+    assert _compile_safe_pattern(pattern)
+
+
+def test_suggested_include_uses_specific_detail_routes_and_ids() -> None:
+    moodle = probe._suggested_include(
+        [
+            "https://catalog.example.test/course/view.php?id=12",
+            "https://catalog.example.test/course/view.php?id=34",
+        ]
+    )[0]
+    open_edx = probe._suggested_include(
+        [
+            "https://catalog.example.test/courses/course-v1:Org+Course+2024",
+            "https://catalog.example.test/courses/course-v1:Org+Course+2025",
+        ]
+    )[0]
+    paths = probe._suggested_include(
+        [
+            "https://catalog.example.test/cursos/view/analysis",
+            "https://catalog.example.test/cursos/view/statistics",
+        ]
+    )[0]
+    query_later = probe._suggested_include(
+        [
+            "https://catalog.example.test/course/view.php?lang=es&id=12",
+            "https://catalog.example.test/course/view.php?lang=en&id=34",
+        ]
+    )
+
+    assert re.search(moodle, "https://catalog.example.test/course/view.php?id=12")
+    assert not re.search(
+        moodle,
+        "https://catalog.example.test/course/view.php?categoryid=12",
+    )
+    assert re.search(open_edx, "https://catalog.example.test/courses/course-v1:Org+Course+2024")
+    assert re.search(paths, "https://catalog.example.test/cursos/view/analysis")
+    assert any(
+        re.search(pattern, "https://catalog.example.test/course/view.php?lang=es&id=12")
+        for pattern in query_later
+    )
+    assert probe._suggested_include(
+        [
+            "https://catalog.example.test/portal/one",
+            "https://catalog.example.test/portal/two",
+        ]
+    ) == []
+
+
+def test_safe_url_patterns_allow_only_literal_or_bounded_wildcards() -> None:
+    from core.manifest import _compile_safe_pattern
+
+    assert _compile_safe_pattern(".*")
+    assert _compile_safe_pattern(r"/course/view\.php\?[^#]{0,128}&id=")
+    with pytest.raises(ValueError):
+        _compile_safe_pattern(r"/course/.*id=.*")
+
+
+def test_probe_score_is_not_diluted_by_unparsed_candidates() -> None:
+    provider = ProviderDefinition.model_validate(
+        {
+            "id": "test_score",
+            "name": "Test Provider",
+            "base_url": "https://catalog.example.test/",
+            "allowed_hosts": ["catalog.example.test"],
+            "default_language": "en",
+            "recommended_limit": 0,
+            "requires_browser": False,
+            "datacenter_waf_sensitive": False,
+            "strategies": [{"driver": "html_catalog"}],
+        }
+    )
+    courses = [
+        Course(
+            name=f"Applied Data Analysis {number}",
+            url=f"https://catalog.example.test/courses/{number}",
+            description=f"{_DESCRIPTION} Example set {number}.",
+            provider="Test Provider",
+            in_language="en",
+            educational_level="Beginner",
+            time_required="PT3H",
+            keywords=["technology"],
+            is_accessible_for_free=True,
+        )
+        for number in range(3)
+    ]
+
+    score, valid = probe._score_courses([*courses, None], provider)
+
+    assert score >= 60
+    assert len(valid) == 3
+
+
+def test_probe_reports_quality_and_hit_rate_separately() -> None:
+    root = "https://catalog.example.test"
+    urls = [f"{root}/courses/course-{index}" for index in range(3)]
+    seed_html = "<html lang='es'><body>" + "".join(
+        f'<article class="course-card"><a href="/courses/course-{index}">'
+        f"Course {index}</a></article>"
+        for index in range(3)
+    ) + "</body></html>"
+    seed_body = seed_html.encode()
+    responses: dict[str, _Response] = {
+        f"{root}/catalog": _Response(body=seed_body),
+        f"{root}/robots.txt": _Response(status=404),
+        f"{root}/sitemap.xml": _Response(status=404),
+    }
+    for index, url in enumerate(urls):
+        if index < 2:
+            course = {
+                "@context": "https://schema.org",
+                "@type": "Course",
+                "name": f"Practical Course {index}",
+                "description": _DESCRIPTION,
+                "url": url,
+                "isAccessibleForFree": True,
+                "educationalLevel": "Beginner",
+                "timeRequired": "PT3H",
+                "keywords": ["technology"],
+            }
+            body = (
+                '<script type="application/ld+json">'
+                + json.dumps(course)
+                + "</script>"
+            ).encode()
+        else:
+            body = (
+                b'<main><h1>Courses</h1><a href="/courses/course-0">One</a>'
+                b'<a href="/courses/course-1">Two</a></main>'
+            )
+        responses[url] = _Response(body=body)
+
+    result = probe.probe_site(
+        f"{root}/catalog",
+        resolver=_resolver,
+        client_factory=_client_factory(responses),
+        sample_size=3,
+    )
+
+    assert result["score"] >= 60
+    assert result["compatible"] is True
+    assert result["attempted_samples"] == 3
+    assert result["valid_samples"] == 2
+    assert result["extraction_hit_rate"] == pytest.approx(2 / 3, abs=0.01)
+    assert result["default_language"] == "es"
+    assert result["sample_courses"][0]["in_language"] == "es"
+
+
+def _course_card_catalog(root: str) -> str:
+    cards = []
+    for slug, title, summary in (
+        (
+            "course-one",
+            "Applied Data Analysis",
+            "A practical curriculum covers data analysis lessons, exercises, assessment, and professional reporting.",
+        ),
+        (
+            "course-two",
+            "Foundations of Programming",
+            "This training syllabus introduces programming modules, guided practice, coding skills, and a final assessment.",
+        ),
+        (
+            "course-three",
+            "Cybersecurity Essentials",
+            "The course includes security lessons, threat analysis, hands-on exercises, and a completion assessment.",
+        ),
+    ):
+        cards.append(
+            f'<article class="course-card"><h2>{title}</h2>'
+            f'<p>{summary}</p><p>Duration: 3 hours · Level: Beginner</p>'
+            f'<a href="{root}/courses/{slug}">View course</a></article>'
+        )
+    return (
+        '<header><a href="/courses/menu">Menu course link</a></header>'
+        '<nav><a href="/courses/navigation">Navigation course link</a></nav>'
+        f"<main>{''.join(cards)}</main>"
+    )
+
+
+def test_course_card_clusters_rank_above_navigation_and_export_unique_hints() -> None:
+    root = "https://catalog.example.test"
+    soup = Parser.parse_html(_course_card_catalog(root))
+
+    hints = Parser.extract_catalog_cards(soup, f"{root}/catalog")
+    links = Parser.extract_catalog_links(soup, f"{root}/catalog")
+    poison = CoursehoodGate.parse_page(
+        _course_card_catalog(root),
+        f"{root}/catalog",
+        {"provider": "Test Provider"},
+        {"url_include": [r".*"]},
+        allow_dom_fallback=True,
+    )
+
+    assert len(hints) == 3
+    assert all(hint["cluster_verified"] and hint["summary_unique"] for hint in hints)
+    assert hints[0]["duration_hint"] == "3 hours"
+    assert hints[0]["level_hint"] == "Beginner"
+    assert links[:3] == [hint["url"] for hint in hints]
+    assert f"{root}/courses/navigation" not in links
+    assert poison is None
+
+
+def test_card_hint_enriches_valid_detail_and_rescues_unique_login_wall() -> None:
+    root = "https://catalog.example.test"
+    hints = Parser.extract_catalog_cards(
+        Parser.parse_html(_course_card_catalog(root)),
+        f"{root}/catalog",
+    )
+    hint = hints[0]
+    detail_url = hint["url"]
+    detail_html = (
+        '<script type="application/ld+json">'
+        + json.dumps(
+            {
+                "@context": "https://schema.org",
+                "@type": "Course",
+                "name": hint["title"],
+                "url": detail_url,
+                "isAccessibleForFree": True,
+            }
+        )
+        + "</script>"
+    )
+    enriched = CoursehoodGate.parse_page(
+        detail_html,
+        detail_url,
+        {"provider": "Test Provider"},
+        {"url_include": [r"/courses/"]},
+        allow_dom_fallback=True,
+        card_hint=hint,
+    )
+    dom_enriched = CoursehoodGate.parse_page(
+        f"<main><h1>{hint['title']}</h1>"
+        "<p>Temario con módulos, lecciones y objetivos de aprendizaje.</p></main>",
+        detail_url,
+        {"provider": "Test Provider"},
+        {"url_include": [r"/courses/"]},
+        allow_dom_fallback=True,
+        card_hint=hint,
+    )
+
+    login_rescue = CoursehoodGate.parse_page(
+        '<main><h1>Sign in</h1><form><input type="password"></form></main>',
+        detail_url,
+        {"provider": "Test Provider"},
+        {"url_include": [r"/courses/"]},
+        allow_dom_fallback=True,
+        card_hint=hint,
+    )
+
+    assert enriched is not None
+    assert enriched[0].description == hint["summary"]
+    assert enriched[0].time_required == "PT3H"
+    assert enriched[0].educational_level == "Principiante"
+    assert dom_enriched is not None
+    assert dom_enriched[0].description == hint["summary"]
+    assert dom_enriched[0].time_required == "PT3H"
+    assert dom_enriched[0].educational_level == "Principiante"
+    assert login_rescue is not None
+    assert login_rescue[1] == "card_hint"
+    assert login_rescue[0].name == hint["title"]
+    assert login_rescue[0].description == hint["summary"]
+
+
+def test_card_hint_does_not_rescue_repeated_boilerplate_or_catalog_pages() -> None:
+    root = "https://catalog.example.test"
+    html = _course_card_catalog(root).replace(
+        "A practical curriculum covers data analysis lessons, exercises, assessment, and professional reporting.",
+        "The same introductory course description is repeated for every course in this learning catalog.",
+    ).replace(
+        "This training syllabus introduces programming modules, guided practice, coding skills, and a final assessment.",
+        "The same introductory course description is repeated for every course in this learning catalog.",
+    ).replace(
+        "The course includes security lessons, threat analysis, hands-on exercises, and a completion assessment.",
+        "The same introductory course description is repeated for every course in this learning catalog.",
+    )
+    hints = Parser.extract_catalog_cards(Parser.parse_html(html), f"{root}/catalog")
+    login_html = '<main><h1>Sign in</h1><input type="password"></main>'
+
+    assert len(hints) == 3
+    assert all(not hint["summary_unique"] for hint in hints)
+    for hint in hints:
+        assert CoursehoodGate.parse_page(
+            login_html,
+            hint["url"],
+            {"provider": "Test Provider"},
+            {"url_include": [r"/courses/"]},
+            allow_dom_fallback=True,
+            card_hint=hint,
+        ) is None
+
+
+def test_probe_replaces_failed_candidates_until_sample_size_or_budget() -> None:
+    root = "https://catalog.example.test"
+    seed_url = f"{root}/catalog"
+    urls = [f"{root}/courses/course-{index}" for index in range(4)]
+    cards = "".join(
+        f'<article class="course-card"><h2>Course {index}</h2>'
+        f'<p>A unique curriculum has lessons, guided exercises, and assessment {index}.</p>'
+        f'<a href="{url}">View course</a></article>'
+        for index, url in enumerate(urls)
+    )
+    responses: dict[str, _Response] = {
+        seed_url: _Response(body=f"<main>{cards}</main>".encode()),
+        f"{root}/robots.txt": _Response(status=404),
+        f"{root}/sitemap.xml": _Response(status=404),
+        urls[0]: _Response(status=404),
+        urls[1]: _Response(
+            body=b'<main><h1>Courses</h1><a href="/courses/one">One</a></main>'
+        ),
+    }
+    for index, url in enumerate(urls[2:], start=2):
+        body = (
+            '<script type="application/ld+json">'
+            + json.dumps(
+                {
+                    "@context": "https://schema.org",
+                    "@type": "Course",
+                    "name": f"Practical Course {index}",
+                    "description": f"{_DESCRIPTION} Module {index} includes assessment.",
+                    "url": url,
+                    "isAccessibleForFree": True,
+                    "educationalLevel": "Beginner",
+                    "timeRequired": "PT3H",
+                    "keywords": ["technology"],
+                }
+            )
+            + "</script>"
+        ).encode()
+        responses[url] = _Response(body=body)
+
+    result = probe.probe_site(
+        seed_url,
+        resolver=_resolver,
+        client_factory=_client_factory(responses),
+        sample_size=2,
+    )
+
+    assert result["valid_samples"] == 2
+    assert result["attempted_samples"] == 4
+    assert result["requests_used"] <= 12
+
+
+def test_probe_provider_round_trip_runs_suggested_html_driver_offline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = "https://catalog.example.test"
+    seed_url = f"{root}/catalog"
+    catalog = _course_card_catalog(root)
+    pages = {
+        seed_url: catalog,
+        f"{root}/robots.txt": "",
+        f"{root}/sitemap.xml": "",
+    }
+    responses: dict[str, _Response] = {
+        seed_url: _Response(body=catalog.encode()),
+        f"{root}/robots.txt": _Response(status=404),
+        f"{root}/sitemap.xml": _Response(status=404),
+    }
+    for index, slug in enumerate(("course-one", "course-two", "course-three")):
+        url = f"{root}/courses/{slug}"
+        page = (
+            '<script type="application/ld+json">'
+            + json.dumps(
+                {
+                    "@context": "https://schema.org",
+                    "@type": "Course",
+                    "name": f"Practical Course {index}",
+                    "description": f"{_DESCRIPTION} Unit {index} includes assessment.",
+                    "url": url,
+                    "isAccessibleForFree": True,
+                    "educationalLevel": "Beginner",
+                    "timeRequired": "PT3H",
+                    "keywords": ["technology"],
+                }
+            )
+            + "</script>"
+        )
+        pages[url] = page
+        responses[url] = _Response(body=page.encode())
+
+    result = probe.probe_site(
+        seed_url,
+        resolver=_resolver,
+        client_factory=_client_factory(responses),
+        sample_size=2,
+    )
+
+    assert result["compatible"] is True
+    suggested = ProviderDefinition.model_validate(result["suggested_provider"])
+    strategy = suggested.strategies[0]
+    assert strategy.driver == "html_catalog"
+    assert strategy.params["allow_dom_fallback"] is True
+    assert strategy.params["seed_urls"][:1] == [seed_url]
+    assert strategy.transport == "httpx"
+
+    class _OfflineCrawler:
+        def __init__(self, **kwargs: Any) -> None:
+            del kwargs
+
+        def __enter__(self) -> _OfflineCrawler:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            del args
+
+        def _validate_safe_url(self, *args: Any, **kwargs: Any) -> None:
+            del args, kwargs
+
+        def get(self, url: str, **kwargs: Any) -> str:
+            del kwargs
+            return pages[url]
+
+    monkeypatch.setattr(drivers, "Crawler", _OfflineCrawler)
+    adapter = SimpleNamespace(url_error_count=0, enumeration_complete=False)
+    courses = StrategyRunner({suggested.id: suggested}).run(
+        suggested.id,
+        adapter,
+        suggested.base_url,
+    )
+
+    assert len(courses) >= result["sample_count"]
+    assert {
+        course["canonical_url"] for course in result["sample_courses"]
+    }.issubset({course.canonical_url for course in courses})
+
+
+def _jsonld_course_page(url: str, title: str, description: str) -> str:
+    course = {
+        "@context": "https://schema.org",
+        "@type": "Course",
+        "name": title,
+        "description": description,
+        "url": url,
+        "isAccessibleForFree": True,
+        "inLanguage": "en",
+    }
+    return (
+        '<script type="application/ld+json">'
+        + json.dumps(course)
+        + "</script>"
+    )
+
+
+def test_probe_escalates_to_browser_after_four_empty_static_samples_and_uses_itemlist(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = "https://spa.example.test"
+    seed_url = f"{root}/catalog"
+    course_urls = [f"{root}/courses/course-{index}" for index in range(4)]
+    static_seed = "<main>" + "".join(
+        f'<article class="course-card"><a href="{url}">Course {index}</a></article>'
+        for index, url in enumerate(course_urls)
+    ) + "</main>"
+    itemlist = {
+        "@context": "https://schema.org",
+        "@type": "ItemList",
+        "itemListElement": [
+            {
+                "@type": "ListItem",
+                "position": index + 1,
+                "item": {
+                    "@type": "Course",
+                    "name": f"Practical Course {index}",
+                    "description": f"{_DESCRIPTION} Module {index} includes assessment.",
+                    "url": url,
+                    "isAccessibleForFree": True,
+                    "inLanguage": "en",
+                },
+            }
+            for index, url in enumerate(course_urls)
+        ],
+    }
+    rendered_seed = (
+        '<script type="application/ld+json">'
+        + json.dumps(itemlist)
+        + "</script>"
+    )
+    responses: dict[str, _Response] = {
+        seed_url: _Response(body=static_seed.encode()),
+        f"{root}/robots.txt": _Response(status=404),
+        f"{root}/sitemap.xml": _Response(status=404),
+        **{url: _Response(body=b"<main>Loading course...</main>") for url in course_urls},
+    }
+    crawler_options: list[dict[str, Any]] = []
+
+    class _OfflineBrowser:
+        def __init__(self, **kwargs: Any) -> None:
+            crawler_options.append(kwargs)
+
+        def __enter__(self) -> _OfflineBrowser:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            del args
+
+        def get(self, url: str, **kwargs: Any) -> str:
+            del kwargs
+            assert url == seed_url
+            return rendered_seed
+
+    monkeypatch.setattr(probe, "Crawler", _OfflineBrowser)
+    result = probe.probe_site(
+        seed_url,
+        resolver=_resolver,
+        client_factory=_client_factory(responses),
+        try_browser=True,
+        sample_size=4,
+    )
+
+    assert result["compatible"] is True
+    assert result["valid_samples"] == 4
+    assert result["attempted_samples"] == 4
+    assert result["requests_used"] == 7
+    assert crawler_options[0]["max_requests"] == 5
+    assert result["requests_used"] + crawler_options[0]["max_requests"] == 12
+    assert any(
+        strategy["transport"] == "browser" and strategy["sample_count"] == 4
+        for strategy in result["strategies_evaluated"]
+    )
+    suggested = ProviderDefinition.model_validate(result["suggested_provider"])
+    assert suggested.strategies[0].driver == "jsonld_itemlist"
+
+    static_itemlist_html = (
+        '<script type="application/ld+json">'
+        + json.dumps(itemlist)
+        + "</script>"
+    )
+    static_itemlist_responses = {
+        seed_url: _Response(body=static_itemlist_html.encode()),
+        f"{root}/robots.txt": _Response(status=404),
+        f"{root}/sitemap.xml": _Response(status=404),
+    }
+    static_itemlist_result = probe.probe_site(
+        seed_url,
+        resolver=_resolver,
+        client_factory=_client_factory(static_itemlist_responses),
+        sample_size=4,
+    )
+    static_itemlist_provider = ProviderDefinition.model_validate(
+        static_itemlist_result["suggested_provider"]
+    )
+    assert static_itemlist_result["compatible"] is True
+    assert static_itemlist_provider.strategies[0].driver == "jsonld_itemlist"
+
+    round_trip_pages = {
+        seed_url: rendered_seed,
+        **{
+            url: _jsonld_course_page(
+                url,
+                f"Practical Course {index}",
+                f"{_DESCRIPTION} Module {index} includes assessment.",
+            )
+            for index, url in enumerate(course_urls)
+        },
+    }
+
+    class _OfflineRoundTripCrawler:
+        def __init__(self, **kwargs: Any) -> None:
+            del kwargs
+
+        def __enter__(self) -> _OfflineRoundTripCrawler:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            del args
+
+        def _validate_safe_url(self, *args: Any, **kwargs: Any) -> None:
+            del args, kwargs
+
+        def get(self, url: str, **kwargs: Any) -> str:
+            del kwargs
+            return round_trip_pages[url]
+
+    monkeypatch.setattr(drivers, "Crawler", _OfflineRoundTripCrawler)
+    adapter = SimpleNamespace(url_error_count=0, enumeration_complete=False)
+    courses = StrategyRunner({suggested.id: suggested}).run(
+        suggested.id,
+        adapter,
+        suggested.base_url,
+    )
+    assert len(courses) == 4
+
+
+def test_root_slug_catalog_round_trips_through_suggested_provider(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = "https://catalog.example.test"
+    seed_url = f"{root}/"
+    course_urls = [
+        f"{root}/grant-writing-101",
+        f"{root}/nonprofit-budgeting",
+    ]
+    seed_html = "<main>" + "".join(
+        f'<article class="course-card"><a href="{url}">Course {index}</a></article>'
+        for index, url in enumerate(course_urls)
+    ) + "</main>"
+    pages = {
+        seed_url: seed_html,
+        **{
+            url: _jsonld_course_page(
+                url,
+                f"Practical Course {index}",
+                f"{_DESCRIPTION} Unit {index} covers a unique assessment.",
+            )
+            for index, url in enumerate(course_urls)
+        },
+    }
+    responses = {
+        url: _Response(body=html.encode())
+        for url, html in pages.items()
+    }
+    responses[f"{root}/robots.txt"] = _Response(status=404)
+    responses[f"{root}/sitemap.xml"] = _Response(status=404)
+    result = probe.probe_site(
+        seed_url,
+        resolver=_resolver,
+        client_factory=_client_factory(responses),
+        sample_size=2,
+    )
+
+    assert result["compatible"] is True
+    suggested = ProviderDefinition.model_validate(result["suggested_provider"])
+    strategy = suggested.strategies[0]
+    assert strategy.driver == "html_catalog"
+    assert len(strategy.params["url_include"]) == 2
+    assert all(
+        any(re.search(pattern, url) for pattern in strategy.params["url_include"])
+        for url in course_urls
+    )
+
+    class _OfflineCrawler:
+        def __init__(self, **kwargs: Any) -> None:
+            del kwargs
+
+        def __enter__(self) -> _OfflineCrawler:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            del args
+
+        def _validate_safe_url(self, *args: Any, **kwargs: Any) -> None:
+            del args, kwargs
+
+        def get(self, url: str, **kwargs: Any) -> str:
+            del kwargs
+            return pages[url]
+
+    monkeypatch.setattr(drivers, "Crawler", _OfflineCrawler)
+    adapter = SimpleNamespace(url_error_count=0, enumeration_complete=False)
+    courses = StrategyRunner({suggested.id: suggested}).run(
+        suggested.id,
+        adapter,
+        suggested.base_url,
+    )
+
+    assert {
+        course["canonical_url"] for course in result["sample_courses"]
+    }.issubset({course.canonical_url for course in courses})
+
+
+def test_sitemap_courses_survive_auxiliary_403_and_suggest_sitemap_html_round_trip(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = "https://catalog.example.test"
+    seed_url = f"{root}/search/"
+    sitemap_url = f"{root}/sitemap.xml"
+    course_urls = [
+        f"{root}/courses/course-{index}"
+        for index in range(2)
+    ]
+    sitemap = (
+        '<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+        + "".join(f"<url><loc>{url}</loc></url>" for url in course_urls)
+        + "</urlset>"
+    )
+    course_pages = {
+        url: (
+            '<html lang="en"><head><meta name="description" content="'
+            + (
+                "A free course curriculum includes structured lessons, learning "
+                f"modules, guided practice, and a final assessment for learner {index}."
+            )
+            + '"></head><main><h1>Practical Course '
+            + str(index)
+            + "</h1><p>Course content includes a curriculum, lessons, assessment, "
+            "and free learning resources.</p></main></html>"
+        )
+        for index, url in enumerate(course_urls)
+    }
+    responses: dict[str, _Response] = {
+        seed_url: _Response(body=b"<main>Search courses</main>"),
+        f"{root}/robots.txt": _Response(
+            status=403,
+            headers={"server": "cloudflare", "cf-mitigated": "challenge"},
+            body=b"challenge-platform",
+        ),
+        sitemap_url: _Response(body=sitemap.encode()),
+        **{
+            url: _Response(body=html.encode())
+            for url, html in course_pages.items()
+        },
+    }
+    result = probe.probe_site(
+        seed_url,
+        resolver=_resolver,
+        client_factory=_client_factory(responses),
+        sample_size=2,
+    )
+
+    assert result["compatible"] is True
+    assert result["waf"]["waf_detected"] is False
+    suggested = ProviderDefinition.model_validate(result["suggested_provider"])
+    assert suggested.strategies[0].driver == "sitemap_html"
+    assert suggested.strategies[0].params["sitemap_urls"] == [sitemap_url]
+
+    class _OfflineCrawler:
+        def __init__(self, **kwargs: Any) -> None:
+            del kwargs
+
+        def __enter__(self) -> _OfflineCrawler:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            del args
+
+        def _validate_safe_url(self, *args: Any, **kwargs: Any) -> None:
+            del args, kwargs
+
+        def get(self, url: str, **kwargs: Any) -> str:
+            del kwargs
+            if url.endswith("/robots.txt"):
+                return ""
+            return course_pages[url]
+
+        def get_bytes(self, url: str, **kwargs: Any) -> bytes:
+            del kwargs
+            assert url == sitemap_url
+            return sitemap.encode()
+
+    monkeypatch.setattr(drivers, "Crawler", _OfflineCrawler)
+    adapter = SimpleNamespace(url_error_count=0, enumeration_complete=False)
+    courses = StrategyRunner({suggested.id: suggested}).run(
+        suggested.id,
+        adapter,
+        suggested.base_url,
+    )
+
+    assert len(courses) == 2
+
+
+def test_probe_four_valid_samples_have_a_minimum_quality_score() -> None:
+    root = "https://catalog.example.test"
+    seed_url = f"{root}/catalog"
+    course_urls = [f"{root}/courses/course-{index}" for index in range(4)]
+    seed_html = "<main>" + "".join(
+        f'<a href="{url}">Course {index}</a>'
+        for index, url in enumerate(course_urls)
+    ) + "</main>"
+    duplicate_description = (
+        "A practical curriculum covers lessons and modules with a guided "
+        "assessment for learners in this free course."
+    )
+    responses: dict[str, _Response] = {
+        seed_url: _Response(body=seed_html.encode()),
+        f"{root}/robots.txt": _Response(status=404),
+        f"{root}/sitemap.xml": _Response(status=404),
+        **{
+            url: _Response(
+                body=_jsonld_course_page(
+                    url,
+                    f"Practical Course {index}",
+                    duplicate_description,
+                ).encode()
+            )
+            for index, url in enumerate(course_urls)
+        },
+    }
+
+    result = probe.probe_site(
+        seed_url,
+        resolver=_resolver,
+        client_factory=_client_factory(responses),
+        sample_size=4,
+    )
+
+    assert result["valid_samples"] == 4
+    assert result["score"] >= 65
+    assert result["compatible"] is True
+

@@ -2,7 +2,7 @@
 
 [Documentación web en GitHub Pages](https://eddiebardad.github.io/cdexer/) · [Repositorio en GitHub](https://github.com/eddiebardad/cdexer) · [Releases](https://github.com/eddiebardad/cdexer/releases)
 
-**cdexer 1.1.0** es un programa CLI independiente en Python para extraer, normalizar y clasificar metadatos de cursos abiertos. Emite JSONL, JSON-LD o CSV y enlaza a los proveedores originales; no aloja sus contenidos.
+**cdexer 1.2.0** es un programa CLI independiente en Python para extraer, normalizar y clasificar metadatos de cursos abiertos. Emite JSONL, JSON-LD o CSV y enlaza a los proveedores originales; no aloja sus contenidos.
 
 La instalación y el uso del CLI no requieren servidor, base de datos externa, n8n, Omeka S ni DexGrid. Sí se necesita acceso de red a las fuentes seleccionadas para obtener sus metadatos.
 
@@ -35,13 +35,13 @@ OpenLearn prueba primero HTTPX para sitemaps y páginas. Si Cloudflare devuelve 
 
 El manifiesto semilla [`mappings/providers.yml`](mappings/providers.yml) contiene los cuatro perfiles iniciales, sus credenciales y estrategias, y se valida con Pydantic. `access_type_mode: fixed` hace heredar `default_access_type` a todos los cursos gratuitos; `detect` conserva la credencial inferida de metadatos/HTML y usa el default solo si no hay señal explícita. Los cursos de pago se siguen omitiendo antes de consumir `--limit`. `BatchQualityGate` no rechaza por credencial y solo exige `is_accessible_for_free is true`.
 
-El comando principal es `cdexer`; el binario `cursodex` se mantiene como alias de compatibilidad hacia `cdexer`. Ambos aceptan `--version` y `-V`, que informan `cdexer 1.1.0`. Los conectores omiten títulos de prueba conocidos antes de aplicar `--limit`; Aprende.org elimina únicamente los saludos de plantilla iniciales y cierres promocionales finales, sin recortar texto intermedio ni invalidar descripciones vacías.
+El comando principal es `cdexer`; el binario `cursodex` se mantiene como alias de compatibilidad hacia `cdexer`. Ambos aceptan `--version` y `-V`, que informan `cdexer 1.2.0`. Los conectores omiten títulos de prueba conocidos antes de aplicar `--limit`; Aprende.org elimina únicamente los saludos de plantilla iniciales y cierres promocionales finales, sin recortar texto intermedio ni invalidar descripciones vacías.
 
 Cada ejecución carga **un único manifiesto activo**, sin overlays ni fusiones ocultas, con esta precedencia: `--providers-file <ruta>` > `CDEXER_PROVIDERS_FILE` > `mappings/providers.yml`. Si se configura un archivo externo (por ejemplo, `/etc/cdexer/providers.yml`), el manifiesto semilla queda completamente ignorado: el archivo externo decide por sí solo qué proveedores existen. Puede editar, deshabilitar con `enabled: false` o eliminar cualquiera de los perfiles semilla; no se reintroducen automáticamente desde el archivo del repositorio. `enabled: false` excluye el perfil de `--provider all`; para ejecutarlo por ID se requiere `--allow-disabled`.
 
-Los drivers genéricos `sitemap_jsonld`, `sitemap_html`, `jsonld_itemlist`, `html_catalog` y `rss_catalog` permiten declarar fuentes comunes sin código Python. `CoursehoodGate` acepta datos estructurados de curso, selectores explícitos validados o, si se habilita, una heurística DOM con URL, título, descripción y señales curriculares; OpenGraph por sí solo no aprueba una ficha. El crawler y `probe` validan destinos públicos y fijan las IP resueltas al conectar: HTTPX conserva el hostname para SNI y validación TLS, mientras Playwright restringe la resolución del navegador a hosts fijados.
+Los drivers genéricos `sitemap_jsonld`, `sitemap_html`, `jsonld_itemlist`, `html_catalog` y `rss_catalog` permiten declarar fuentes comunes sin código Python. `CoursehoodGate` descarta tipos JSON-LD de catálogo, rótulos genéricos e índices con múltiples fichas; admite datos de curso, selectores explícitos o una heurística DOM acotada con título de `<h1>`, `<h2>` u OpenGraph, descripción sustantiva y señales curriculares multilingües. El enriquecimiento usa solo idioma, duración, nivel, categoría y acceso respaldados por la página. OpenGraph por sí solo no aprueba una ficha. El descubrimiento prioriza clusters repetidos de tarjetas en `<main>` sobre navegación y fusiona pistas de tarjetas verificadas con las fichas; solo rescata una ficha tras login con título específico y resumen curricular único de al menos 80 caracteres. El crawler y `probe` validan destinos públicos y fijan las IP resueltas al conectar: HTTPX conserva el hostname para SNI y validación TLS, mientras Playwright restringe la resolución del navegador a hosts fijados.
 
-`cdexer probe <seed_url> [--json]` realiza un sondeo de red acotado de una fuente pública y presenta motores, puntuaciones, señales WAF y el perfil sugerido. `cdexer providers list|validate|set|remove` permite consultar, validar y administrar el manifiesto activo; `set` y `remove` validan el documento completo y escriben mediante reemplazo atómico. Para incorporar un proveedor sin tocar Python, sigue el flujo de esta guía: `probe` → revisión del perfil → `providers set` → `providers validate` → `run`.
+`cdexer probe <seed_url> [--json]` realiza un sondeo acotado de una fuente pública y presenta puntuación de calidad separada de `extraction_hit_rate`, muestras, host final, driver sugerido, CDN pasivo, bloqueo WAF y `diagnostic_reason`. Reemplaza dinámicamente candidatas fallidas hasta completar la muestra válida o alcanzar los presupuestos. El perfil sugerido valida sus parámetros y usa `html_catalog` con las semillas que `probe` confirmó, para que `run` reproduzca la extracción observada. La compatibilidad exige una puntuación suficiente y dos muestras válidas, o una cuando solo hay un candidato. Admite promoción HTTP a HTTPS y hasta cinco redirecciones públicas iniciales entre hosts; usa navegación headless ante HTML insuficiente o un 403/503 que no sea un desafío. Un desafío WAF no se reintenta. Las subsolicitudes de navegador se limitan a hosts públicos fijados, y se abortan imágenes, vídeo y fuentes para contener el coste. `cdexer providers list|validate|set|remove` permite consultar, validar y administrar el manifiesto activo; `set` y `remove` validan el documento completo y escriben mediante reemplazo atómico. Para incorporar un proveedor sin tocar Python, sigue el flujo de esta guía: `probe` → revisión del perfil → `providers set` → `providers validate` → `run`.
 
 ## Inicio rápido
 
@@ -75,7 +75,7 @@ Ayuda verificada con `uv run cdexer run --help`:
 
 | Opción | Descripción | Valor por defecto |
 |---|---|---|
-| `--version`, `-V` | Muestra `cdexer 1.1.0` y sale con código `0` | — |
+| `--version`, `-V` | Muestra `cdexer 1.2.0` y sale con código `0` | — |
 | `--url`, `-u` | URL de catálogo o curso; el dominio detecta el proveedor | — |
 | `--provider`, `-p` | Identificador del manifiesto o `all` | — |
 | `--output`, `-o` | Archivo CSV/JSON-LD/JSONL o `-` para `stdout` (JSON-LD por defecto) | `results.csv` |
@@ -156,7 +156,7 @@ uv run cdexer run -p openlearn --limit 0 --format jsonl --output openlearn.jsonl
 
 ## Taxonomía Cursodex
 
-El vocabulario de [mappings/vocab_map.yml](mappings/vocab_map.yml) contiene **17 etiquetas canónicas** basadas en UNESCO CINE-F 2013 y complementadas por DigComp 2.2, DigCompEdu, EntreComp, LifeComp y GreenComp. La versión 1.1.0 conserva las categorías y los contratos de exportación; JSONL incorpora un indicador retrocompatible de catálogo completo y protege los destinos ante lotes vacíos o truncados.
+El vocabulario de [mappings/vocab_map.yml](mappings/vocab_map.yml) contiene **17 etiquetas canónicas** basadas en UNESCO CINE-F 2013 y complementadas por DigComp 2.2, DigCompEdu, EntreComp, LifeComp y GreenComp. La versión 1.2.0 conserva las categorías, `schema_version = "1.0.0"` y los contratos de exportación; JSONL incorpora un indicador retrocompatible de catálogo completo y protege los destinos ante lotes vacíos o truncados.
 
 | # | Código CINE-F | Categoría |
 |---:|---|---|
@@ -223,7 +223,7 @@ legacy/
 
 ## Desarrollo y verificación
 
-La suite actual contiene **553 tests** y usa respuestas simuladas; la verificación de release no debe hacer solicitudes reales a proveedores.
+La suite actual contiene **597 tests** y usa respuestas simuladas; la verificación de release no debe hacer solicitudes reales a proveedores.
 
 ```bash
 uv run pytest -v

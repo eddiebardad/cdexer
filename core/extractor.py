@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from collections.abc import Iterator
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -11,8 +12,16 @@ from urllib.parse import urljoin, urlsplit
 
 import extruct
 from bs4 import BeautifulSoup
+from bs4.element import Tag
 
-from schemas.models import AccessType
+from schemas.models import (
+    AccessType,
+    clean_text_field,
+    parse_and_normalize_duration,
+    resolve_category,
+    resolve_educational_level,
+    resolve_language,
+)
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -23,6 +32,57 @@ _PRICE_PATTERN = re.compile(
     r"^\s*(?:(?:[A-Z]{3}|[$€£¥])\s*)?"
     r"([+-]?\d[\d\s.,]*)"
     r"(?:\s*(?:[A-Z]{3}|[$€£¥]))?\s*$",
+    re.IGNORECASE,
+)
+_CATALOG_PAGE_TYPES = {
+    "collectionpage",
+    "datacatalog",
+    "itemlist",
+    "searchresultspage",
+    "website",
+}
+_LANGUAGE_MARKERS = {
+    "es": {
+        "aprende", "aprenderas", "certificado", "curso", "cursos", "duracion",
+        "el", "la", "las", "los", "modulo", "modulos", "para", "semanas",
+        "temario", "una", "unidades", "lecciones", "inscribete", "gratuito",
+    },
+    "en": {
+        "and", "assessment", "certificate", "course", "courses", "for", "from",
+        "hours", "learn", "learning", "lessons", "module", "of", "skills",
+        "the", "weeks", "what", "with", "you", "your",
+    },
+    "pt": {
+        "aula", "aulas", "aprenda", "certificado", "com", "curso", "cursos",
+        "da", "das", "de", "do", "dos", "duracao", "horaria", "inscrevase",
+        "modulo", "para", "semanas", "uma",
+    },
+}
+_DURATION_LABEL = re.compile(
+    r"\b(?:duracion|duration|length|tiempo estimado|carga horaria|"
+    r"workload|horas|hours|weeks|semanas)\b",
+    re.IGNORECASE,
+)
+_LEVEL_LABEL = re.compile(
+    r"\b(?:nivel|level|difficulty|dificultad)\b",
+    re.IGNORECASE,
+)
+_INLINE_DURATION = re.compile(
+    r"\b(?:duraci[oó]n(?:\s+del\s+curso)?|duration|length|estimated time|"
+    r"tiempo estimado|carga hor[aá]ria|time required)\s*[:\-]?\s*"
+    r"(\d+(?:[.,]\d+)?\s*(?:hours?|hrs?|h|minutes?|mins?|min|m|"
+    r"days?|d[ií]as?|d|weeks?|semanas?|w|months?|meses?))",
+    re.IGNORECASE,
+)
+_INLINE_LEVEL = re.compile(
+    r"\b(?:nivel|level|difficulty|dificultad)\s*[:\-]?\s*"
+    r"([a-záéíóúüñ0-9 -]{1,32})",
+    re.IGNORECASE,
+)
+_REVERSE_LEVEL = re.compile(
+    r"\b(beginner|introductory|novice|principiante|introductorio|"
+    r"intermediate|intermedio|advanced|avanzado|expert|experto|"
+    r"basic|b[aá]sico)\s+(?:level|nivel)\b",
     re.IGNORECASE,
 )
 
@@ -38,6 +98,8 @@ def _is_course_type(type_value: Any) -> bool:
             "schema:course",
             "learningresource",
             "schema:learningresource",
+            "learningpath",
+            "educationaloccupationalprogram",
         }:
             return True
         if any(
@@ -147,9 +209,265 @@ def _normalize_language(value: Any) -> str | None:
     if language is None:
         return None
     language = language.strip()
-    if "-" in language or "_" in language:
-        return re.split(r"[-_]", language, maxsplit=1)[0].lower()
-    return language
+    language = re.split(r"[-_]", language, maxsplit=1)[0].lower()
+    return resolve_language(language) or (language if re.fullmatch(r"[a-z]{2}", language) else None)
+
+
+def _infer_language_from_text(text: str) -> str | None:
+    folded = text.casefold()
+    normalized = unicodedata.normalize("NFKD", folded)
+    normalized = "".join(
+        character for character in normalized if not unicodedata.combining(character)
+    )
+    normalized = re.sub(r"[^a-z]+", " ", normalized)
+    words = set(normalized.split())
+    scores = {
+        language: len(words.intersection(markers))
+        for language, markers in _LANGUAGE_MARKERS.items()
+    }
+    if "ñ" in folded:
+        scores["es"] += 2
+    if "ã" in folded or "õ" in folded:
+        scores["pt"] += 2
+    ranked = sorted(scores.items(), key=lambda item: item[1], reverse=True)
+    if ranked[0][1] >= 4 and ranked[0][1] - ranked[1][1] >= 2:
+        return ranked[0][0]
+    return None
+
+
+def extract_page_language(html: str, url: str) -> str | None:
+    """Resolve language from explicit page metadata, URL locale, then visible text."""
+    soup = BeautifulSoup(html, "html.parser")
+    html_tag = soup.find("html")
+    if isinstance(html_tag, Tag):
+        language = _normalize_language(
+            html_tag.get("lang") or html_tag.get("xml:lang")
+        )
+        if language:
+            return language
+
+    for meta in soup.find_all("meta"):
+        key = str(
+            meta.get("property")
+            or meta.get("http-equiv")
+            or meta.get("name")
+            or ""
+        ).casefold()
+        if key in {"og:locale", "content-language", "language"}:
+            language = _normalize_language(meta.get("content"))
+            if language:
+                return language
+
+    for segment in urlsplit(url).path.split("/"):
+        normalized = segment.casefold()
+        if re.fullmatch(r"(?:es|en|pt|fr)(?:-[a-z]{2})?", normalized):
+            language = _normalize_language(normalized)
+            if language:
+                return language
+
+    main = soup.find(["main", "article"]) or soup.body or soup
+    return _infer_language_from_text(main.get_text(" ", strip=True))
+
+
+def _labeled_values(soup: BeautifulSoup) -> list[tuple[str, str]]:
+    pairs: list[tuple[str, str]] = []
+    for definition in soup.find_all("dt"):
+        value_element = definition.find_next_sibling("dd")
+        if value_element is not None:
+            pairs.append(
+                (
+                    definition.get_text(" ", strip=True),
+                    value_element.get_text(" ", strip=True),
+                )
+            )
+    for row in soup.find_all("tr"):
+        cells = row.find_all(["th", "td"], recursive=False)
+        if len(cells) >= 2:
+            pairs.append((cells[0].get_text(" ", strip=True), cells[1].get_text(" ", strip=True)))
+    for item in soup.find_all(["li", "div"]):
+        label_element = item.find(["strong", "b", "label"])
+        if label_element is not None:
+            item_text = item.get_text(" ", strip=True)
+            label_text = label_element.get_text(" ", strip=True)
+            remainder = item_text.replace(label_text, "", 1).strip(" :-\u2013")
+            if remainder:
+                pairs.append((label_text, remainder))
+        elif item.name == "li":
+            text = item.get_text(" ", strip=True)
+            label_text, separator, raw_value = text.partition(":")
+            if separator:
+                pairs.append((label_text, raw_value.strip()))
+    return pairs
+
+
+def _inline_labeled_values(soup: BeautifulSoup) -> list[tuple[str, str]]:
+    scope = soup.find(["main", "article"]) or soup.body or soup
+    text = scope.get_text(" \n", strip=True)
+    values = [
+        ("duration", match.group(1).strip())
+        for match in _INLINE_DURATION.finditer(text)
+    ]
+    values.extend(
+        ("level", match.group(1).strip())
+        for match in _INLINE_LEVEL.finditer(text)
+    )
+    values.extend(
+        ("level", match.group(1).strip())
+        for match in _REVERSE_LEVEL.finditer(text)
+    )
+    return values
+
+
+def _page_keywords_and_category(
+    soup: BeautifulSoup,
+    title: str | None,
+    existing_keywords: list[str] | None,
+    existing_category: str | None,
+) -> tuple[list[str] | None, str | None]:
+    keywords = list(existing_keywords or [])
+    for meta in soup.find_all("meta"):
+        key = str(meta.get("name") or meta.get("property") or "").casefold()
+        raw_content = meta.attrs.get("content")
+        value = clean_text_field(raw_content if isinstance(raw_content, str) else None)
+        if not value:
+            continue
+        if key in {"keywords", "article:section"}:
+            keywords.extend(part.strip() for part in re.split(r"[,;]", value) if part.strip())
+
+    breadcrumb_text: list[str] = []
+    for tag in soup.find_all(True):
+        classes: list[str] | str = tag.attrs.get("class", [])
+        class_text = (
+            " ".join(str(class_name) for class_name in classes).casefold()
+            if isinstance(classes, list)
+            else str(classes).casefold()
+        )
+        aria = str(tag.attrs.get("aria-label", "")).casefold()
+        if "breadcrumb" in class_text or "breadcrumb" in aria:
+            breadcrumb_text.extend(
+                clean_text_field(item.get_text(" ", strip=True)) or ""
+                for item in tag.find_all(["a", "li", "span"])
+            )
+            break
+    subtitle = None
+    main = soup.find(["main", "article"])
+    if main is not None:
+        heading = main.find("h2")
+        if heading is not None:
+            subtitle = clean_text_field(heading.get_text(" ", strip=True))
+
+    keywords.extend(value for value in breadcrumb_text if value)
+    if subtitle:
+        keywords.append(subtitle)
+    deduped = list(dict.fromkeys(value for value in keywords if value))
+    category = existing_category
+    if not category:
+        resolved = resolve_category(
+            keywords=deduped or None,
+            title=" ".join(value for value in (title, subtitle) if value),
+        )
+        if resolved != "Pendiente_Categoria":
+            category = resolved
+    return deduped or None, category
+
+
+def enrich_course_candidate_from_html(
+    candidate: dict[str, Any],
+    html: str,
+    base_url: str,
+) -> dict[str, Any]:
+    """Fill absent course fields only from explicit page metadata or labeled values."""
+    enriched = dict(candidate)
+    soup = BeautifulSoup(html, "html.parser")
+    if not enriched.get("in_language"):
+        language = extract_page_language(html, base_url)
+        if language:
+            enriched["in_language"] = language
+
+    pairs = [*_labeled_values(soup), *_inline_labeled_values(soup)]
+    if not enriched.get("time_required"):
+        for label, value in pairs:
+            if label == "duration" or _DURATION_LABEL.search(label):
+                duration, valid = parse_and_normalize_duration(value)
+                if valid and duration:
+                    enriched["time_required"] = duration
+                    break
+    if not enriched.get("educational_level"):
+        for label, value in pairs:
+            if label == "level" or _LEVEL_LABEL.search(label):
+                level = resolve_educational_level(value)
+                if level:
+                    enriched["educational_level"] = level
+                    break
+
+    description = clean_text_field(enriched.get("description"))
+    if not description or len(description) < 60:
+        main = soup.find(["main", "article"]) or soup.body or soup
+        paragraphs: list[str] = []
+        for paragraph_element in main.find_all("p"):
+            paragraph_text = clean_text_field(paragraph_element.get_text(" ", strip=True))
+            if paragraph_text and len(paragraph_text) >= 20 and paragraph_text.casefold() not in {
+                item.casefold() for item in paragraphs
+            }:
+                paragraphs.append(paragraph_text)
+        components = [description] if description else []
+        for paragraph_text in paragraphs:
+            if not any(
+                paragraph_text.casefold() in component.casefold()
+                or component.casefold() in paragraph_text.casefold()
+                for component in components
+            ):
+                components.append(paragraph_text)
+            if sum(len(component) for component in components) >= 60:
+                break
+        merged = clean_text_field(" ".join(components))
+        if merged and len(merged) >= 60:
+            enriched["description"] = merged
+
+    keywords, category = _page_keywords_and_category(
+        soup,
+        enriched.get("name"),
+        enriched.get("keywords"),
+        enriched.get("category"),
+    )
+    if keywords:
+        enriched["keywords"] = keywords
+    if category:
+        enriched["category"] = category
+    return enriched
+
+
+def has_catalog_primary_type(html: str) -> bool:
+    """Detect page-level JSON-LD types that describe indexes rather than a course."""
+    soup = BeautifulSoup(html, "html.parser")
+    for script in soup.find_all("script", type="application/ld+json"):
+        raw = script.string or script.get_text()
+        if not raw:
+            continue
+        try:
+            roots = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        pending = list(_as_list(roots))
+        visited = 0
+        while pending and visited < 256:
+            root = pending.pop()
+            visited += 1
+            if not isinstance(root, dict):
+                continue
+            types = root.get("@type", root.get("type", []))
+            for value in _as_list(types):
+                if not isinstance(value, str):
+                    continue
+                normalized = value.strip().rstrip("/").rsplit("/", 1)[-1].casefold()
+                if normalized.startswith("schema:"):
+                    normalized = normalized.split(":", 1)[1]
+                if normalized in _CATALOG_PAGE_TYPES:
+                    return True
+            graph = root.get("@graph")
+            if isinstance(graph, list):
+                pending.extend(graph[:256 - visited])
+    return False
 
 
 def _normalize_keywords(value: Any) -> list[str] | None:
@@ -220,6 +538,27 @@ def _offer_prices(value: Any) -> list[float]:
     return prices
 
 
+def _is_paid_certificate_offer(offer: dict[str, Any]) -> bool:
+    return bool(
+        any(price > 0 for price in _offer_prices(offer))
+        and re.search(
+            r"\b(?:certificate|certification|credential|badge|certificado|insignia)\b",
+            " ".join(_text_values(offer)).casefold(),
+        )
+    )
+
+
+def _has_only_paid_certificate_offers(data: dict[str, Any]) -> bool:
+    positive_offers = [
+        offer
+        for offer in _as_list(data.get("offers"))
+        if isinstance(offer, dict) and any(price > 0 for price in _offer_prices(offer))
+    ]
+    return bool(positive_offers) and all(
+        _is_paid_certificate_offer(offer) for offer in positive_offers
+    )
+
+
 def _access_type(data: dict[str, Any]) -> AccessType | None:
     for key in (
         "educationalCredentialAwarded",
@@ -230,6 +569,11 @@ def _access_type(data: dict[str, Any]) -> AccessType | None:
         detected = detect_access_type(data.get(key))
         if detected is not None:
             return detected
+    if (
+        _is_explicit_true(data.get("isAccessibleForFree"))
+        and _has_only_paid_certificate_offers(data)
+    ):
+        return AccessType.free_audit_paid_certificate
     return None
 
 
@@ -273,10 +617,10 @@ def detect_access_type_from_html(html: str) -> AccessType | None:
 
 
 def _candidate_to_course_data(candidate: dict[str, Any], base_url: str) -> dict[str, Any]:
-    name = _first_text_field(candidate, ("name", "headline"))
-    description = _first_text_field(candidate, ("description", "abstract"))
+    name = _first_text_field(candidate, ("name", "headline", "title"))
+    description = _first_text_field(candidate, ("description", "abstract", "summary"))
 
-    raw_url = _first_present(candidate, ("url", "@id"))
+    raw_url = _first_present(candidate, ("url", "canonicalUrl", "href", "slug", "@id"))
     if isinstance(raw_url, dict):
         raw_url = _first_text(raw_url, ("@id", "url"))
     if not isinstance(raw_url, str) or urlsplit(urljoin(base_url, raw_url)).scheme not in {
@@ -332,10 +676,15 @@ def _candidate_to_course_data(candidate: dict[str, Any], base_url: str) -> dict[
 
     free_access = candidate.get("isAccessibleForFree")
     prices = _offer_prices(candidate.get("offers"))
-    if _is_explicit_false(free_access) or any(price > 0 for price in prices):
+    if _is_explicit_false(free_access):
         is_accessible_for_free = False
     elif _is_explicit_true(free_access):
-        is_accessible_for_free = True
+        is_accessible_for_free = (
+            not any(price > 0 for price in prices)
+            or _has_only_paid_certificate_offers(candidate)
+        )
+    elif any(price > 0 for price in prices):
+        is_accessible_for_free = False
     else:
         is_accessible_for_free = True
 
@@ -403,7 +752,6 @@ def _enrich_with_open_graph(
         ("name", "og:title"),
         ("description", "og:description"),
         ("image", "og:image"),
-        ("inLanguage", "og:locale"),
     ):
         if not enriched.get(target) and og_properties.get(source):
             enriched[target] = og_properties[source]
@@ -444,11 +792,13 @@ def extract_course_candidates(html: str, base_url: str) -> list[dict[str, Any]]:
             continue
         for candidate in _iter_course_objects(jsonld.get("json-ld", [])):
             enriched = _enrich_with_open_graph(candidate, og_properties)
-            result.append(_candidate_to_course_data(enriched, base_url))
+            course_data = _candidate_to_course_data(enriched, base_url)
+            result.append(enrich_course_candidate_from_html(course_data, html, base_url))
 
     for candidate in _iter_course_objects(extracted.get("microdata", [])):
         enriched = _enrich_with_open_graph(candidate, og_properties)
-        result.append(_candidate_to_course_data(enriched, base_url))
+        course_data = _candidate_to_course_data(enriched, base_url)
+        result.append(enrich_course_candidate_from_html(course_data, html, base_url))
     return result
 
 
@@ -457,9 +807,18 @@ _SSR_COURSE_CONTEXT_KEYS = {
     "courses",
     "coursedata",
     "coursedetail",
+    "learningpath",
+    "learningpaths",
     "learningresource",
     "learningresources",
+    "program",
+    "programs",
+    "educationaloccupationalprogram",
+    "training",
+    "trainings",
 }
+MAX_SSR_JSON_BYTES = 2 * 1024 * 1024
+MAX_SSR_JSON_SCRIPTS = 32
 
 
 def _ssr_course_objects(data: Any, context: str = "") -> Iterator[dict[str, Any]]:
@@ -496,14 +855,58 @@ def _ssr_course_objects(data: Any, context: str = "") -> Iterator[dict[str, Any]
             yield from _ssr_course_objects(value, str(key))
 
 
+def _next_flight_json_roots(raw: str) -> Iterator[Any]:
+    decoder = json.JSONDecoder()
+    decoded_count = 0
+    for match in re.finditer(r"self\.__next_f\.push\s*\(", raw):
+        try:
+            payload, _ = decoder.raw_decode(raw, match.end())
+        except json.JSONDecodeError:
+            continue
+        pending: list[Any] = [payload]
+        processed_count = 0
+        while pending and decoded_count < 64 and processed_count < 256:
+            processed_count += 1
+            value = pending.pop()
+            if isinstance(value, (dict, list)):
+                yield value
+                decoded_count += 1
+                children = value.values() if isinstance(value, dict) else value
+                for child in children:
+                    if len(pending) >= 64:
+                        break
+                    pending.append(child)
+                continue
+            if not isinstance(value, str):
+                continue
+            possible_json = [value.strip()]
+            possible_json.extend(
+                line.partition(":")[2].strip()
+                for line in value.splitlines()
+                if ":" in line
+            )
+            for candidate in possible_json:
+                if not candidate.startswith(("{", "[")):
+                    continue
+                try:
+                    nested, _ = decoder.raw_decode(candidate)
+                except json.JSONDecodeError:
+                    continue
+                pending.append(nested)
+
+
 def extract_ssr_json_candidates(html: str, base_url: str) -> list[dict[str, Any]]:
     """Extract explicitly scoped course objects from common hydration JSON scripts."""
     soup = BeautifulSoup(html, "html.parser")
     candidates: list[dict[str, Any]] = []
-    for script in soup.find_all("script"):
+    scripts = soup.find_all("script", limit=MAX_SSR_JSON_SCRIPTS)
+    for script in scripts:
         script_id = str(script.get("id", "")).casefold()
         script_type = str(script.get("type", "")).split(";", 1)[0].strip().casefold()
-        if script_id not in {"__next_data__", "__nuxt_data__"} and script_type != "application/json":
+        if (
+            script_id not in {"__next_data__", "__nuxt_data__", "drupal-settings-json"}
+            and script_type != "application/json"
+        ):
             continue
         raw = script.string or script.get_text()
         if not raw or len(raw) > MAX_SSR_JSON_BYTES:
@@ -513,7 +916,43 @@ def extract_ssr_json_candidates(html: str, base_url: str) -> list[dict[str, Any]
         except json.JSONDecodeError:
             continue
         for candidate in _ssr_course_objects(data):
-            candidates.append(_candidate_to_course_data(candidate, base_url))
+            course_data = _candidate_to_course_data(candidate, base_url)
+            candidates.append(enrich_course_candidate_from_html(course_data, html, base_url))
+
+    for script in soup.find_all("script", limit=MAX_SSR_JSON_SCRIPTS):
+        raw = script.string or script.get_text()
+        if not raw or len(raw) > MAX_SSR_JSON_BYTES or "self.__next_f.push" not in raw:
+            continue
+        for root in _next_flight_json_roots(raw):
+            for candidate in _ssr_course_objects(root):
+                course_data = _candidate_to_course_data(candidate, base_url)
+                candidates.append(enrich_course_candidate_from_html(course_data, html, base_url))
+
+    for script in soup.find_all("script", limit=MAX_SSR_JSON_SCRIPTS):
+        raw = script.string or script.get_text()
+        if not raw or len(raw) > MAX_SSR_JSON_BYTES:
+            continue
+        folded = raw.casefold()
+        marker_positions = [
+            position
+            for marker in ("drupalsettings", "drupal.settings")
+            if (position := folded.find(marker)) >= 0
+        ]
+        for marker_position in marker_positions:
+            equals_position = raw.find("=", marker_position)
+            if equals_position < 0:
+                continue
+            decoder = json.JSONDecoder()
+            start = equals_position + 1
+            while start < len(raw) and raw[start].isspace():
+                start += 1
+            try:
+                data, _ = decoder.raw_decode(raw, start)
+            except json.JSONDecodeError:
+                continue
+            for candidate in _ssr_course_objects(data):
+                course_data = _candidate_to_course_data(candidate, base_url)
+                candidates.append(enrich_course_candidate_from_html(course_data, html, base_url))
     return candidates
 
 
@@ -593,7 +1032,11 @@ def extract_itemlist_entries(
                 if isinstance(item, dict) and _is_course_type(
                     item.get("@type", item.get("type"))
                 ):
-                    candidate = _candidate_to_course_data(item, base_url)
+                    candidate = enrich_course_candidate_from_html(
+                        _candidate_to_course_data(item, base_url),
+                        html,
+                        base_url,
+                    )
                     candidate_url = candidate.get("url")
                     key = str(candidate_url or item.get("@id") or "")
                     if key not in seen:
@@ -617,6 +1060,3 @@ def extract_itemlist_entries(
                         if len(entries) >= max_entries:
                             return entries
     return entries
-
-
-MAX_SSR_JSON_BYTES = 1_048_576

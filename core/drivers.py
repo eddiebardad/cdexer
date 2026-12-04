@@ -9,7 +9,7 @@ from collections import deque
 from collections.abc import Callable, Iterable, Iterator
 from datetime import date, datetime
 from typing import Any
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import parse_qsl, urljoin, urlsplit
 
 from defusedxml import ElementTree as ET
 from defusedxml.common import DefusedXmlException
@@ -32,7 +32,7 @@ from core.manifest import (
     _compile_safe_pattern,
     provider_definition_scope,
 )
-from core.parser import CoursehoodGate, Parser
+from core.parser import CatalogCardHint, CoursehoodGate, Parser
 from core.quality import is_placeholder_course_title
 from schemas.models import Course
 from utils.logger import get_logger
@@ -395,7 +395,7 @@ class SitemapJsonLdDriver:
         ]
         if root_name == "sitemapindex":
             nested_urls: list[str] = []
-            for child_sitemap in locations:
+            for child_sitemap in _prioritize_sitemap_locations(locations):
                 if len(self._discovered_course_urls) >= MAX_SITEMAP_URLS:
                     self.enumeration_complete = False
                     break
@@ -558,6 +558,32 @@ def _matches_profile_url(url: str, params: dict[str, Any]) -> bool:
         return False
 
 
+def _is_catalog_hub_url(url: str) -> bool:
+    parsed = urlsplit(url)
+    path = parsed.path.casefold()
+    query_keys = {
+        key.casefold()
+        for key, _ in parse_qsl(parsed.query, keep_blank_values=True)
+    }
+    return bool(
+        query_keys.intersection({"category", "categoryid", "collection_id"})
+        or "/category/" in path
+        or path.endswith(
+            (
+                "/catalog",
+                "/catalogue",
+                "/catalogo",
+                "/courses",
+                "/cursos",
+                "/learn",
+                "/learning",
+                "/browse",
+                "/course/index.php",
+            )
+        )
+    )
+
+
 def _safe_course_url(
     crawler: Crawler,
     provider: ProviderDefinition,
@@ -687,6 +713,19 @@ def _sitemap_locations(
             state["url_error_count"] += 1
             state["complete"] = False
             return
+        if root_name == "sitemapindex":
+            locations = [
+                entry.text.strip()
+                for entry in root.iter()
+                if entry.tag.rsplit("}", 1)[-1].casefold() == "loc" and entry.text
+            ]
+            for location in _prioritize_sitemap_locations(locations):
+                if len(discovered) >= max_pages:
+                    truncated = True
+                    return
+                if location.casefold().split("?", 1)[0].endswith((".xml", ".xml.gz")):
+                    visit(location, depth + 1)
+            return
         for entry in root.iter():
             if len(discovered) >= max_pages:
                 truncated = True
@@ -694,10 +733,6 @@ def _sitemap_locations(
             if entry.tag.rsplit("}", 1)[-1].casefold() != "loc" or not entry.text:
                 continue
             location = entry.text.strip()
-            if root_name == "sitemapindex":
-                if location.casefold().endswith((".xml", ".xml.gz")):
-                    visit(location, depth + 1)
-                continue
             if (
                 location not in seen_courses
                 and len(seen_courses) < MAX_SITEMAP_URLS
@@ -717,6 +752,33 @@ def _sitemap_locations(
     if truncated:
         state["complete"] = False
     return discovered[:max_pages]
+
+
+def _prioritize_sitemap_locations(locations: list[str]) -> list[str]:
+    positive = (
+        "course",
+        "curso",
+        "learn",
+        "catalog",
+        "path",
+        "training",
+        "program",
+        "collection",
+    )
+    negative = ("blog", "post", "news", "tag", "author", "forum", "podcast")
+    eligible = [
+        location
+        for location in locations
+        if not any(token in location.casefold() for token in negative)
+    ]
+    preferred = [
+        location
+        for location in eligible
+        if any(token in location.casefold() for token in positive)
+    ]
+    if preferred:
+        return preferred
+    return eligible
 
 
 def _safe_sitemap_url(
@@ -889,7 +951,9 @@ def _html_catalog(
         max_pages = int(params.get("max_pages", 20))
         max_queued_urls = max_pages * 100
         visited: set[str] = set()
-        queue = deque(seeds)
+        seed_urls = set(seeds)
+        queue = deque((seed, 0) for seed in seeds)
+        card_hints_by_url: dict[str, CatalogCardHint] = {}
         emitted = 0
         reached_page_cap = False
         try:
@@ -901,7 +965,7 @@ def _html_catalog(
                             reached_page_cap = True
                             state["complete"] = False
                             return
-                        page_url = queue.popleft()
+                        page_url, depth = queue.popleft()
                         if page_url in visited:
                             continue
                         if not _safe_course_url(crawler, provider, page_url):
@@ -909,7 +973,13 @@ def _html_catalog(
                             state["complete"] = False
                             continue
                         visited.add(page_url)
-                        if not _matches_profile_url(page_url, params):
+                        card_hint = card_hints_by_url.get(page_url)
+                        is_seed = page_url in seed_urls
+                        if (
+                            not is_seed
+                            and not _matches_profile_url(page_url, params)
+                            and not _is_catalog_hub_url(page_url)
+                        ):
                             continue
                         try:
                             html = crawler.get(
@@ -917,7 +987,7 @@ def _html_catalog(
                                 render=params.get("_transport") == "browser",
                                 expected_format="html",
                                 allowed_hosts=provider.allowed_hosts,
-                                reject_login_path=True,
+                                reject_login_path=card_hint is None,
                             )
                         except (NetworkError, ParsingError) as exc:
                             state["url_error_count"] += 1
@@ -930,18 +1000,37 @@ def _html_catalog(
                             _course_defaults(provider),
                             params,
                             allow_dom_fallback=bool(params.get("allow_dom_fallback", True)),
+                            card_hint=card_hint,
                         )
-                        if parsed is not None:
+                        if parsed is not None and _matches_profile_url(page_url, params):
                             yield parsed
                             continue
+                        if depth >= 2:
+                            continue
                         soup = Parser.parse_html(html)
-                        for link in Parser.extract_internal_links(soup, page_url):
-                            if link in visited or not _matches_profile_url(link, params):
+                        for hint in Parser.extract_catalog_cards(
+                            soup,
+                            page_url,
+                            allowed_hosts=provider.allowed_hosts,
+                        ):
+                            card_hints_by_url[hint["url"]] = hint
+                        catalog_links = Parser.extract_catalog_links(
+                            soup,
+                            page_url,
+                            allowed_hosts=provider.allowed_hosts,
+                        )
+                        if not catalog_links:
+                            catalog_links = Parser.extract_internal_links(soup, page_url)
+                        for link in catalog_links:
+                            if link in visited or (
+                                not _matches_profile_url(link, params)
+                                and not _is_catalog_hub_url(link)
+                            ):
                                 continue
                             if len(queue) + len(visited) >= max_queued_urls:
                                 state["complete"] = False
                                 break
-                            queue.append(link)
+                            queue.append((link, depth + 1))
                         next_selector = params.get("next_page_selector")
                         if isinstance(next_selector, str):
                             next_link = soup.select_one(next_selector)
@@ -952,7 +1041,7 @@ def _html_catalog(
                                     if len(queue) + len(visited) >= max_queued_urls:
                                         state["complete"] = False
                                     else:
-                                        queue.append(next_url)
+                                        queue.append((next_url, depth + 1))
 
                 for course in CoursehoodGate.filter_batch(records()):
                     yield course
