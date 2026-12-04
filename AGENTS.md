@@ -12,7 +12,7 @@ Cualquier agente de IA o desarrollador que trabaje en este proyecto en Visual St
 
 El repositorio completó los Pasos 1, 2, 3, 4A–4C, H6.1, H6.3 y H6.4.
 
-La release actual del CLI es `cdexer v1.2.0`, con `cursodex` como alias de compatibilidad: exporta JSONL con footer verificable, JSON-LD y CSV; conserva 17 categorías, 3 niveles educativos y 3 tipos de credencial/acceso. La suite contiene 597 tests offline.
+La release actual del CLI es `cdexer v1.2.1`, con `cursodex` como alias de compatibilidad: exporta JSONL con footer verificable, JSON-LD y CSV; conserva 17 categorías, 3 niveles educativos y 3 tipos de credencial/acceso. La suite contiene 608 tests offline.
 
 `mappings/providers.yml` contiene los cuatro perfiles semilla iniciales, no una lista fija para todas las ejecuciones. Cada ejecución carga un único manifiesto, sin overlays ni fusiones, por precedencia `--providers-file <ruta>` > `CDEXER_PROVIDERS_FILE` > `mappings/providers.yml`. Si se selecciona un archivo externo, la semilla queda ignorada y ese archivo gobierna por completo la existencia, edición, estado `enabled` y eliminación de proveedores.
 
@@ -56,6 +56,8 @@ El manifiesto semilla contiene `ms_learn`, `openlearn`, `aprende` y `netacad`; u
 `cdexer probe` sondea fuentes públicas con límites y validación/pinning de IP por solicitud y redirección; diferencia CDN pasivo de WAF y no reintenta desafíos antibot en Playwright. HTTPX conserva el hostname original para SNI y validación del certificado; Playwright fija la resolución DNS del navegador a hosts públicos validados y aborta imágenes, medios y fuentes. `cdexer providers list|validate|set|remove` inspecciona y administra el único manifiesto activo; las operaciones de escritura validan y reemplazan el archivo atómicamente.
 
 ---
+
+H6.7 añade detección universal de catálogos Moodle/Totara con hidratación JS condicional y presupuesto de hasta 80 subrecursos por página, URLs de curso same-origin observadas en XHR JSON, fallback público `course/view.php?id=...` → `course/info.php?id=...`, fichas `enrol/index.php?id=...` con resumen curricular, extracción de metadatos adyacentes y preferencia del idioma del contenido sobre el locale de plantilla. El runtime sigue sin reglas por dominio; `SCHEMA_VERSION` y los cuatro conectores semilla no cambian.
 
 ## 3. Comandos de Verificación Innegociables
 

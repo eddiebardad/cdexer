@@ -26,13 +26,19 @@ from core.extractor import (
     detect_access_type_from_html,
     extract_course_candidates,
     extract_itemlist_entries,
+    extract_json_catalog_urls,
 )
 from core.manifest import (
     ProviderDefinition,
     _compile_safe_pattern,
     provider_definition_scope,
 )
-from core.parser import CatalogCardHint, CoursehoodGate, Parser
+from core.parser import (
+    CatalogCardHint,
+    CoursehoodGate,
+    Parser,
+    course_info_fallback_url,
+)
 from core.quality import is_placeholder_course_title
 from schemas.models import Course
 from utils.logger import get_logger
@@ -558,6 +564,27 @@ def _matches_profile_url(url: str, params: dict[str, Any]) -> bool:
         return False
 
 
+def _fallback_profile_params(
+    params: dict[str, Any],
+    fallback_url: str,
+) -> dict[str, Any]:
+    result = dict(params)
+    includes = result.get("url_include")
+    if not isinstance(includes, list) or not includes:
+        return result
+    try:
+        already_included = any(
+            _compile_safe_pattern(pattern).search(fallback_url)
+            for pattern in includes
+            if isinstance(pattern, str)
+        )
+    except ValueError:
+        return result
+    if not already_included:
+        result["url_include"] = [*includes, r"/course/info\.php\?id="]
+    return result
+
+
 def _is_catalog_hub_url(url: str) -> bool:
     parsed = urlsplit(url)
     path = parsed.path.casefold()
@@ -616,6 +643,7 @@ def _fetch_course_records(
             state["url_error_count"] += 1
             state["complete"] = False
             continue
+        page_url = url
         try:
             html = crawler.get(
                 url,
@@ -626,17 +654,69 @@ def _fetch_course_records(
                 max_bytes=MAX_RESPONSE_BYTES,
             )
         except (NetworkError, ParsingError) as exc:
-            state["url_error_count"] += 1
-            state["complete"] = False
-            logger.warning("Generic course fetch skipped url=%s error=%s", url, exc)
-            continue
+            fallback_url = course_info_fallback_url(url)
+            if fallback_url is None:
+                state["url_error_count"] += 1
+                state["complete"] = False
+                logger.warning("Generic course fetch skipped url=%s error=%s", url, exc)
+                continue
+            try:
+                html = crawler.get(
+                    fallback_url,
+                    render=False,
+                    expected_format="html",
+                    allowed_hosts=provider.allowed_hosts,
+                    reject_login_path=True,
+                    max_bytes=MAX_RESPONSE_BYTES,
+                )
+                page_url = fallback_url
+            except (NetworkError, ParsingError) as fallback_exc:
+                state["url_error_count"] += 1
+                state["complete"] = False
+                logger.warning(
+                    "Generic course fetch skipped url=%s error=%s fallback_error=%s",
+                    url,
+                    exc,
+                    fallback_exc,
+                )
+                continue
         parsed = CoursehoodGate.parse_page(
             html,
-            url,
+            page_url,
             defaults,
-            params,
+            _fallback_profile_params(params, page_url),
             allow_dom_fallback=allow_dom_fallback,
         )
+        if (
+            parsed is None
+            and page_url == url
+            and CoursehoodGate._is_login_wall(html, url)
+        ):
+            fallback_url = course_info_fallback_url(url)
+            if fallback_url is not None:
+                try:
+                    fallback_html = crawler.get(
+                        fallback_url,
+                        render=False,
+                        expected_format="html",
+                        allowed_hosts=provider.allowed_hosts,
+                        reject_login_path=True,
+                        max_bytes=MAX_RESPONSE_BYTES,
+                    )
+                except (NetworkError, ParsingError) as exc:
+                    logger.warning(
+                        "Generic course info fallback skipped url=%s error=%s",
+                        fallback_url,
+                        exc,
+                    )
+                else:
+                    parsed = CoursehoodGate.parse_page(
+                        fallback_html,
+                        fallback_url,
+                        defaults,
+                        _fallback_profile_params(params, fallback_url),
+                        allow_dom_fallback=allow_dom_fallback,
+                    )
         if parsed is not None:
             yield parsed
 
@@ -934,6 +1014,18 @@ def _jsonld_itemlist(
     return iter_courses()
 
 
+def _preferred_course_info_url(url: str, params: dict[str, Any]) -> str | None:
+    fallback_hosts = params.get("course_info_fallback_hosts")
+    if not isinstance(fallback_hosts, list) or not all(
+        isinstance(host, str) for host in fallback_hosts
+    ):
+        return None
+    host = (urlsplit(url).hostname or "").casefold()
+    if host not in {fallback_host.casefold() for fallback_host in fallback_hosts}:
+        return None
+    return course_info_fallback_url(url)
+
+
 @register_driver("html_catalog")
 def _html_catalog(
     adapter: Any,
@@ -966,14 +1058,22 @@ def _html_catalog(
                             state["complete"] = False
                             return
                         page_url, depth = queue.popleft()
-                        if page_url in visited:
+                        requested_url = page_url
+                        preferred_info_url = _preferred_course_info_url(page_url, params)
+                        if preferred_info_url is not None:
+                            page_url = preferred_info_url
+                        if requested_url in visited or page_url in visited:
                             continue
                         if not _safe_course_url(crawler, provider, page_url):
                             state["url_error_count"] += 1
                             state["complete"] = False
                             continue
                         visited.add(page_url)
-                        card_hint = card_hints_by_url.get(page_url)
+                        visited.add(requested_url)
+                        card_hint = (
+                            card_hints_by_url.get(requested_url)
+                            or card_hints_by_url.get(page_url)
+                        )
                         is_seed = page_url in seed_urls
                         if (
                             not is_seed
@@ -990,19 +1090,89 @@ def _html_catalog(
                                 reject_login_path=card_hint is None,
                             )
                         except (NetworkError, ParsingError) as exc:
-                            state["url_error_count"] += 1
-                            state["complete"] = False
-                            logger.warning("HTML catalog page skipped url=%s error=%s", page_url, exc)
-                            continue
+                            fallback_url = course_info_fallback_url(page_url)
+                            if (
+                                fallback_url is None
+                                or not _safe_course_url(crawler, provider, fallback_url)
+                            ):
+                                state["url_error_count"] += 1
+                                state["complete"] = False
+                                logger.warning(
+                                    "HTML catalog page skipped url=%s error=%s",
+                                    page_url,
+                                    exc,
+                                )
+                                continue
+                            try:
+                                html = crawler.get(
+                                    fallback_url,
+                                    render=False,
+                                    expected_format="html",
+                                    allowed_hosts=provider.allowed_hosts,
+                                    reject_login_path=True,
+                                )
+                                page_url = fallback_url
+                            except (NetworkError, ParsingError) as fallback_exc:
+                                state["url_error_count"] += 1
+                                state["complete"] = False
+                                logger.warning(
+                                    "HTML catalog page skipped url=%s error=%s fallback_error=%s",
+                                    page_url,
+                                    exc,
+                                    fallback_exc,
+                                )
+                                continue
+                        profile_params = _fallback_profile_params(params, page_url)
                         parsed = CoursehoodGate.parse_page(
                             html,
                             page_url,
                             _course_defaults(provider),
-                            params,
+                            profile_params,
                             allow_dom_fallback=bool(params.get("allow_dom_fallback", True)),
                             card_hint=card_hint,
                         )
-                        if parsed is not None and _matches_profile_url(page_url, params):
+                        if (
+                            parsed is None
+                            and page_url == requested_url
+                            and CoursehoodGate._is_login_wall(html, requested_url)
+                        ):
+                            fallback_url = course_info_fallback_url(requested_url)
+                            if (
+                                fallback_url is not None
+                                and _safe_course_url(crawler, provider, fallback_url)
+                            ):
+                                try:
+                                    fallback_html = crawler.get(
+                                        fallback_url,
+                                        render=False,
+                                        expected_format="html",
+                                        allowed_hosts=provider.allowed_hosts,
+                                        reject_login_path=True,
+                                    )
+                                except (NetworkError, ParsingError) as exc:
+                                    logger.warning(
+                                        "HTML course info fallback skipped url=%s error=%s",
+                                        fallback_url,
+                                        exc,
+                                    )
+                                else:
+                                    page_url = fallback_url
+                                    profile_params = _fallback_profile_params(
+                                        params,
+                                        fallback_url,
+                                    )
+                                    html = fallback_html
+                                    parsed = CoursehoodGate.parse_page(
+                                        html,
+                                        page_url,
+                                        _course_defaults(provider),
+                                        profile_params,
+                                        allow_dom_fallback=bool(
+                                            params.get("allow_dom_fallback", True)
+                                        ),
+                                        card_hint=card_hint,
+                                    )
+                        if parsed is not None and _matches_profile_url(page_url, profile_params):
                             yield parsed
                             continue
                         if depth >= 2:
@@ -1019,6 +1189,15 @@ def _html_catalog(
                             page_url,
                             allowed_hosts=provider.allowed_hosts,
                         )
+                        json_links = extract_json_catalog_urls(
+                            getattr(
+                                crawler,
+                                "drain_browser_json_responses",
+                                lambda: [],
+                            )(),
+                            page_url,
+                        )
+                        catalog_links = list(dict.fromkeys([*catalog_links, *json_links]))
                         if not catalog_links:
                             catalog_links = Parser.extract_internal_links(soup, page_url)
                         for link in catalog_links:

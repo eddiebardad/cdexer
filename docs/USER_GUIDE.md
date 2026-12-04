@@ -1,10 +1,10 @@
 # Guía de usuario y operación
 
-Guía práctica para ejecutar cdexer 1.2.0 como programa CLI independiente en Python. Extrae, normaliza y clasifica metadatos de cursos abiertos; no descarga ni aloja el contenido del curso.
+Guía práctica para ejecutar cdexer 1.2.1 como programa CLI independiente en Python. Extrae, normaliza y clasifica metadatos de cursos abiertos; no descarga ni aloja el contenido del curso.
 
 El CLI no requiere servidor, base de datos externa, n8n, Omeka S ni DexGrid. Para extraer datos sí necesita acceso de red a los catálogos de los proveedores seleccionados.
 
-El comando principal es `cdexer`; el ejecutable `cursodex` se mantiene como alias de compatibilidad hacia `cdexer` y ambos muestran `cdexer 1.2.0`.
+El comando principal es `cdexer`; el ejecutable `cursodex` se mantiene como alias de compatibilidad hacia `cdexer` y ambos muestran `cdexer 1.2.1`.
 
 ## 1. Instalación desde cero
 
@@ -135,7 +135,9 @@ En Linux o macOS, sustituye `Copy-Item` por `cp`. Si el archivo destino ya exist
 
 `probe` evalúa drivers declarativos y detecta `sitemap_jsonld`, `sitemap_html`, `jsonld_itemlist`, `html_catalog` y `rss_catalog`. Su descubrimiento incluye rutas con identificadores de query-string, slugs de una sola sección cuando aparecen en tarjetas repetidas y navegación acotada a dos saltos entre catálogo, categoría y ficha. Los clusters repetidos del contenido principal se priorizan sobre enlaces de navegación; las tarjetas verificadas aportan pistas explícitas a la ficha y el rescate de una respuesta de login requiere título específico y resumen curricular único de al menos 80 caracteres. Las rutas Open edX terminadas en `/courses/<id>/about` se conservan como fichas y no se confunden con páginas institucionales `/about` o `/es/about-us`. Si una candidata no produce un curso válido, `probe` sigue con la siguiente dentro del máximo de solicitudes y el deadline. El `suggested_provider` se valida antes de emitirse y su estrategia `html_catalog` incluye semillas de las muestras confirmadas para preservar el ciclo `probe` → `run`. En índices de sitemap prioriza sub-sitemaps curriculares y deja fuera los de noticias/blog. El resultado diferencia `cdn_detected` (informativo) de `waf.waf_detected` (bloqueo o desafío), e informa `diagnostic_reason`, `final_url`, `existing_provider_match`, `external_catalog_hosts`, score y muestras. `score` mide calidad media de cursos válidos; `extraction_hit_rate` informa la proporción de muestras válidas sobre las intentadas. La compatibilidad exige dos muestras válidas, o una cuando solo hay un candidato. Un `200` detrás de CDN no se etiqueta por sí solo como WAF.
 
-Si la respuesta HTTP 2xx no contiene suficientes candidatos, o HTTP devuelve 403/503 sin una señal de desafío, `--try-browser` puede renderizar la semilla y seguir las fichas dentro de los límites de tiempo, bytes y solicitudes. Los hosts de scripts/XHR se fijan a IPs globales verificadas; navegación a hosts no permitidos y subrecursos sin pin se bloquean, e imágenes, vídeo y fuentes se abortan. Un bloqueo o desafío CAPTCHA/Turnstile no activa reintento de navegador: el diagnóstico termina sin intentar eludir la protección del sitio.
+Desde v1.2.1, los catálogos Moodle/Totara con menos de tres enlaces iniciales y señales JavaScript reciben una espera de hidratación de hasta 3,5 segundos; las páginas estáticas con enlaces no esperan. Playwright separa el presupuesto de páginas de hasta 80 subrecursos por página y recoge URLs de fichas desde respuestas JSON XHR same-origin. Cuando `course/view.php?id=...` termina en autenticación, `probe` y `html_catalog` prueban la ficha pública `course/info.php?id=...`; resúmenes curriculares públicos de `enrol/index.php?id=...` no se descartan por formularios de acceso auxiliares.
+
+Si la respuesta HTTP 2xx no contiene suficientes candidatos, o HTTP devuelve 403/503 sin una señal de desafío, `--try-browser` puede renderizar la semilla y seguir las fichas dentro de los límites de tiempo, bytes y páginas. Los hosts de scripts/XHR se fijan a IPs globales verificadas; navegación a hosts no permitidos y subrecursos sin pin se bloquean, e imágenes, vídeo y fuentes se abortan. Un bloqueo o desafío CAPTCHA/Turnstile no activa reintento de navegador: el diagnóstico termina sin intentar eludir la protección del sitio.
 
 El crawler y `probe` comprueban HTTPS, hosts permitidos y direcciones IP públicas en cada solicitud y redirección. HTTPX conecta a una IP pública fijada tras validarla, pero conserva el hostname de la URL para SNI y la comprobación del certificado TLS. Playwright fija la resolución DNS de Chromium y bloquea solicitudes a hosts sin pin público validado. Esto reduce el riesgo de DNS rebinding/SSRF; no convierte el sondeo en una prueba de fiabilidad o legitimidad de la fuente.
 
@@ -189,7 +191,7 @@ uv run cdexer run -p openlearn --limit 0 --output openlearn.jsonl.gz --resume
 
 `--output -` selecciona JSON-LD si no se especifica otro formato. `stdout` se reserva para los datos; `stderr` lleva logs y el resumen estructurado.
 
-El comando raíz `uv run cdexer --version` o `uv run cdexer -V` imprime exactamente `cdexer 1.2.0` y termina con código `0`, sin logs ni `run_summary`. `uv run cdexer --help` también termina con código `0`.
+El comando raíz `uv run cdexer --version` o `uv run cdexer -V` imprime exactamente `cdexer 1.2.1` y termina con código `0`, sin logs ni `run_summary`. `uv run cdexer --help` también termina con código `0`.
 
 Los conectores descartan títulos exactos de registros de prueba o contenedores de staging antes de consumir `--limit`; no filtran cursos reales que mencionan pruebas de software o activos digitales. Aprende.org retira únicamente las frases de bienvenida al comienzo y las muletillas promocionales al final de las descripciones. El texto intermedio permanece intacto y, si el recorte deja una descripción vacía, el curso se conserva con `description=None`.
 

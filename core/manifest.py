@@ -74,6 +74,7 @@ class _JsonLdItemListParams(_SafePatternParams):
 class _HtmlCatalogParams(_SafePatternParams):
     seed_urls: list[str] = Field(default_factory=list, max_length=50)
     base_url: str | None = None
+    course_info_fallback_hosts: list[str] = Field(default_factory=list, max_length=50)
     next_page_selector: str | None = None
     max_pages: int = Field(default=20, ge=1, le=50)
     complete_when_exhausted: bool = False

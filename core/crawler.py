@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import collections
 import ipaddress
+import re
 import socket
 import threading
 import time
@@ -16,6 +17,8 @@ from urllib.parse import urljoin, urlsplit
 
 import httpcore
 import httpx
+from bs4 import BeautifulSoup
+from bs4.element import Tag
 from httpcore._backends.base import SOCKET_OPTION
 from httpcore._backends.sync import SyncBackend
 
@@ -81,6 +84,8 @@ MAX_REQUEST_DURATION_SECONDS = 240.0
 MAX_RETRIES = 2
 _MAX_RETRY_AFTER_SECONDS = 15.0
 _MAX_REDIRECTS = 10
+_MAX_BROWSER_SUBRESOURCE_REQUESTS = 80
+_MAX_BROWSER_JSON_RESPONSE_BYTES = 1_048_576
 _LOGIN_SEGMENTS = {"login", "signin", "auth"}
 
 
@@ -93,6 +98,94 @@ def _normalize_hostname(host: str) -> str:
             return value.encode("idna").decode("ascii")
         except UnicodeError:
             return value
+
+
+def _candidate_detail_link_count(html: str, page_url: str) -> int:
+    page_origin = urlsplit(page_url)
+    count = 0
+    seen: set[str] = set()
+    for anchor in BeautifulSoup(html, "html.parser").find_all("a", href=True):
+        candidate = urlsplit(urljoin(page_url, str(anchor["href"])))
+        if (
+            candidate.scheme.casefold() != page_origin.scheme.casefold()
+            or candidate.netloc.casefold() != page_origin.netloc.casefold()
+            or candidate.path in {"", "/"}
+        ):
+            continue
+        path = candidate.path.casefold()
+        query_keys = {
+            key.casefold()
+            for key, _ in httpx.QueryParams(candidate.query).multi_items()
+        }
+        segments = [part for part in path.strip("/").split("/") if part]
+        card_context = False
+        for depth, parent in enumerate(anchor.parents):
+            if depth >= 5:
+                break
+            if not isinstance(parent, Tag):
+                continue
+            classes: list[str] | str = parent.attrs.get("class", [])
+            class_text = (
+                " ".join(str(value) for value in classes)
+                if isinstance(classes, list)
+                else str(classes)
+            ).casefold()
+            if any(marker in class_text for marker in ("course", "card", "tile", "catalog")):
+                card_context = True
+                break
+        is_moodle_detail = (
+            path.endswith(("/course/view.php", "/course/info.php", "/enrol/index.php"))
+            and "id" in query_keys
+        )
+        is_openedx_detail = bool(
+            re.search(r"/courses/[^/]+/about/?$", path)
+            or re.search(r"/course-v1:[^/]+(?:/about)?$", path)
+        )
+        is_course_path = (
+            len(segments) >= 2
+            and segments[0] in {"course", "courses", "curso", "cursos", "learning", "training"}
+            and segments[-1] not in {"index.php", "catalog", "courses"}
+        )
+        is_catalog_hub = (
+            path.endswith(("/course/index.php", "/courses/index.php"))
+            or bool(query_keys.intersection({"category", "categoryid", "collection_id"}))
+            or path.endswith("/search.php")
+        )
+        if (
+            (
+                is_moodle_detail
+                or is_openedx_detail
+                or is_course_path
+                or (card_context and not is_catalog_hub)
+            )
+            and candidate.geturl() not in seen
+        ):
+            seen.add(candidate.geturl())
+            count += 1
+    return count
+
+
+def _has_dynamic_catalog_signals(html: str, xhr_seen: bool) -> bool:
+    lowered = html[:1_000_000].casefold()
+    return bool(
+        xhr_seen
+        or re.search(r"requirejs|require\(\s*\[|define\(\s*\[|\bm\.cfg\b", lowered)
+        or re.search(
+            r"(?:id|class)\s*=\s*['\"][^'\"]*(?:catalog|region-main|__next|__nuxt|"
+            r"react-root|ng-app|app-root)[^'\"]*['\"]",
+            lowered,
+        )
+    )
+
+
+def _is_course_detail_document(url: str) -> bool:
+    parsed = urlsplit(url)
+    path = parsed.path.casefold()
+    query = httpx.QueryParams(parsed.query)
+    return bool(
+        path.endswith(("/course/view.php", "/course/info.php", "/enrol/index.php"))
+        and query.get("id")
+    )
 
 
 class _PinnedSyncBackend(SyncBackend):
@@ -182,6 +275,7 @@ class Crawler:
         max_requests: int | None = None,
         revalidate_dns: bool = False,
         delay: float | None = None,
+        deadline: float | None = None,
     ) -> None:
         self.headers = {"User-Agent": config.USER_AGENT}
         self.timeout = min(max(timeout if timeout is not None else config.HTTP_TIMEOUT, 0.1), 25.0)
@@ -189,7 +283,9 @@ class Crawler:
         self.max_request_duration = max(0.1, max_request_duration)
         self.max_redirects = max(0, max_redirects)
         self.max_requests = max_requests
+        self.deadline = deadline
         self._browser_request_count = 0
+        self._browser_json_responses: list[tuple[str, str]] = []
         self.revalidate_dns = revalidate_dns
         self.delay = config.COURTESY_DELAY if delay is None else max(0.0, delay)
         self.render = render
@@ -201,6 +297,11 @@ class Crawler:
         self._validated_public_hosts: dict[str, tuple[str, ...]] = {}
         self._http_transport: _PinnedHTTPTransport | None = None
         self._browser_host_pins: dict[str, tuple[str, ...]] = {}
+
+    def drain_browser_json_responses(self) -> list[tuple[str, str]]:
+        responses = self._browser_json_responses
+        self._browser_json_responses = []
+        return responses
 
     def __enter__(self) -> Crawler:
         if self._client is None:
@@ -259,6 +360,12 @@ class Crawler:
                 time.sleep(delay)
         self._last_request_time = time.monotonic()
 
+    def _request_deadline(self) -> float:
+        deadline = time.monotonic() + self.max_request_duration
+        if self.deadline is not None:
+            deadline = min(deadline, self.deadline)
+        return deadline
+
     def _ensure_browser_context(self, host_pins: dict[str, tuple[str, ...]]) -> Any:
         if (
             self._browser_context is not None
@@ -277,6 +384,10 @@ class Crawler:
                 "Browser transport requires the Playwright Python package."
             ) from exc
         try:
+            deadline = self._request_deadline()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise NetworkError("Browser request exceeded its time budget")
             self._playwright = sync_playwright().start()
             resolver_rules = [
                 f"MAP {host} {addresses[0]}"
@@ -286,6 +397,7 @@ class Crawler:
             resolver_rules.append("MAP * ~NOTFOUND")
             self._browser = self._playwright.chromium.launch(
                 headless=True,
+                timeout=max(1, int(remaining * 1000)),
                 args=[
                     "--no-proxy-server",
                     f"--host-resolver-rules={','.join(resolver_rules)}",
@@ -319,28 +431,24 @@ class Crawler:
         self._validate_safe_url(url, allowed_hosts, reject_login_path)
         browser_hosts = tuple(dict.fromkeys([*(allowed_hosts or ()), *(resource_hosts or ())]))
         host_pins = self._browser_pins_for(url, browser_hosts)
-        self._wait_for_courtesy_delay()
+        request_deadline = self._request_deadline()
+        self._wait_for_courtesy_delay(request_deadline)
+        if time.monotonic() >= request_deadline:
+            raise NetworkError(f"Browser request exceeded its time budget for {url}")
         context = self._ensure_browser_context(host_pins)
         page = context.new_page()
         blocked_requests: list[str] = []
         navigation_count = 0
+        subresource_count = 0
         request_budget_exceeded = False
+        xhr_seen = False
 
         def guard_route(route: Any) -> None:
-            nonlocal navigation_count, request_budget_exceeded
+            nonlocal navigation_count, request_budget_exceeded, subresource_count, xhr_seen
             request = route.request
             request_url = request.url
             main_navigation = False
             if getattr(request, "resource_type", "") in {"image", "media", "font"}:
-                route.abort()
-                return
-            self._browser_request_count += 1
-            if (
-                self.max_requests is not None
-                and self._browser_request_count > self.max_requests
-            ):
-                request_budget_exceeded = True
-                blocked_requests.append(request_url)
                 route.abort()
                 return
             try:
@@ -348,16 +456,33 @@ class Crawler:
                 main_navigation = (
                     request.is_navigation_request() and request.frame == page.main_frame
                 )
-                if request_host not in self._browser_host_pins:
-                    raise NetworkError(
-                        f"Browser request host has no pinned public IP: {request_host}"
-                    )
+                if getattr(request, "resource_type", "") in {"xhr", "fetch"}:
+                    xhr_seen = True
                 if main_navigation:
                     navigation_count += 1
                     if navigation_count > self.max_redirects + 1:
                         blocked_requests.append(request_url)
                         route.abort()
                         return
+                    if getattr(request, "redirected_from", None) is None:
+                        self._browser_request_count += 1
+                        if (
+                            self.max_requests is not None
+                            and self._browser_request_count > self.max_requests
+                        ):
+                            request_budget_exceeded = True
+                            blocked_requests.append(request_url)
+                            route.abort()
+                            return
+                else:
+                    subresource_count += 1
+                    if subresource_count > _MAX_BROWSER_SUBRESOURCE_REQUESTS:
+                        route.abort()
+                        return
+                if request_host not in self._browser_host_pins:
+                    raise NetworkError(
+                        f"Browser request host has no pinned public IP: {request_host}"
+                    )
                 self._validate_safe_url(
                     request_url,
                     allowed_hosts if main_navigation else browser_hosts,
@@ -371,18 +496,60 @@ class Crawler:
             else:
                 route.continue_()
 
+        def observe_response(response: Any) -> None:
+            request = response.request
+            if getattr(request, "resource_type", "") not in {"xhr", "fetch"}:
+                return
+            response_url = response.url
+            parsed_response = urlsplit(response_url)
+            parsed_origin = urlsplit(url)
+            if (
+                parsed_response.scheme.casefold() != parsed_origin.scheme.casefold()
+                or parsed_response.netloc.casefold() != parsed_origin.netloc.casefold()
+            ):
+                return
+            content_type = response.headers.get("content-type", "").casefold()
+            if "json" not in content_type:
+                return
+            try:
+                content_length = int(response.headers.get("content-length", "0"))
+            except ValueError:
+                return
+            if not 0 < content_length <= _MAX_BROWSER_JSON_RESPONSE_BYTES:
+                return
+            try:
+                body = response.body()
+            except PlaywrightError:
+                return
+            if len(body) <= _MAX_BROWSER_JSON_RESPONSE_BYTES:
+                self._browser_json_responses.append(
+                    (response_url, body.decode("utf-8", errors="replace"))
+                )
+
         try:
             page.route("**/*", guard_route)
+            register_response_handler = getattr(page, "on", None)
+            if callable(register_response_handler):
+                register_response_handler("response", observe_response)
             try:
+                remaining = request_deadline - time.monotonic()
+                if remaining <= 0:
+                    raise NetworkError(
+                        f"Browser request exceeded its time budget for {url}"
+                    )
                 response = page.goto(
                     url,
-                    timeout=int(self.timeout * 1000),
+                    timeout=max(1, int(min(self.timeout, remaining) * 1000)),
                     wait_until=wait_until,
                 )
             except PlaywrightError as exc:
                 if blocked_requests:
                     raise NetworkError(
                         f"Browser navigation blocked unsafe URL: {blocked_requests[-1]}"
+                    ) from exc
+                if time.monotonic() >= request_deadline:
+                    raise NetworkError(
+                        f"Browser request exceeded its time budget for {url}"
                     ) from exc
                 raise
             final_url = page.url if isinstance(page.url, str) else url
@@ -400,7 +567,28 @@ class Crawler:
                     final_url,
                     waf_blocked=challenged,
                 )
+            if time.monotonic() >= request_deadline:
+                raise NetworkError(f"Browser request exceeded its time budget for {url}")
             page_html = page.content()
+            if (
+                wait_until == "domcontentloaded"
+                and not _is_course_detail_document(final_url)
+                and _candidate_detail_link_count(page_html, final_url) < 3
+                and _has_dynamic_catalog_signals(page_html, xhr_seen)
+            ):
+                waited_ms = 0
+                while waited_ms < 3500 and time.monotonic() < request_deadline:
+                    remaining_ms = int((request_deadline - time.monotonic()) * 1000)
+                    if remaining_ms <= 0:
+                        break
+                    wait_ms = min(200, 3500 - waited_ms, remaining_ms)
+                    page.wait_for_timeout(wait_ms)
+                    waited_ms += wait_ms
+                    page_html = page.content()
+                    if _candidate_detail_link_count(page_html, final_url) >= 3:
+                        break
+            if time.monotonic() >= request_deadline:
+                raise NetworkError(f"Browser request exceeded its time budget for {url}")
             lowered_html = page_html[:4096].casefold()
             if (
                 "just a moment" in lowered_html
@@ -515,7 +703,7 @@ class Crawler:
         max_bytes = self.max_response_bytes if max_bytes is None else max_bytes
         merged_headers = {**self.headers, **(headers or {})}
         attempt_limit = min(max(0, retries), MAX_RETRIES)
-        deadline = time.monotonic() + self.max_request_duration
+        deadline = self._request_deadline()
         for attempt in range(attempt_limit + 1):
             if time.monotonic() >= deadline:
                 raise NetworkError(f"Request exceeded its time budget for {url}")

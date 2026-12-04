@@ -10,7 +10,7 @@ import re
 import socket
 import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any, TypedDict
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
@@ -23,6 +23,7 @@ from core.extractor import (
     enrich_course_candidate_from_html,
     extract_course_candidates,
     extract_itemlist_entries,
+    extract_json_catalog_urls,
     extract_page_language,
     extract_ssr_json_candidates,
 )
@@ -32,6 +33,7 @@ from core.parser import (
     CoursehoodGate,
     Parser,
     _is_institutional_about_path,
+    course_info_fallback_url,
 )
 from core.quality import BatchQualityGate, is_placeholder_course_title
 from schemas.models import MAX_COURSE_TITLE_LENGTH, Course
@@ -131,6 +133,13 @@ class _FetchOptions(TypedDict):
     resolver: Callable[[str], list[str]]
     allowed_hosts: set[str]
     allow_cross_domain_redirects: bool
+
+
+class _CourseCandidates(TypedDict):
+    httpx: Course | None
+    jsonld: Course | None
+    ssr_json: Course | None
+    evidence: str
 
 
 class ProbeError(ValueError):
@@ -466,6 +475,8 @@ def _collect_discovery(
     candidate_by_url: dict[str, dict[str, Any]] = {}
     validated_sibling_hosts: set[str] = set()
     hub_urls: list[str] = []
+    discovered_hub_urls: set[str] = set()
+    visited_hub_urls: set[str] = set()
     external_hosts: Counter[str] = Counter()
 
     def add(
@@ -544,6 +555,7 @@ def _collect_discovery(
     ):
         if _is_catalog_hub(link) and link != sanitize_url(seed_url):
             hub_urls.append(link)
+            discovered_hub_urls.add(link)
         else:
             card_hint = seed_card_hints.get(link)
             add(link, "card" if card_hint is not None else "html", card_hint)
@@ -567,7 +579,21 @@ def _collect_discovery(
     feed_urls: list[str] = []
 
     def visit_hubs() -> None:
-        for hub_url in list(dict.fromkeys(hub_urls))[:2]:
+        pending_hubs = [
+            hub_url
+            for hub_url in discovered_hub_urls
+            if hub_url not in visited_hub_urls
+        ]
+        hub_budget = min(
+            max(0, 3 - len(visited_hub_urls)),
+            max(0, max_requests - request_count[0]),
+        )
+        while pending_hubs and len(visited_hub_urls) < 3 and hub_budget > 0:
+            hub_url = pending_hubs.pop(0)
+            if hub_url in visited_hub_urls:
+                continue
+            visited_hub_urls.add(hub_url)
+            hub_budget -= 1
             if request_count[0] >= max_requests or time.monotonic() >= deadline:
                 break
             try:
@@ -591,18 +617,22 @@ def _collect_discovery(
                     allowed_hosts=allowed_hosts,
                     same_site=_same_site,
                 ):
-                    if not _is_catalog_hub(detail_url):
-                        card_hint = hub_card_hints.get(detail_url)
-                        add(
-                            detail_url,
-                            "card" if card_hint is not None else "html",
-                            card_hint,
-                        )
+                    if _is_catalog_hub(detail_url):
+                        discovered_hub_urls.add(detail_url)
+                        if detail_url != hub_url and detail_url not in visited_hub_urls:
+                            pending_hubs.append(detail_url)
+                        continue
+                    card_hint = hub_card_hints.get(detail_url)
+                    add(
+                        detail_url,
+                        "card" if card_hint is not None else "html",
+                        card_hint,
+                    )
             except (ProbeError, OSError):
                 continue
 
     root_seed = parsed_seed.path in {"", "/"}
-    if root_seed and hub_urls:
+    if hub_urls and (root_seed or _is_catalog_hub(seed_url)):
         visit_hubs()
 
     if request_count[0] < max_requests and time.monotonic() < deadline:
@@ -699,6 +729,8 @@ def _collect_discovery(
         "feed_urls": feed_urls,
         "external_catalog_hosts": sorted(external_hosts),
         "validated_sibling_hosts": sorted(validated_sibling_hosts),
+        "visited_hub_urls": sorted(visited_hub_urls),
+        "pending_hub_urls": sorted(discovered_hub_urls - visited_hub_urls),
     }
 
 
@@ -734,7 +766,7 @@ def _course_candidates(
     url_include: list[str],
     default_language: str | None,
     card_hint: CatalogCardHint | None = None,
-) -> dict[str, Course | None]:
+) -> _CourseCandidates:
     defaults = {"provider": provider_name}
     if default_language:
         defaults["in_language"] = default_language
@@ -774,11 +806,20 @@ def _course_candidates(
         "httpx": generic[0] if generic is not None else structured or ssr,
         "jsonld": structured,
         "ssr_json": ssr,
+        "evidence": (
+            generic[1]
+            if generic is not None
+            else "jsonld"
+            if structured is not None
+            else "ssr_json"
+            if ssr is not None
+            else "none"
+        ),
     }
 
 
 def _score_courses(
-    courses: list[Course | None],
+    courses: Sequence[Course | None],
     provider: ProviderDefinition,
 ) -> tuple[int, list[Course]]:
     valid_courses: list[Course] = []
@@ -848,6 +889,32 @@ def _suggested_include(urls: list[str]) -> list[str]:
     ]
     if not parsed_urls:
         return []
+    moodle_routes = [
+        parsed
+        for parsed in parsed_urls
+        if (
+            parsed.path.casefold().endswith(
+                ("/course/view.php", "/course/info.php", "/enrol/index.php")
+            )
+            and any(
+                key.casefold() == "id" and value
+                for key, value in parse_qsl(parsed.query, keep_blank_values=True)
+            )
+        )
+    ]
+    if len(moodle_routes) == len(parsed_urls):
+        return [
+            pattern
+            for route in (
+                "course/view",
+                "course/info",
+                "enrol/index",
+            )
+            for pattern in (
+                rf"/{route}\.php\?id=",
+                rf"/{route}\.php\?[^#]{{0,128}}&id=",
+            )
+        ]
     paths = [parsed.path for parsed in parsed_urls]
     segments = [path.strip("/").split("/") for path in paths]
     common: list[str] = []
@@ -1085,6 +1152,21 @@ def _diagnostic_reason(
     return "insufficient_course_metadata"
 
 
+def _is_empty_spa_shell(html: str) -> bool:
+    lowered = html[:256_000].casefold()
+    has_spa_marker = any(
+        marker in lowered
+        for marker in (
+            "application/json",
+            "__next",
+            "__nuxt",
+            "data-reactroot",
+            "ng-version=",
+        )
+    )
+    return has_spa_marker and "<script" in lowered
+
+
 def probe_site(
     seed_url: str,
     *,
@@ -1112,19 +1194,20 @@ def probe_site(
     )
     if any(value <= 0 for value in limits):
         raise ProbeError("Probe budgets must be positive")
+    deadline = time.monotonic() + min(deadline_seconds, _DEFAULT_LIMITS["deadline"])
     clean_seed = _promote_seed_url(seed_url)
     seed_host, seed_addresses = _validate_public_url(clean_seed, resolver)
     transport = _PinnedHTTPTransport()
     transport.set_pins(seed_host, seed_addresses)
     suggested_id = _provider_slug(seed_host, provider_id)
-    deadline = time.monotonic() + min(deadline_seconds, _DEFAULT_LIMITS["deadline"])
     request_count = [0]
     allowed_hosts = {seed_host}
     waf_signals: list[str] = []
     cdn_signals: list[str] = []
     waf_detected = False
     seed_waf_detected = False
-    sample_waf_observed = False
+    sample_waf_block_count = 0
+    sample_nonwaf_response_count = 0
     fetch_options: _FetchOptions = {
         "deadline": deadline,
         "request_timeout": min(request_timeout, _DEFAULT_LIMITS["request_timeout"]),
@@ -1153,6 +1236,7 @@ def probe_site(
         min(
             sample_size,
             max(0, fetch_options["max_requests"] - 1 - browser_reserve),
+            3,
         )
         if try_browser
         else min(sample_size, 4)
@@ -1160,7 +1244,9 @@ def probe_site(
     static_request_ceiling = fetch_options["max_requests"] - browser_reserve
     discovery_request_ceiling = max(
         1,
-        fetch_options["max_requests"] - browser_reserve - static_sample_reserve,
+        fetch_options["max_requests"]
+        - browser_reserve
+        - static_sample_reserve,
     )
     discovery: list[dict[str, Any]] = []
     captures: list[tuple[str, str]] = []
@@ -1206,6 +1292,42 @@ def probe_site(
             cdn_signals.extend(cdns)
             return response
 
+        def fetch_additional(
+            url: str,
+            *,
+            reserved_requests: int = 0,
+        ) -> tuple[int, dict[str, str], bytes, str]:
+            additional_transport = _PinnedHTTPTransport()
+            with client_factory(
+                timeout=min(request_timeout, _DEFAULT_LIMITS["request_timeout"]),
+                follow_redirects=False,
+                trust_env=False,
+                transport=additional_transport,
+                headers={
+                    "User-Agent": (
+                        "CursodexBot/1.0 (+https://cursodex.com; academic research index)"
+                    )
+                },
+            ) as additional_client:
+                return _fetch_bounded(
+                    additional_client,
+                    url,
+                    deadline=fetch_options["deadline"],
+                    request_timeout=fetch_options["request_timeout"],
+                    max_response_bytes=fetch_options["max_response_bytes"],
+                    max_redirects=fetch_options["max_redirects"],
+                    max_requests=max(
+                        0,
+                        fetch_options["max_requests"] - reserved_requests,
+                    ),
+                    request_count=fetch_options["request_count"],
+                    seed_host=fetch_options["seed_host"],
+                    resolver=fetch_options["resolver"],
+                    allowed_hosts=fetch_options["allowed_hosts"],
+                    allow_cross_domain_redirects=False,
+                    transport=additional_transport,
+                )
+
         try:
             status, _, body, final_seed = fetch(
                 clean_seed,
@@ -1245,7 +1367,7 @@ def probe_site(
                 error=error_message,
             )
             return {
-                "probe_version": "1.2.0",
+                "probe_version": "1.2.1",
                 "final_url": final_seed,
                 "score": 0,
                 "compatible": False,
@@ -1281,12 +1403,6 @@ def probe_site(
         )
         discovery = discovered
         discovery_sources = source_urls
-        candidate_urls = [
-            candidate["url"]
-            for candidate in discovery
-            if candidate["url"] != clean_seed
-        ]
-        candidate_patterns = _suggested_include(candidate_urls)
         exploratory_patterns = ["^https://"]
         course_name = provider_name or seed_host
         course_defaults: dict[str, Any] = {"provider": course_name}
@@ -1317,6 +1433,10 @@ def probe_site(
         sample_urls: list[str] = []
         card_hints_by_url: dict[str, CatalogCardHint] = {}
         itemlist_courses: list[Course] = []
+        course_info_fallback_hosts: set[str] = set()
+        static_attempted_urls: set[str] = set()
+        static_success_urls: set[str] = set()
+        browser_fallback_urls: set[str] = set()
         attempted_sample_count = 0
         static_attempt_count = 0
         for candidate in discovery:
@@ -1333,6 +1453,7 @@ def probe_site(
             ):
                 break
             sample_url = candidate["url"]
+            static_attempted_urls.add(sample_url)
             attempted_sample_count += 1
             static_attempt_count += 1
             card_hint = _catalog_card_hint(candidate.get("card_hint"))
@@ -1355,45 +1476,92 @@ def probe_site(
                     if itemlist_valid:
                         sample_urls.append(sample_url)
                         itemlist_courses.extend(itemlist_valid)
+                        static_success_urls.add(sample_url)
                         if card_hint is not None:
                             card_hints_by_url[sample_url] = card_hint
                         continue
-                sample_status, sample_headers, body, final_url = fetch(sample_url)
-                detected, _, _ = _waf_result(
-                    sample_status,
-                    sample_headers,
-                    body,
+                fallback_url = course_info_fallback_url(sample_url)
+                sample_html = ""
+                final_url = sample_url
+                fallback_needed = (
+                    fallback_url is not None
+                    and (urlsplit(sample_url).hostname or "").casefold()
+                    in course_info_fallback_hosts
                 )
-                sample_waf_observed = sample_waf_observed or detected
-                if sample_status < 200 or sample_status >= 300:
-                    continue
-                sample_html = body.decode("utf-8", errors="replace")
-                extracted = _course_candidates(
-                    sample_html,
-                    final_url,
-                    course_name,
-                    exploratory_patterns,
-                    default_language,
-                    card_hint,
+                login_fallback_detected = False
+                valid: list[Course] = []
+                page_urls = (
+                    (fallback_url,)
+                    if fallback_needed and fallback_url is not None
+                    else (sample_url, fallback_url)
                 )
-                _, valid = _score_courses(
-                    [extracted["httpx"]],
-                    provider_definition,
-                )
+                for page_index, page_url in enumerate(page_urls):
+                    if page_url is None:
+                        continue
+                    if page_index == 1 and not fallback_needed:
+                        break
+                    sample_status, sample_headers, body, final_url = fetch(page_url)
+                    detected, _, _ = _waf_result(sample_status, sample_headers, body)
+                    if detected:
+                        sample_waf_block_count += 1
+                    else:
+                        sample_nonwaf_response_count += 1
+                    if 200 <= sample_status < 300:
+                        sample_html = body.decode("utf-8", errors="replace")
+                        extracted = _course_candidates(
+                            sample_html,
+                            final_url,
+                            course_name,
+                            exploratory_patterns,
+                            default_language,
+                            card_hint,
+                        )
+                        _, valid = _score_courses(
+                            [extracted["httpx"]],
+                            provider_definition,
+                        )
+                        if valid:
+                            if (
+                                page_url == fallback_url
+                                and login_fallback_detected
+                            ):
+                                host = (urlsplit(sample_url).hostname or "").casefold()
+                                course_info_fallback_hosts.add(host)
+                            break
+                        login_fallback_detected = (
+                            urlsplit(final_url).path.casefold().startswith("/login/")
+                            or CoursehoodGate._is_login_wall(sample_html, sample_url)
+                        )
+                        fallback_needed = login_fallback_detected
+                    else:
+                        valid = []
+                        fallback_needed = True
+                    if (
+                        sample_status == 403
+                        or (sample_html and _is_empty_spa_shell(sample_html))
+                    ):
+                        browser_fallback_urls.add(sample_url)
+                    if page_url == fallback_url:
+                        break
                 if not valid:
                     continue
                 captures.append((final_url, sample_html))
                 capture_sources[final_url] = str(candidate.get("source", "html"))
                 sample_urls.append(final_url)
+                static_success_urls.add(sample_url)
+                if try_browser:
+                    static_request_ceiling = max(
+                        static_request_ceiling,
+                        fetch_options["max_requests"] - 2,
+                    )
                 if card_hint is not None:
                     card_hints_by_url[final_url] = card_hint
             except ProbeError:
                 continue
 
-    include_patterns = _suggested_include(sample_urls) or candidate_patterns
+    include_patterns = _suggested_include(sample_urls)
     existing_provider_match = _existing_provider_match(allowed_hosts)
     evaluation_captures = captures[1:] if sample_urls else captures[:1]
-    attempted_sample_count = max(1, attempted_sample_count)
     minimum_sample_count = 1 if attempted_sample_count == 1 else 2
     engines: dict[str, list[Course | None]] = {
         "httpx": [],
@@ -1402,6 +1570,12 @@ def probe_site(
         "itemlist": list(itemlist_courses),
     }
     engine_sources: dict[str, list[str]] = {
+        "httpx": [],
+        "jsonld": [],
+        "ssr_json": [],
+        "itemlist": ["itemlist"] * len(itemlist_courses),
+    }
+    engine_evidence: dict[str, list[str]] = {
         "httpx": [],
         "jsonld": [],
         "ssr_json": [],
@@ -1419,6 +1593,9 @@ def probe_site(
         )
         for name in ("httpx", "jsonld", "ssr_json"):
             engines[name].append(extracted[name])
+            engine_evidence[name].append(
+                extracted["evidence"] if extracted[name] is not None else "none"
+            )
             if extracted[name] is not None and _score_courses(
                 [extracted[name]],
                 provider_definition,
@@ -1430,10 +1607,21 @@ def probe_site(
     hit_rates_by_engine: dict[str, float] = {}
     sample_courses: list[Course] = []
     for engine_name, courses in engines.items():
-        score, valid_courses = _score_courses(courses, provider_definition)
+        filtered_courses = list(
+            CoursehoodGate.filter_batch(
+                (course, evidence)
+                for course, evidence in zip(
+                    courses,
+                    engine_evidence[engine_name],
+                    strict=True,
+                )
+                if course is not None
+            )
+        )
+        score, valid_courses = _score_courses(filtered_courses, provider_definition)
         scores[engine_name] = score
         valid_courses_by_engine[engine_name] = valid_courses
-        hit_rate = min(1.0, len(valid_courses) / attempted_sample_count)
+        hit_rate = min(1.0, len(valid_courses) / max(1, attempted_sample_count))
         hit_rates_by_engine[engine_name] = hit_rate
         strategies.append(
             {
@@ -1469,10 +1657,10 @@ def probe_site(
             or len(sample_courses) < minimum_sample_count
         )
         and not seed_waf_detected
-        and not (sample_waf_observed and not sample_courses)
     ):
         browser_courses: list[Course | None] = []
         browser_sources: list[str] = []
+        browser_evidence: list[str] = []
         try:
             with Crawler(
                 render=True,
@@ -1486,6 +1674,7 @@ def probe_site(
                 ),
                 revalidate_dns=True,
                 delay=0,
+                deadline=deadline,
             ) as crawler:
                 resource_hosts = _browser_resource_hosts(response_html, clean_seed)
                 rendered_seed = crawler.get(
@@ -1496,11 +1685,27 @@ def probe_site(
                     reject_login_path=True,
                     resource_hosts=resource_hosts,
                 )
+                browser_navigation_count = 1
                 response_html = rendered_seed
+                json_responses: list[tuple[str, str]] = getattr(
+                    crawler,
+                    "drain_browser_json_responses",
+                    lambda: [],
+                )()
+                json_course_urls = extract_json_catalog_urls(
+                    json_responses,
+                    clean_seed,
+                )
                 browser_candidates = [
                     candidate
                     for candidate in discovery
                     if candidate["url"] != clean_seed
+                    and not _is_catalog_hub(candidate["url"])
+                    and candidate["url"] not in static_success_urls
+                    and (
+                        candidate["url"] in browser_fallback_urls
+                        or candidate["url"] not in static_attempted_urls
+                    )
                 ]
                 rendered_soup = Parser.parse_html(rendered_seed)
                 rendered_hints = {
@@ -1512,12 +1717,22 @@ def probe_site(
                         same_site=_same_site,
                     )
                 }
-                for link in Parser.extract_catalog_links(
-                    rendered_soup,
-                    clean_seed,
-                    allowed_hosts=allowed_hosts,
-                    same_site=_same_site,
-                ):
+                rendered_links = [
+                    *Parser.extract_catalog_links(
+                        rendered_soup,
+                        clean_seed,
+                        allowed_hosts=allowed_hosts,
+                        same_site=_same_site,
+                    ),
+                    *json_course_urls,
+                ]
+                visited_browser_hubs = set(
+                    discovery_sources.get("visited_hub_urls", [])
+                )
+                browser_hub_queue = list(
+                    discovery_sources.get("pending_hub_urls", [])
+                )
+                for link in dict.fromkeys(rendered_links):
                     host = (urlsplit(link).hostname or "").casefold()
                     if (
                         (
@@ -1525,18 +1740,29 @@ def probe_site(
                             or _host_is_allowed(host, allowed_hosts)
                         )
                         and link != clean_seed
-                        and link not in {
-                            candidate["url"] for candidate in browser_candidates
-                        }
                     ):
-                        rendered_candidate: dict[str, Any] = {
-                            "url": link,
-                            "source": "browser_render",
-                        }
-                        if card_hint_found := rendered_hints.get(link):
-                            rendered_candidate["card_hint"] = card_hint_found
-                        browser_candidates.append(rendered_candidate)
-                        discovery.append(rendered_candidate)
+                        if _is_catalog_hub(link):
+                            if (
+                                link not in visited_browser_hubs
+                                and link not in browser_hub_queue
+                            ):
+                                browser_hub_queue.append(link)
+                            continue
+                        if link not in {
+                            candidate["url"] for candidate in browser_candidates
+                        }:
+                            rendered_candidate: dict[str, Any] = {
+                                "url": link,
+                                "source": (
+                                    "browser_xhr"
+                                    if link in json_course_urls
+                                    else "browser_render"
+                                ),
+                            }
+                            if card_hint_found := rendered_hints.get(link):
+                                rendered_candidate["card_hint"] = card_hint_found
+                            browser_candidates.append(rendered_candidate)
+                            discovery.append(rendered_candidate)
                 for itemlist_candidate, itemlist_url in extract_itemlist_entries(
                     seed_html,
                     clean_seed,
@@ -1544,10 +1770,10 @@ def probe_site(
                     if not itemlist_url or not isinstance(itemlist_candidate, dict):
                         continue
                     sanitized_itemlist_url = sanitize_url(itemlist_url)
-                    if sanitized_itemlist_url == clean_seed:
-                        continue
-                    itemlist_host = (urlsplit(sanitized_itemlist_url).hostname or "").casefold()
-                    if not (
+                    itemlist_host = (
+                        urlsplit(sanitized_itemlist_url).hostname or ""
+                    ).casefold()
+                    if sanitized_itemlist_url == clean_seed or not (
                         _same_site(seed_host, itemlist_host)
                         or _host_is_allowed(itemlist_host, allowed_hosts)
                     ):
@@ -1580,18 +1806,119 @@ def probe_site(
                         )
                         existing_candidate["source"] = "itemlist"
                         existing_candidate["itemlist_candidate"] = itemlist_candidate
+                browser_hub_budget = min(
+                    3,
+                    max(0, sample_size - len(browser_candidates)),
+                    max(
+                        0,
+                        fetch_options["max_requests"]
+                        - request_count[0]
+                        - browser_navigation_count,
+                    ),
+                )
+                while (
+                    browser_hub_queue
+                    and len(visited_browser_hubs) < browser_hub_budget
+                    and time.monotonic() < deadline
+                ):
+                    hub_url = browser_hub_queue.pop(0)
+                    if hub_url in visited_browser_hubs:
+                        continue
+                    visited_browser_hubs.add(hub_url)
+                    if (
+                        request_count[0]
+                        + browser_navigation_count
+                        + min(2, sample_size)
+                        + 1
+                        > fetch_options["max_requests"]
+                    ):
+                        break
+                    try:
+                        hub_status, _, hub_body, hub_final_url = fetch_additional(
+                            hub_url,
+                            reserved_requests=(
+                                browser_navigation_count + min(2, sample_size)
+                            ),
+                        )
+                    except ProbeError:
+                        continue
+                    hub_html = hub_body.decode("utf-8", errors="replace")
+                    if not 200 <= hub_status < 300:
+                        if hub_status != 403 and not _is_empty_spa_shell(hub_html):
+                            continue
+                        if (
+                            request_count[0] + browser_navigation_count + 1
+                            > fetch_options["max_requests"]
+                        ):
+                            continue
+                        browser_navigation_count += 1
+                        try:
+                            hub_html = crawler.get(
+                                hub_url,
+                                render=True,
+                                expected_format="html",
+                                allowed_hosts=allowed_hosts,
+                                resource_hosts=resource_hosts,
+                            )
+                        except NetworkError:
+                            continue
+                        hub_final_url = hub_url
+                    hub_soup = Parser.parse_html(hub_html)
+                    hub_hints = {
+                        hint["url"]: hint
+                        for hint in Parser.extract_catalog_cards(
+                            hub_soup,
+                            hub_final_url,
+                            allowed_hosts=allowed_hosts,
+                            same_site=_same_site,
+                        )
+                    }
+                    for itemlist_candidate, itemlist_url in extract_itemlist_entries(
+                        hub_html,
+                        hub_final_url,
+                    ):
+                        if not itemlist_url or not isinstance(itemlist_candidate, dict):
+                            continue
+                        if itemlist_url not in {
+                            item["url"] for item in browser_candidates
+                        }:
+                            browser_candidates.append(
+                                {
+                                    "url": itemlist_url,
+                                    "source": "itemlist",
+                                    "itemlist_candidate": itemlist_candidate,
+                                }
+                            )
+                    for link in Parser.extract_catalog_links(
+                        hub_soup,
+                        hub_final_url,
+                        allowed_hosts=allowed_hosts,
+                        same_site=_same_site,
+                    ):
+                        if _is_catalog_hub(link):
+                            if link != hub_url and link not in visited_browser_hubs:
+                                browser_hub_queue.append(link)
+                            continue
+                        if link in {item["url"] for item in browser_candidates}:
+                            continue
+                        hub_candidate: dict[str, Any] = {
+                            "url": link,
+                            "source": "card" if link in hub_hints else "html",
+                        }
+                        if link in hub_hints:
+                            hub_candidate["card_hint"] = hub_hints[link]
+                        browser_candidates.append(hub_candidate)
+                        discovery.append(hub_candidate)
                 browser_valid_count = 0
                 browser_itemlist_count = 0
                 for candidate in browser_candidates:
+                    sample_url = candidate["url"]
+                    needs_httpx_check = sample_url not in static_attempted_urls
                     if (
                         browser_valid_count >= sample_size
                         or time.monotonic() >= deadline
-                        or request_count[0] + 1 + browser_attempted_samples
-                        >= fetch_options["max_requests"]
                     ):
                         break
-                    browser_attempted_samples += 1
-                    sample_url = candidate["url"]
                     card_hint = _catalog_card_hint(candidate.get("card_hint"))
                     itemlist_candidate = candidate.get("itemlist_candidate")
                     if isinstance(itemlist_candidate, dict):
@@ -1609,21 +1936,195 @@ def probe_site(
                             provider_definition,
                         )
                         if itemlist_valid:
+                            browser_attempted_samples += 1
                             browser_courses.extend(itemlist_valid)
                             browser_sources.append("itemlist")
+                            browser_evidence.extend(
+                                "itemlist" for _ in itemlist_valid
+                            )
                             browser_itemlist_count += 1
                             browser_valid_count += 1
                             if sample_url not in sample_urls:
                                 sample_urls.append(sample_url)
                             continue
-                    html = crawler.get(
-                        sample_url,
-                        render=True,
-                        expected_format="html",
-                        allowed_hosts=allowed_hosts,
-                        reject_login_path=card_hint is None,
-                        resource_hosts=resource_hosts,
-                    )
+                    if (
+                        request_count[0]
+                        + browser_navigation_count
+                        + (2 if needs_httpx_check else 1)
+                        > fetch_options["max_requests"]
+                    ):
+                        break
+                    browser_attempted_samples += 1
+                    if needs_httpx_check:
+                        static_attempted_urls.add(sample_url)
+                        httpx_url = sample_url
+                        host = (urlsplit(sample_url).hostname or "").casefold()
+                        if host in course_info_fallback_hosts:
+                            httpx_url = course_info_fallback_url(sample_url) or sample_url
+                        try:
+                            sample_status, sample_headers, body, final_url = (
+                                fetch_additional(
+                                    httpx_url,
+                                    reserved_requests=browser_navigation_count + 1,
+                                )
+                            )
+                        except ProbeError:
+                            continue
+                        detected, signals, cdns = _waf_result(
+                            sample_status,
+                            sample_headers,
+                            body,
+                        )
+                        if detected:
+                            sample_waf_block_count += 1
+                        else:
+                            sample_nonwaf_response_count += 1
+                        waf_signals.extend(signals)
+                        cdn_signals.extend(cdns)
+                        sample_html = body.decode("utf-8", errors="replace")
+                        if 200 <= sample_status < 300:
+                            extracted = _course_candidates(
+                                sample_html,
+                                final_url,
+                                course_name,
+                                exploratory_patterns,
+                                default_language,
+                                card_hint,
+                            )
+                            _, valid = _score_courses(
+                                [extracted["httpx"]],
+                                provider_definition,
+                            )
+                            if valid:
+                                browser_courses.append(valid[0])
+                                browser_sources.append(str(candidate.get("source", "html")))
+                                browser_evidence.append(extracted["evidence"])
+                                browser_valid_count += 1
+                                if final_url not in sample_urls:
+                                    sample_urls.append(final_url)
+                                continue
+                            login_fallback_detected = (
+                                urlsplit(final_url).path.casefold().startswith("/login/")
+                                or CoursehoodGate._is_login_wall(
+                                    sample_html,
+                                    sample_url,
+                                )
+                            )
+                            fallback_url = course_info_fallback_url(sample_url)
+                            if login_fallback_detected and fallback_url is not None:
+                                try:
+                                    (
+                                        fallback_status,
+                                        fallback_headers,
+                                        fallback_body,
+                                        fallback_final_url,
+                                    ) = fetch_additional(
+                                        fallback_url,
+                                        reserved_requests=browser_navigation_count + 1,
+                                    )
+                                except ProbeError:
+                                    continue
+                                fallback_detected, signals, cdns = _waf_result(
+                                    fallback_status,
+                                    fallback_headers,
+                                    fallback_body,
+                                )
+                                if fallback_detected:
+                                    sample_waf_block_count += 1
+                                else:
+                                    sample_nonwaf_response_count += 1
+                                waf_signals.extend(signals)
+                                cdn_signals.extend(cdns)
+                                fallback_html = fallback_body.decode(
+                                    "utf-8",
+                                    errors="replace",
+                                )
+                                if 200 <= fallback_status < 300:
+                                    fallback_extracted = _course_candidates(
+                                        fallback_html,
+                                        fallback_final_url,
+                                        course_name,
+                                        exploratory_patterns,
+                                        default_language,
+                                        card_hint,
+                                    )
+                                    _, fallback_valid = _score_courses(
+                                        [fallback_extracted["httpx"]],
+                                        provider_definition,
+                                    )
+                                    if fallback_valid:
+                                        course_info_fallback_hosts.add(host)
+                                        browser_courses.append(fallback_valid[0])
+                                        browser_sources.append(
+                                            str(candidate.get("source", "html"))
+                                        )
+                                        browser_evidence.append(
+                                            fallback_extracted["evidence"]
+                                        )
+                                        browser_valid_count += 1
+                                        if fallback_final_url not in sample_urls:
+                                            sample_urls.append(fallback_final_url)
+                                        continue
+                                sample_status = fallback_status
+                                sample_html = fallback_html
+                        if sample_status != 403 and not _is_empty_spa_shell(sample_html):
+                            continue
+                    requested_sample_url = sample_url
+                    browser_page_url = sample_url
+                    host = (urlsplit(sample_url).hostname or "").casefold()
+                    if host in course_info_fallback_hosts:
+                        browser_page_url = (
+                            course_info_fallback_url(sample_url) or sample_url
+                        )
+                    if (
+                        request_count[0] + browser_navigation_count + 1
+                        > fetch_options["max_requests"]
+                    ):
+                        break
+                    browser_navigation_count += 1
+                    try:
+                        html = crawler.get(
+                            browser_page_url,
+                            render=True,
+                            expected_format="html",
+                            allowed_hosts=allowed_hosts,
+                            reject_login_path=card_hint is None,
+                            resource_hosts=resource_hosts,
+                        )
+                    except NetworkError:
+                        fallback_url = course_info_fallback_url(requested_sample_url)
+                        if fallback_url is None or fallback_url == browser_page_url:
+                            continue
+                        try:
+                            (
+                                fallback_status,
+                                fallback_headers,
+                                fallback_body,
+                                fallback_final_url,
+                            ) = fetch_additional(
+                                fallback_url,
+                                reserved_requests=browser_navigation_count,
+                            )
+                        except ProbeError:
+                            continue
+                        fallback_detected, signals, cdns = _waf_result(
+                            fallback_status,
+                            fallback_headers,
+                            fallback_body,
+                        )
+                        if fallback_detected:
+                            sample_waf_block_count += 1
+                        else:
+                            sample_nonwaf_response_count += 1
+                        waf_signals.extend(signals)
+                        cdn_signals.extend(cdns)
+                        if not 200 <= fallback_status < 300:
+                            continue
+                        html = fallback_body.decode(
+                            "utf-8",
+                            errors="replace",
+                        )
+                        sample_url = fallback_final_url
                     extracted = _course_candidates(
                         html,
                         sample_url,
@@ -1636,13 +2137,77 @@ def probe_site(
                         [extracted["httpx"]],
                         provider_definition,
                     )
+                    if not valid:
+                        fallback_url = course_info_fallback_url(requested_sample_url)
+                        if (
+                            fallback_url is not None
+                            and fallback_url != sample_url
+                            and fallback_url != browser_page_url
+                        ):
+                            try:
+                                (
+                                    fallback_status,
+                                    fallback_headers,
+                                    fallback_body,
+                                    fallback_final_url,
+                                ) = fetch_additional(
+                                    fallback_url,
+                                    reserved_requests=browser_navigation_count,
+                                )
+                            except ProbeError:
+                                continue
+                            fallback_detected, signals, cdns = _waf_result(
+                                fallback_status,
+                                fallback_headers,
+                                fallback_body,
+                            )
+                            if fallback_detected:
+                                sample_waf_block_count += 1
+                            else:
+                                sample_nonwaf_response_count += 1
+                            waf_signals.extend(signals)
+                            cdn_signals.extend(cdns)
+                            if not 200 <= fallback_status < 300:
+                                continue
+                            html = fallback_body.decode(
+                                "utf-8",
+                                errors="replace",
+                            )
+                            sample_url = fallback_final_url
+                            extracted = _course_candidates(
+                                html,
+                                sample_url,
+                                course_name,
+                                exploratory_patterns,
+                                default_language,
+                                card_hint,
+                            )
+                            _, valid = _score_courses(
+                                [extracted["httpx"]],
+                                provider_definition,
+                            )
                     if valid:
                         browser_courses.append(valid[0])
                         browser_sources.append(str(candidate.get("source", "html")))
+                        browser_evidence.append(extracted["evidence"])
                         browser_valid_count += 1
                         if sample_url not in sample_urls:
                             sample_urls.append(sample_url)
-            browser_score, browser_valid = _score_courses(browser_courses, provider_definition)
+            filtered_browser_courses = list(
+                CoursehoodGate.filter_batch(
+                    (course, evidence)
+                    for course, evidence in zip(
+                        browser_courses,
+                        browser_evidence,
+                        strict=True,
+                    )
+                    if course is not None
+                )
+            )
+            browser_score, browser_valid = _score_courses(
+                filtered_browser_courses,
+                provider_definition,
+            )
             browser_hit_rate = min(
                 1.0,
                 len(browser_valid) / max(1, browser_attempted_samples),
@@ -1666,7 +2231,7 @@ def probe_site(
                 elif browser_itemlist_count:
                     best_engine = "httpx"
                 selected_hit_rate = browser_hit_rate
-                selected_attempted_count = max(1, browser_attempted_samples)
+                selected_attempted_count = browser_attempted_samples
         except BrowserUnavailableError as exc:
             strategies.append(
                 {
@@ -1688,10 +2253,22 @@ def probe_site(
                 }
             )
 
+    selected_sample_urls = {
+        sanitize_url(course.url)
+        for course in sample_courses
+    }
+    sample_urls = [
+        sample_url
+        for sample_url in dict.fromkeys(sample_urls)
+        if sanitize_url(sample_url) in selected_sample_urls
+    ]
+
     waf_detected = seed_waf_detected or (
-        sample_waf_observed and not sample_courses
+        sample_waf_block_count > 0
+        and sample_nonwaf_response_count == 0
+        and not sample_courses
     )
-    include_patterns = _suggested_include(sample_urls) or candidate_patterns
+    include_patterns = _suggested_include(sample_urls)
     minimum_sample_count = (
         1 if max(attempted_sample_count, browser_attempted_samples) <= 1 else 2
     )
@@ -1745,6 +2322,10 @@ def probe_site(
             "allow_dom_fallback": True,
             "max_pages": max(20, len(sample_urls) + 1),
         }
+    if suggested_driver == "html_catalog" and course_info_fallback_hosts:
+        suggested_params["course_info_fallback_hosts"] = sorted(
+            course_info_fallback_hosts
+        )
 
     suggested_provider = {
         "id": provider_slug,
@@ -1779,7 +2360,7 @@ def probe_site(
         html=response_html,
     )
     return {
-        "probe_version": "1.2.0",
+        "probe_version": "1.2.1",
         "final_url": clean_seed,
         "score": score,
         "compatible": compatible,

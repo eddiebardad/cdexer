@@ -8,7 +8,7 @@ import unicodedata
 from collections.abc import Iterator
 from decimal import Decimal, InvalidOperation
 from typing import Any
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit
 
 import extruct
 from bs4 import BeautifulSoup
@@ -41,6 +41,21 @@ _CATALOG_PAGE_TYPES = {
     "searchresultspage",
     "website",
 }
+_SENSITIVE_CATALOG_QUERY_KEYS = {
+    "access_token",
+    "api_key",
+    "auth",
+    "code",
+    "csrf",
+    "jwt",
+    "nonce",
+    "password",
+    "session",
+    "sig",
+    "signature",
+    "ticket",
+    "token",
+}
 _LANGUAGE_MARKERS = {
     "es": {
         "aprende", "aprenderas", "certificado", "curso", "cursos", "duracion",
@@ -57,19 +72,24 @@ _LANGUAGE_MARKERS = {
         "da", "das", "de", "do", "dos", "duracao", "horaria", "inscrevase",
         "modulo", "para", "semanas", "uma",
     },
+    "fr": {
+        "apprentissage", "avec", "certificat", "cours", "dans", "des", "du",
+        "formation", "la", "le", "les", "niveau", "objectifs", "pour",
+        "competences", "une",
+    },
 }
 _DURATION_LABEL = re.compile(
-    r"\b(?:duracion|duration|length|tiempo estimado|carga horaria|"
-    r"workload|horas|hours|weeks|semanas)\b",
+    r"\b(?:duraci[oó]n|duration|dur[eé]e|length|tiempo estimado|"
+    r"carga hor[aá]ria|workload|estimated time|horas|hours|weeks|semanas)\b",
     re.IGNORECASE,
 )
 _LEVEL_LABEL = re.compile(
-    r"\b(?:nivel|level|difficulty|dificultad)\b",
+    r"\b(?:nivel|niveau|level|difficulty|dificultad)\b",
     re.IGNORECASE,
 )
 _INLINE_DURATION = re.compile(
-    r"\b(?:duraci[oó]n(?:\s+del\s+curso)?|duration|length|estimated time|"
-    r"tiempo estimado|carga hor[aá]ria|time required)\s*[:\-]?\s*"
+    r"\b(?:duraci[oó]n(?:\s+del\s+curso)?|duration|dur[eé]e|length|"
+    r"estimated time|tiempo estimado|carga hor[aá]ria|time required)\s*[:\-]?\s*"
     r"(\d+(?:[.,]\d+)?\s*(?:hours?|hrs?|h|minutes?|mins?|min|m|"
     r"days?|d[ií]as?|d|weeks?|semanas?|w|months?|meses?))",
     re.IGNORECASE,
@@ -236,15 +256,56 @@ def _infer_language_from_text(text: str) -> str | None:
 
 
 def extract_page_language(html: str, url: str) -> str | None:
-    """Resolve language from explicit page metadata, URL locale, then visible text."""
+    """Prefer clear course-text language evidence over the LMS interface locale."""
     soup = BeautifulSoup(html, "html.parser")
     html_tag = soup.find("html")
+    interface_language: str | None = None
     if isinstance(html_tag, Tag):
-        language = _normalize_language(
+        interface_language = _normalize_language(
             html_tag.get("lang") or html_tag.get("xml:lang")
         )
-        if language:
-            return language
+    title = ""
+    title_meta = soup.find("meta", property="og:title")
+    if isinstance(title_meta, Tag):
+        content = title_meta.get("content")
+        if isinstance(content, str):
+            title = content
+    if not title:
+        heading = soup.find(["h1", "h2"])
+        title = heading.get_text(" ", strip=True) if heading is not None else ""
+    if not title and soup.title is not None:
+        title = soup.title.get_text(" ", strip=True)
+    description = ""
+    for selector in ('meta[property="og:description"]', 'meta[name="description"]'):
+        metadata = soup.select_one(selector)
+        if isinstance(metadata, Tag):
+            content = metadata.get("content")
+            if isinstance(content, str) and content.strip():
+                description = content
+                break
+    course_text = " ".join(value for value in (title, description) if value)
+    if not description:
+        main = soup.find(["main", "article"]) or soup.find(
+            id=re.compile("region-main", re.I)
+        )
+        if isinstance(main, Tag):
+            paragraphs = [
+                clean_text_field(paragraph.get_text(" ", strip=True))
+                for paragraph in main.find_all("p")
+                if not paragraph.find_parent("form")
+            ]
+            course_text = " ".join(
+                [course_text, *(value for value in paragraphs[:3] if value)]
+            )
+    content_language = _infer_language_from_text(course_text)
+    if (
+        interface_language
+        and content_language
+        and content_language != interface_language
+    ):
+        return content_language
+    if interface_language:
+        return interface_language
 
     for meta in soup.find_all("meta"):
         key = str(
@@ -297,11 +358,41 @@ def _labeled_values(soup: BeautifulSoup) -> list[tuple[str, str]]:
             label_text, separator, raw_value = text.partition(":")
             if separator:
                 pairs.append((label_text, raw_value.strip()))
+    for label in soup.find_all(["h2", "h3", "h4"]):
+        value_element = label.find_next_sibling()
+        if (
+            isinstance(value_element, Tag)
+            and value_element.name not in {"h2", "h3", "h4"}
+        ):
+            pairs.append(
+                (
+                    label.get_text(" ", strip=True),
+                    value_element.get_text(" ", strip=True),
+                )
+            )
+    for label in soup.find_all(True):
+        classes: list[str] | str = label.attrs.get("class", [])
+        class_names = classes if isinstance(classes, list) else [classes]
+        if not any("label" in str(name).casefold() for name in class_names):
+            continue
+        value_element = label.find_next_sibling()
+        if isinstance(value_element, Tag):
+            pairs.append(
+                (
+                    label.get_text(" ", strip=True),
+                    value_element.get_text(" ", strip=True),
+                )
+            )
     return pairs
 
 
 def _inline_labeled_values(soup: BeautifulSoup) -> list[tuple[str, str]]:
-    scope = soup.find(["main", "article"]) or soup.body or soup
+    scope = (
+        soup.find(["main", "article"])
+        or soup.find(id=re.compile("region-main", re.I))
+        or soup.body
+        or soup
+    )
     text = scope.get_text(" \n", strip=True)
     values = [
         ("duration", match.group(1).strip())
@@ -350,7 +441,9 @@ def _page_keywords_and_category(
             )
             break
     subtitle = None
-    main = soup.find(["main", "article"])
+    main = soup.find(["main", "article"]) or soup.find(
+        id=re.compile("region-main", re.I)
+    )
     if main is not None:
         heading = main.find("h2")
         if heading is not None:
@@ -399,10 +492,31 @@ def enrich_course_candidate_from_html(
                 if level:
                     enriched["educational_level"] = level
                     break
+    contextual_keywords = [
+        value
+        for label, value in pairs
+        if re.search(
+            r"\b(?:audience|public cible|learning objectives|objectives|"
+            r"objetivos|objectifs|category|categor[ií]a|cat[eé]gorie)\b",
+            label,
+            re.IGNORECASE,
+        )
+        and value
+    ]
+    if contextual_keywords:
+        enriched["keywords"] = [
+            *(enriched.get("keywords") or []),
+            *contextual_keywords,
+        ]
 
     description = clean_text_field(enriched.get("description"))
     if not description or len(description) < 60:
-        main = soup.find(["main", "article"]) or soup.body or soup
+        main = (
+            soup.find(["main", "article"])
+            or soup.find(id=re.compile("region-main", re.I))
+            or soup.body
+            or soup
+        )
         paragraphs: list[str] = []
         for paragraph_element in main.find_all("p"):
             paragraph_text = clean_text_field(paragraph_element.get_text(" ", strip=True))
@@ -410,6 +524,16 @@ def enrich_course_candidate_from_html(
                 item.casefold() for item in paragraphs
             }:
                 paragraphs.append(paragraph_text)
+        for summary_element in main.select(".summary, [class*='description']"):
+            if summary_element.find_parent("form"):
+                continue
+            summary_text = clean_text_field(summary_element.get_text(" ", strip=True))
+            if (
+                summary_text
+                and len(summary_text) >= 60
+                and summary_text.casefold() not in {item.casefold() for item in paragraphs}
+            ):
+                paragraphs.append(summary_text)
         components = [description] if description else []
         for paragraph_text in paragraphs:
             if not any(
@@ -1060,3 +1184,69 @@ def extract_itemlist_entries(
                         if len(entries) >= max_entries:
                             return entries
     return entries
+
+
+def extract_json_catalog_urls(
+    responses: list[tuple[str, str]],
+    base_url: str,
+    max_urls: int = 200,
+) -> list[str]:
+    """Collect bounded same-origin detail links exposed by JSON catalog responses."""
+    if max_urls < 1:
+        raise ValueError("max_urls must be positive")
+    origin = urlsplit(base_url)
+    url_keys = {
+        "url",
+        "href",
+        "link",
+        "courseurl",
+        "detailurl",
+        "canonicalurl",
+    }
+    results: list[str] = []
+    seen: set[str] = set()
+    for _, payload in responses:
+        if len(results) >= max_urls:
+            break
+        try:
+            root = json.loads(payload)
+        except json.JSONDecodeError:
+            continue
+        pending: list[Any] = [root]
+        visited = 0
+        while pending and visited < 20_000 and len(results) < max_urls:
+            value = pending.pop()
+            visited += 1
+            if isinstance(value, dict):
+                for key, child in value.items():
+                    normalized_key = re.sub(r"[_-]", "", str(key).casefold())
+                    if normalized_key in url_keys and isinstance(child, str):
+                        candidate = urlsplit(urljoin(base_url, child.strip()))
+                        if (
+                            candidate.scheme.casefold() == origin.scheme.casefold()
+                            and candidate.netloc.casefold() == origin.netloc.casefold()
+                            and candidate.path not in {"", "/"}
+                        ):
+                            query_items = parse_qsl(
+                                candidate.query,
+                                keep_blank_values=True,
+                            )
+                            safe_query = [
+                                (name, value)
+                                for name, value in query_items
+                                if name.casefold() not in _SENSITIVE_CATALOG_QUERY_KEYS
+                            ]
+                            candidate_url = candidate._replace(
+                                query=urlencode(safe_query),
+                                fragment="",
+                            ).geturl()
+                            if candidate_url not in seen:
+                                seen.add(candidate_url)
+                                results.append(candidate_url)
+                                if len(results) >= max_urls:
+                                    break
+                    elif isinstance(child, (dict, list)):
+                        pending.append(child)
+            elif isinstance(value, list):
+                pending.extend(value[:20_000 - visited])
+    return results

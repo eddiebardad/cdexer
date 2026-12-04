@@ -2,13 +2,13 @@
 
 **Documento de Gobernanza y Plan Maestro de Implementación**  
 **Proyecto:** Cursodex — proyecto de máster para la extracción e interoperabilidad de metadatos de cursos abiertos
-**Versión:** 1.2.0 (H6.3 implementado; Pasos 4A–4C completados)
+**Versión:** 1.2.1 (H6.7 implementado; Pasos 4A–4C completados)
 **Fecha de corte:** Noviembre 2026 | **Hito Final:** 30 de abril de 2027  
 **Referencias normativas:** [ARCHITECTURE.md](./ARCHITECTURE.md), [.agent/rules/cursodex.md](./.agent/rules/cursodex.md)
 
 > **Alcance:** este plan conserva la arquitectura completa por fases. Este repositorio desarrolla y prueba exclusivamente el CLI autónomo de extracción en Python; no requiere servidor, base de datos externa, n8n, Omeka S ni DexGrid. Los hitos de integración, publicación y curación describen componentes externos del caso de uso en producción (`cursodex.com`), no dependencias para usar el CLI.
 >
-> **Release actual del CLI:** `cdexer v1.2.0`; `cursodex` se conserva como alias de compatibilidad. H6.3 amplía el descubrimiento genérico sin eliminar, fusionar ni resumir fases o hitos del plan maestro, ni modificar los contratos interoperables aguas abajo.
+> **Release actual del CLI:** `cdexer v1.2.1`; `cursodex` se conserva como alias de compatibilidad. H6.7 amplía el descubrimiento genérico a catálogos Moodle/Totara sin eliminar, fusionar ni resumir fases o hitos del plan maestro, ni modificar los contratos interoperables aguas abajo.
 
 ---
 
@@ -58,7 +58,7 @@ Cursodex es un proyecto de máster sobre metadatos abiertos, semánticos e inter
 
 ---
 
-## 2. Estado Actual Exacto del Repositorio (Snapshot v1.2.0)
+## 2. Estado Actual Exacto del Repositorio (Snapshot v1.2.1)
 
 **[Alcance: este repositorio — Extractor CLI]**
 
@@ -67,7 +67,7 @@ Cursodex es un proyecto de máster sobre metadatos abiertos, semánticos e inter
 El repositorio ha superado los **Pasos 1, 2, 3, 4A–4C, H6.1 y H6.3**, con validación de pruebas offline, lint y tipado:
 
 * **Gestión de Entorno y Gobernanza (`pyproject.toml`, `uv.lock`):**
-  * Entorno totalmente gestionado por `uv` (`link-mode = "copy"`), con paquete instalable y versión de release `1.2.0`.
+  * Entorno totalmente gestionado por `uv` (`link-mode = "copy"`), con paquete instalable y versión de release `1.2.1`.
   * Dependencias fijadas y reproducibles para HTTP (`httpx`, `playwright`), extracción (`extruct`, `beautifulsoup4`, `lxml`, `lxml-html-clean`, `html5lib`), modelo (`pydantic`, `pyyaml`) y CLI (`typer`, `click`, `typing-extensions`).
   * Dependencias de desarrollo completas (`pytest`, `pytest-httpx`, `respx`, `ruff`, `mypy`).
 
@@ -100,7 +100,7 @@ El repositorio ha superado los **Pasos 1, 2, 3, 4A–4C, H6.1 y H6.3**, con vali
   * Control de excepciones Click/Typer: captura `click.ClickException` para evitar la colisión nativa de código 2 de Click y anula el markup Rich (`rich_markup_mode=None`) para prevenir escapes ANSI en tuberías.
   * Invocación sin argumentos: emite mensaje a `stderr` con código 1 sin escribir en `stdout`.
 
-* **Calidad y Tests:** 597 tests offline, con mocks para proveedores y validación de Ruff/mypy incluyendo `tests/`.
+* **Calidad y Tests:** 608 tests offline, con mocks para proveedores y validación de Ruff/mypy incluyendo `tests/`.
 
 ---
 
@@ -114,7 +114,7 @@ El repositorio ha superado los **Pasos 1, 2, 3, 4A–4C, H6.1 y H6.3**, con vali
 
 El manifiesto semilla v1 contiene cuatro perfiles operativos: `ms_learn`, `openlearn`, `aprende` y `netacad`. El conjunto activo de cada ejecución, sin embargo, lo gobierna exclusivamente el manifiesto seleccionado por la precedencia documentada en H6.1; un archivo externo reemplaza por completo la semilla. HubSpot Academy se movió a `legacy/` y está excluido del tracking: su sitemap ya no publicaba rutas `/courses/` y la shell SPA española no ofrecía metadatos de curso utilizables en estático.
 
-### 2.3 Arquitectura modular y evolución hasta v1.2.0
+### 2.3 Arquitectura modular y evolución hasta v1.2.1
 
 `mappings/providers.yml` es el manifiesto semilla predeterminado: declara la identidad, los hosts válidos, el idioma y la política de credencial de sus perfiles, además de sus estrategias. En v1.1.0 se incorporó el manifiesto activo único por `--providers-file` > `CDEXER_PROVIDERS_FILE` > semilla predeterminada, sin overlays ni fusiones; esta regla permanece en v1.2.0. H6.3 amplía los drivers genéricos con descubrimiento de query IDs, tarjetas repetidas de slugs simples, dos saltos de navegación, priorización de sitemaps curriculares, SSR/Next Flight y diagnósticos separados para CDN pasivo y WAF. `core/manifest.py` valida el contrato con Pydantic y `core/drivers.py` registra los drivers específicos y declarativos.
 
@@ -493,7 +493,7 @@ El hardening anti-SSRF fija al conectar la IP pública previamente validada: HTT
 
 La integración con n8n, Omeka S, CSV Import / Bulk Import y DexGrid sigue siendo opcional y externa al repositorio; no es requisito para instalar ni ejecutar el CLI.
 
-## 9. Cierre del release `cdexer v1.2.0`
+## 9. Cierre del release `cdexer v1.2.1`
 
 **[Alcance: este repositorio — Extractor CLI]**
 
@@ -501,7 +501,9 @@ H6.3-Final cierra la guardia anti-catálogo para JSON-LD anidado, fallback DOM e
 
 H6.4 mantiene `VERSION = "1.2.0"` y los presupuestos de `probe`; añade ranking de clusters de tarjetas del contenido principal frente a navegación, fusión de pistas verificadas de tarjeta con ficha y rescate restringido para detalle que devuelva muro de login. El muestreo reemplaza dinámicamente candidatas fallidas y el perfil compatible usa `html_catalog` con URLs de muestras válidas para validar el ciclo `probe` → `suggested_provider` → `StrategyRunner`. H6.4-OpenEdX-Fix acepta fichas de detalle `/courses/<id>/about`, conserva el bloqueo de páginas institucionales `/about` y `/es/about-us` y permite validar evidencia curricular desde rutas explícitas como `/training/modules/<slug>` sin hardcodear dominios. La comprobación de regresión utiliza únicamente fixtures y reproducciones in-memory; las mediciones del corpus externo se leen sin modificarlo ni abrir red.
 
-La suite offline contiene **597 tests**. Las pruebas de corpus y auditoría usan fixtures reducidos, dobles y transporte local simulado; no necesitan acceso a Internet ni copian el corpus externo al repositorio. Se preservan `schema_version = "1.0.0"`, `_cursodex_meta`, `_cursodex_batch_eof`, `urn:cursodex:sha256:<content_hash>`, `property_id: "auto"` y el espejo `schema:*` ↔ `dcterms:*`. Los cuatro conectores originales y `mappings/providers.yml` permanecen sin cambios.
+H6.7 implementa soporte universal de catálogos Moodle/Totara: separa las navegaciones de documento de hasta 80 subrecursos por página; espera como máximo 3,5 segundos por hidratación y solo si el DOM inicial tiene menos de tres enlaces candidatos y señales JS; incorpora URLs same-origin recogidas en XHR JSON; prueba `course/info.php?id=...` si `course/view.php?id=...` no ofrece acceso público; reconoce resúmenes públicos con un formulario de acceso lateral; limpia títulos de interfaz LMS, extrae pares etiqueta/valor adyacentes y prioriza el idioma del contenido cuando contradice el de la plantilla. No se añadieron nombres de dominio al runtime y se preservaron los conectores semilla, el manifiesto y `SCHEMA_VERSION = "1.0.0"`.
+
+La suite offline contiene **608 tests**. Las pruebas de corpus y auditoría usan fixtures reducidos, dobles y transporte local simulado; no necesitan acceso a Internet ni copian el corpus externo al repositorio. La evaluación empírica completa se ejecuta en modo de solo lectura sobre el corpus externo y las capturas LMS. Se preservan `schema_version = "1.0.0"`, `_cursodex_meta`, `_cursodex_batch_eof`, `urn:cursodex:sha256:<content_hash>`, `property_id: "auto"` y el espejo `schema:*` ↔ `dcterms:*`. Los cuatro conectores originales y `mappings/providers.yml` permanecen sin cambios.
 
 **[Alcance: despliegue externo — cursodex.com]**
 

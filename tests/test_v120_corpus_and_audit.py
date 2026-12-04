@@ -5,14 +5,18 @@ import re
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import Mock
 from urllib.parse import urlsplit
 
 import pytest
 
+from core import crawler as crawler_module
 from core import drivers, probe
 from core.crawler import Crawler
+from core.exceptions import NetworkError
 from core.extractor import (
     extract_course_candidates,
+    extract_json_catalog_urls,
     extract_page_language,
     extract_ssr_json_candidates,
 )
@@ -79,9 +83,16 @@ class _Response:
 
 
 class _Client:
-    def __init__(self, responses: dict[str, _Response], **kwargs: Any) -> None:
+    def __init__(
+        self,
+        responses: dict[str, _Response],
+        *,
+        requested_urls: list[str] | None = None,
+        **kwargs: Any,
+    ) -> None:
         del kwargs
         self.responses = responses
+        self.requested_urls = requested_urls
 
     def __enter__(self) -> _Client:
         return self
@@ -92,11 +103,20 @@ class _Client:
     def stream(self, method: str, url: str, **kwargs: Any) -> _Response:
         del kwargs
         assert method == "GET"
+        if self.requested_urls is not None:
+            self.requested_urls.append(url)
         return self.responses.get(url, _Response(status=404))
 
 
-def _client_factory(responses: dict[str, _Response]):
-    return lambda **kwargs: _Client(responses, **kwargs)
+def _client_factory(
+    responses: dict[str, _Response],
+    requested_urls: list[str] | None = None,
+):
+    return lambda **kwargs: _Client(
+        responses,
+        requested_urls=requested_urls,
+        **kwargs,
+    )
 
 
 def _resolver(host: str) -> list[str]:
@@ -1552,4 +1572,576 @@ def test_probe_four_valid_samples_have_a_minimum_quality_score() -> None:
     assert result["valid_samples"] == 4
     assert result["score"] >= 65
     assert result["compatible"] is True
+
+
+def test_probe_does_not_count_identical_dom_pages_as_distinct_samples() -> None:
+    root = "https://campus.example.test"
+    seed_url = f"{root}/course/index.php"
+    course_urls = [
+        f"{root}/course/info.php?id={index}"
+        for index in range(1, 5)
+    ]
+    seed_html = "<main>" + "".join(
+        f'<a href="{url}">Course {index}</a>'
+        for index, url in enumerate(course_urls)
+    ) + "</main>"
+    duplicate_page = (
+        "<html lang='en'><main><h1>Community Learning Foundations</h1>"
+        "<p>This course introduces practical learning through guided lessons, "
+        "structured activities, group reflection, and a final assessment "
+        "for participants.</p></main></html>"
+    )
+    responses = {
+        seed_url: _Response(body=seed_html.encode()),
+        f"{root}/robots.txt": _Response(status=404),
+        f"{root}/sitemap.xml": _Response(status=404),
+        **{
+            url: _Response(body=duplicate_page.encode())
+            for url in course_urls
+        },
+    }
+
+    result = probe.probe_site(
+        seed_url,
+        resolver=_resolver,
+        client_factory=_client_factory(responses),
+        sample_size=4,
+    )
+
+    assert result["attempted_samples"] == 4
+    assert result["valid_samples"] == 0
+    assert result["compatible"] is False
+
+
+def test_course_text_language_overrides_english_lms_interface() -> None:
+    html = """
+    <html lang="en"><head>
+      <meta property="og:title" content="Curso de alfabetización digital">
+      <meta property="og:description" content="Aprende los módulos del curso. Este curso ofrece lecciones para estudiantes que completan actividades y una evaluación para obtener certificado.">
+    </head><body><main><h1>Curso de alfabetización digital</h1></main></body></html>
+    """
+
+    assert extract_page_language(html, "https://campus.example.test/course/info.php?id=12") == "es"
+
+
+def test_generic_lms_heading_uses_real_title_and_adjacent_metadata() -> None:
+    html = """
+    <html lang="en"><head>
+      <title>Practical Project Planning | Learning Campus</title>
+      <meta name="description" content="A practical curriculum introduces planning methods, guided lessons, applied exercises, and a final assessment for learners.">
+    </head><body><div id="region-main">
+      <h1>Activity info</h1>
+      <h3>Duration</h3><div>3 weeks</div>
+      <h3>Level</h3><div>Intermediate</div>
+    </div></body></html>
+    """
+    parsed = CoursehoodGate.parse_page(
+        html,
+        "https://campus.example.test/course/info.php?id=12",
+        {"provider": "Learning Campus"},
+        {"url_include": [r"/course/info\.php\?id="]},
+        allow_dom_fallback=True,
+    )
+
+    assert parsed is not None
+    course, _ = parsed
+    assert course.name == "Practical Project Planning"
+    assert course.time_required == "P3W"
+    assert course.educational_level == "Intermedio"
+
+
+def test_public_enrol_summary_is_not_rejected_for_side_login_form() -> None:
+    html = """
+    <html lang="en"><body>
+      <div id="region-main">
+        <h1>Community Health Foundations</h1>
+        <p>This course introduces community health practice through structured lessons,
+        practical activities, guided reflection, and a final assessment for learners.</p>
+      </div>
+      <form><label>Sign in</label><input type="password"></form>
+    </body></html>
+    """
+    parsed = CoursehoodGate.parse_page(
+        html,
+        "https://campus.example.test/enrol/index.php?id=23",
+        {"provider": "Learning Campus"},
+        {"url_include": [r"/enrol/index\.php\?id="]},
+        allow_dom_fallback=True,
+    )
+
+    assert parsed is not None
+    assert parsed[0].name == "Community Health Foundations"
+
+
+def test_json_catalog_urls_keep_only_same_origin_course_links() -> None:
+    urls = extract_json_catalog_urls(
+        [
+            (
+                "https://catalog.example.test/ajax",
+                json.dumps(
+                    {
+                        "courses": [
+                            {
+                                "title": "Course",
+                                "course_url": "/course/view.php?id=4&session=synthetic",
+                            },
+                            {"title": "External", "url": "https://other.example/course"},
+                            {"title": "Root", "url": "/"},
+                        ]
+                    }
+                ),
+            )
+        ],
+        "https://catalog.example.test/course/index.php",
+    )
+
+    assert urls == ["https://catalog.example.test/course/view.php?id=4"]
+
+
+def test_moodle_info_fallback_round_trips_through_suggested_provider(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = "https://campus.example.test"
+    seed_url = f"{root}/course/index.php"
+    view_url = f"{root}/course/view.php?id=42"
+    second_view_url = f"{root}/course/view.php?id=43"
+    info_url = f"{root}/course/info.php?id=42"
+    second_info_url = f"{root}/course/info.php?id=43"
+    description = (
+        "A practical curriculum introduces planning methods, guided lessons, "
+        "applied exercises, and a final assessment for learners."
+    )
+    seed_html = (
+        f'<main><a href="{view_url}">Course details</a>'
+        f'<a href="{second_view_url}">Second course</a></main>'
+    )
+    login_html = '<html><form><input type="password"></form><p>Please log in.</p></html>'
+    info_html = f"""
+    <html lang="en"><head>
+      <title>Practical Planning | Learning Campus</title>
+    </head><body><div id="region-main">
+      <h1>Activity info</h1><p>{description}</p>
+      <h3>Duration</h3><div>3 weeks</div>
+    </div></body></html>
+    """
+    second_description = (
+        "Community planning teaches local organizers to identify shared needs, "
+        "build action plans, coordinate volunteers, and evaluate outcomes."
+    )
+    second_info_html = (
+        info_html.replace("Practical Planning", "Community Planning")
+        .replace(description, second_description)
+    )
+    requests: list[str] = []
+
+    responses = {
+        seed_url: _Response(body=seed_html.encode()),
+        f"{root}/robots.txt": _Response(status=404),
+        f"{root}/sitemap.xml": _Response(status=404),
+        view_url: _Response(body=login_html.encode()),
+        info_url: _Response(body=info_html.encode()),
+        second_info_url: _Response(body=second_info_html.encode()),
+    }
+
+    result = probe.probe_site(
+        seed_url,
+        resolver=_resolver,
+        client_factory=_client_factory(responses, requests),
+        sample_size=2,
+    )
+
+    assert result["compatible"] is True
+    assert result["valid_samples"] == 2
+    assert result["attempted_samples"] == 2
+    assert view_url in requests
+    assert second_view_url not in requests
+    assert second_info_url in requests
+    suggested = ProviderDefinition.model_validate(result["suggested_provider"])
+    assert suggested.strategies[0].driver == "html_catalog"
+    assert r"/course/info\.php\?id=" in suggested.strategies[0].params["url_include"]
+    assert suggested.strategies[0].params["course_info_fallback_hosts"] == [
+        "campus.example.test"
+    ]
+
+    class _OfflineCrawler:
+        def __init__(self, **kwargs: Any) -> None:
+            del kwargs
+
+        def __enter__(self) -> _OfflineCrawler:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            del args
+
+        def _validate_safe_url(self, *args: Any, **kwargs: Any) -> None:
+            del args, kwargs
+
+        def get(self, url: str, **kwargs: Any) -> str:
+            del kwargs
+            if url == seed_url:
+                return seed_html
+            if url == info_url:
+                return info_html
+            if url == second_info_url:
+                return second_info_html
+            if url in {view_url, second_view_url}:
+                raise AssertionError("Learned info.php route must skip view.php")
+            raise AssertionError("Unexpected offline URL")
+
+    monkeypatch.setattr(drivers, "Crawler", _OfflineCrawler)
+    suggested_params = dict(suggested.strategies[0].params)
+    suggested_params["seed_urls"] = [seed_url]
+    suggested = suggested.model_copy(
+        update={
+            "strategies": [
+                suggested.strategies[0].model_copy(update={"params": suggested_params})
+            ]
+        }
+    )
+    adapter = type(
+        "Adapter",
+        (),
+        {"url_error_count": 0, "enumeration_complete": False},
+    )()
+    courses = StrategyRunner({suggested.id: suggested}).run(
+        suggested.id,
+        adapter,
+        seed_url,
+    )
+
+    assert {course.canonical_url for course in courses} == {
+        info_url,
+        second_info_url,
+    }
+    assert {course.name for course in courses} == {
+        "Practical Planning",
+        "Community Planning",
+    }
+
+
+def test_probe_stops_discovery_when_global_deadline_expires(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seed_url = "https://catalog.example.test/catalog"
+    seed_html = (
+        '<main><a href="/training/one">One</a>'
+        '<a href="/training/two">Two</a></main>'
+    )
+    clock = [0.0]
+    requested_urls: list[str] = []
+
+    def fake_fetch(
+        _client: Any,
+        url: str,
+        **options: Any,
+    ) -> tuple[int, dict[str, str], bytes, str]:
+        requested_urls.append(url)
+        options["request_count"][0] += 1
+        clock[0] = 1.0
+        return 200, {}, seed_html.encode(), url
+
+    monkeypatch.setattr(probe.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(probe, "_fetch_bounded", fake_fetch)
+
+    result = probe.probe_site(
+        seed_url,
+        resolver=_resolver,
+        client_factory=_client_factory({}),
+        try_browser=True,
+        deadline_seconds=0.5,
+    )
+
+    assert requested_urls == [seed_url]
+    assert result["requests_used"] == 1
+    assert result["attempted_samples"] == 0
+    assert result["compatible"] is False
+
+
+def test_probe_visits_category_hubs_from_moodle_index_before_sampling() -> None:
+    root = "https://campus.example.test"
+    seed_url = f"{root}/course/index.php"
+    category_urls = [
+        f"{seed_url}?categoryid=2",
+        f"{seed_url}?categoryid=3",
+    ]
+    course_urls = [
+        f"{root}/course/view.php?id=42",
+        f"{root}/course/view.php?id=43",
+    ]
+    seed_html = "<main>" + "".join(
+        f'<a href="{url}">Category {index}</a>'
+        for index, url in enumerate(category_urls)
+    ) + "</main>"
+    nested_category_url = f"{seed_url}?categoryid=85"
+    category_pages = {
+        category_urls[0]: f'<main><a href="{nested_category_url}">Subcategory</a></main>',
+        category_urls[1]: "<main><p>No courses in this category.</p></main>",
+        nested_category_url: "<main>"
+        + "".join(
+            f'<article class="coursebox"><a href="{url}">Course {index}</a></article>'
+            for index, url in enumerate(course_urls)
+        )
+        + "</main>",
+    }
+    description = (
+        "A practical curriculum introduces guided lessons, applied exercises, "
+        "learning objectives, and an assessment for participants."
+    )
+    responses = {
+        seed_url: _Response(body=seed_html.encode()),
+        **{
+            url: _Response(body=html.encode())
+            for url, html in category_pages.items()
+        },
+        **{
+            url: _Response(
+                body=_jsonld_course_page(
+                    url,
+                    f"Practical Course {index}",
+                    f"{description} Module {index} covers a distinct topic.",
+                ).encode()
+            )
+            for index, url in enumerate(course_urls)
+        },
+        f"{root}/robots.txt": _Response(status=404),
+        f"{root}/sitemap.xml": _Response(status=404),
+    }
+    result = probe.probe_site(
+        seed_url,
+        resolver=_resolver,
+        client_factory=_client_factory(responses),
+        sample_size=2,
+    )
+
+    assert result["valid_samples"] == 2
+    assert result["compatible"] is True
+    assert all(url in {candidate["url"] for candidate in result["discovery_candidates"]}
+               for url in course_urls)
+
+
+def test_crawler_browser_subresources_do_not_consume_document_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    crawler = Crawler(render=True, max_requests=1, delay=0)
+    main_frame = object()
+    handler: dict[str, Any] = {}
+    page = SimpleNamespace(
+        main_frame=main_frame,
+        url="https://catalog.example.test/catalog",
+        content=Mock(return_value="<html><body>Static</body></html>"),
+        close=Mock(),
+        on=Mock(),
+    )
+    context = SimpleNamespace(new_page=Mock(return_value=page))
+
+    class _Request:
+        def __init__(self, resource_type: str, is_navigation: bool = False) -> None:
+            self.url = "https://catalog.example.test/catalog"
+            self.resource_type = resource_type
+            self.frame = main_frame
+            self.redirected_from = None
+            self._is_navigation = is_navigation
+
+        def is_navigation_request(self) -> bool:
+            return self._is_navigation
+
+    class _Route:
+        def __init__(self, request: _Request) -> None:
+            self.request = request
+            self.aborted = False
+            self.continued = False
+
+        def abort(self) -> None:
+            self.aborted = True
+
+        def continue_(self) -> None:
+            self.continued = True
+
+    routes: list[_Route] = []
+
+    def navigate(*args: Any, **kwargs: Any) -> SimpleNamespace:
+        del args, kwargs
+        requests = [_Request("document", True)] + [
+            _Request("script") for _ in range(81)
+        ]
+        for request in requests:
+            route = _Route(request)
+            routes.append(route)
+            handler["route"](route)
+        return SimpleNamespace(status=200, headers={})
+
+    page.goto = Mock(side_effect=navigate)
+    page.route = Mock(side_effect=lambda pattern, callback: handler.update(route=callback))
+
+    monkeypatch.setattr(
+        crawler,
+        "_browser_pins_for",
+        lambda url, hosts: {"catalog.example.test": ("93.184.216.34",)},
+    )
+    monkeypatch.setattr(crawler, "_validate_safe_url", lambda *args, **kwargs: None)
+
+    def ensure_context(host_pins: dict[str, tuple[str, ...]]) -> Any:
+        crawler._browser_host_pins = host_pins
+        return context
+
+    monkeypatch.setattr(crawler, "_ensure_browser_context", ensure_context)
+    with crawler.open_page("https://catalog.example.test/catalog"):
+        pass
+
+    assert crawler._browser_request_count == 1
+    assert sum(route.continued for route in routes) == 81
+    assert sum(route.aborted for route in routes) == 1
+    page.close.assert_called_once()
+
+
+def test_crawler_hydrates_dynamic_catalog_without_waiting_on_static_pages(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    crawler = Crawler(render=True, max_requests=1, delay=0)
+    state = {"hydrated": False}
+    initial_html = (
+        '<html><div id="region-main"></div><script src="/amd/src/require.js">'
+        "</script><script>M.cfg = {};</script><main>"
+        + "".join(
+            '<article class="course-card">'
+            f'<a href="/course/index.php?categoryid={index}">Category</a>'
+            "</article>"
+            for index in range(4)
+        )
+        + "</main></html>"
+    )
+    hydrated_html = (
+        '<html><main><a href="/course/view.php?id=1">One</a>'
+        '<a href="/course/view.php?id=2">Two</a>'
+        '<a href="/course/view.php?id=3">Three</a></main></html>'
+    )
+    page = Mock()
+    page.main_frame = object()
+    page.url = "https://catalog.example.test/course/index.php"
+    page.content.side_effect = lambda: hydrated_html if state["hydrated"] else initial_html
+    page.wait_for_timeout.side_effect = lambda _milliseconds: state.update(hydrated=True)
+    handlers: dict[str, Any] = {}
+
+    def navigate(*args: Any, **kwargs: Any) -> SimpleNamespace:
+        del args, kwargs
+        response = SimpleNamespace(
+            request=SimpleNamespace(resource_type="xhr"),
+            url="https://catalog.example.test/ajax/catalog",
+            headers={
+                "content-type": "application/json",
+                "content-length": "53",
+            },
+            body=lambda: b'{"courses":[{"url":"/course/view.php?id=4"}]}',
+        )
+        handlers["response"](response)
+        return SimpleNamespace(status=200, headers={})
+
+    page.goto.side_effect = navigate
+    page.route = Mock()
+    page.on.side_effect = lambda event, callback: handlers.update({event: callback})
+    page.close = Mock()
+    context = SimpleNamespace(new_page=Mock(return_value=page))
+
+    monkeypatch.setattr(
+        crawler,
+        "_browser_pins_for",
+        lambda url, hosts: {"catalog.example.test": ("93.184.216.34",)},
+    )
+    monkeypatch.setattr(crawler, "_validate_safe_url", lambda *args, **kwargs: None)
+
+    def ensure_context(host_pins: dict[str, tuple[str, ...]]) -> Any:
+        crawler._browser_host_pins = host_pins
+        return context
+
+    monkeypatch.setattr(crawler, "_ensure_browser_context", ensure_context)
+
+    html = crawler.get(
+        "https://catalog.example.test/course/index.php",
+        render=True,
+        allowed_hosts={"catalog.example.test"},
+    )
+
+    assert "/course/view.php?id=3" in html
+    page.wait_for_timeout.assert_called_once_with(200)
+    assert crawler.drain_browser_json_responses() == [
+        (
+            "https://catalog.example.test/ajax/catalog",
+            '{"courses":[{"url":"/course/view.php?id=4"}]}',
+        )
+    ]
+
+    static_crawler = Crawler(render=True, max_requests=1, delay=0)
+    static_page = Mock()
+    static_page.main_frame = object()
+    static_page.url = "https://catalog.example.test/catalog"
+    static_page.content.return_value = (
+        '<main><a href="/courses/one">One</a>'
+        '<a href="/courses/two">Two</a><a href="/courses/three">Three</a></main>'
+    )
+    static_page.goto.return_value = SimpleNamespace(status=200, headers={})
+    static_page.close = Mock()
+    static_context = SimpleNamespace(new_page=Mock(return_value=static_page))
+    monkeypatch.setattr(
+        static_crawler,
+        "_browser_pins_for",
+        lambda url, hosts: {"catalog.example.test": ("93.184.216.34",)},
+    )
+    monkeypatch.setattr(
+        static_crawler,
+        "_validate_safe_url",
+        lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        static_crawler,
+        "_ensure_browser_context",
+        lambda _pins: static_context,
+    )
+    static_crawler.get(
+        "https://catalog.example.test/catalog",
+        render=True,
+        allowed_hosts={"catalog.example.test"},
+    )
+    static_page.wait_for_timeout.assert_not_called()
+
+
+def test_crawler_caps_browser_navigation_to_absolute_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = [0.0]
+    crawler = Crawler(
+        render=True,
+        timeout=10,
+        max_request_duration=20,
+        max_requests=1,
+        delay=0,
+        deadline=1.5,
+    )
+    page = Mock()
+    page.main_frame = object()
+    page.url = "https://catalog.example.test/catalog"
+    page.close = Mock()
+    page.goto.side_effect = lambda *args, **kwargs: (
+        clock.__setitem__(0, 1.6),
+        SimpleNamespace(status=200, headers={}),
+    )[1]
+    context = SimpleNamespace(new_page=Mock(return_value=page))
+
+    monkeypatch.setattr(crawler_module.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(
+        crawler,
+        "_browser_pins_for",
+        lambda _url, _hosts: {"catalog.example.test": ("93.184.216.34",)},
+    )
+    monkeypatch.setattr(crawler, "_validate_safe_url", lambda *args, **kwargs: None)
+    monkeypatch.setattr(crawler, "_ensure_browser_context", lambda _pins: context)
+
+    with pytest.raises(NetworkError, match="time budget"):
+        with crawler.open_page(
+            "https://catalog.example.test/catalog",
+            allowed_hosts={"catalog.example.test"},
+        ):
+            pass
+
+    assert page.goto.call_args.kwargs["timeout"] == 1500
+    page.close.assert_called_once()
 

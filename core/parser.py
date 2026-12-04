@@ -61,7 +61,14 @@ _NON_COURSE_PATHS = {
     "terms",
 }
 _GENERIC_COURSE_TITLES = {
+    "about this course",
+    "activity info",
     "all courses",
+    "about us",
+    "contact",
+    "contact us",
+    "contact details",
+    "contactenos",
     "browse",
     "browse courses",
     "catalog",
@@ -71,10 +78,27 @@ _GENERIC_COURSE_TITLES = {
     "catalogue",
     "course",
     "course catalog",
+    "course info",
+    "course summary",
     "courses",
     "cursos",
+    "duration",
+    "length",
+    "learning objectives",
+    "methodology",
+    "structure",
+    "info",
+    "audience",
+    "level",
+    "nivel",
+    "duracion",
+    "duración",
+    "durée",
+    "duração",
     "learn",
     "learning catalog",
+    "dates",
+    "guides",
     "home",
     "homepage",
     "home page",
@@ -87,6 +111,34 @@ _GENERIC_COURSE_TITLES = {
     "accueil",
     "training",
     "training courses",
+    "recommended curriculum",
+    "enrolment options",
+    "enrollment options",
+    "opciones de matriculacion",
+    "detalles del curso",
+    "informacion de la actividad",
+    "informacion del curso",
+    "resumen del curso",
+    "detalhes da atividade",
+    "informacoes da atividade",
+    "informacoes do curso",
+    "resumo do curso",
+    "objetivos de aprendizaje",
+    "objetivos de aprendizagem",
+    "objetivu aprendizajen",
+    "durasaun",
+    "objetivos",
+    "metodologia",
+    "metodolojia",
+    "estrutura",
+    "siganos",
+    "follow us",
+    "audiência",
+    "audiensia",
+    "longueur",
+    "details du cours",
+    "informations sur le cours",
+    "resume du cours",
 }
 
 
@@ -111,6 +163,8 @@ def _is_generic_course_title(title: str | None) -> bool:
     if normalized in _GENERIC_COURSE_TITLES:
         return True
     return bool(
+        re.fullmatch(r"informaci\w*\s+(?:del|de)\s+curso", normalized)
+        or
         re.fullmatch(
             r"[^:]{1,100}:\s*(?:learning catalog|catalog|catalogue|course catalog|"
             r"catalog of courses|catalogo(?: de cursos)?)",
@@ -126,26 +180,67 @@ def _is_generic_course_title(title: str | None) -> bool:
             r"unlimited access to over \d+ free learning resources(?: on .+)?",
             normalized,
         )
+        or re.fullmatch(r"over \d+ free learning resources(?: .+)?", normalized)
     )
 
 
-def _course_title_from_page(soup: BeautifulSoup) -> str | None:
-    main = soup.find(["main", "article"])
-    heading = (
-        main.find(["h1", "h2"])
-        if main is not None
-        else None
-    ) or soup.find("h1")
-    raw_title = heading.get_text(" ", strip=True) if heading is not None else None
-    if not raw_title:
+def _course_title_from_page(soup: BeautifulSoup, url: str | None = None) -> str | None:
+    main = soup.find(["main", "article"]) or soup.find(id=re.compile("region-main", re.I))
+    headings = main.find_all(["h1", "h2"]) if isinstance(main, Tag) else []
+    headings.extend(soup.find_all(["h1", "h2"]))
+    detail_page = url is not None and _is_course_detail_path(url)
+    if headings and not detail_page:
+        first_title = clean_text_field(headings[0].get_text(" ", strip=True))
+        if first_title:
+            first_title = re.sub(r"^[^\w]+", "", first_title)
+        return (
+            first_title
+            if first_title and not _is_generic_course_title(first_title)
+            else None
+        )
+    if detail_page:
+        primary_heading = soup.find("h1")
+        primary_title = (
+            clean_text_field(primary_heading.get_text(" ", strip=True))
+            if primary_heading is not None
+            else None
+        )
+        if primary_title:
+            primary_title = re.sub(r"^[^\w]+", "", primary_title)
+        if primary_title and not _is_generic_course_title(primary_title):
+            return primary_title
+
         raw_title = (
             Parser._meta_content(soup, property_name="og:title")
             or Parser._meta_content(soup, property_name="twitter:title", name=True)
         )
-    title = clean_text_field(raw_title)
-    if title:
-        title = re.split(r"\s+(?:\||·|—)\s+", title, maxsplit=1)[0].strip()
-    return title
+        if not raw_title:
+            title_tag = soup.find("title")
+            raw_title = (
+                title_tag.get_text(" ", strip=True) if title_tag is not None else None
+            )
+        title = clean_text_field(raw_title)
+        if title:
+            pieces = re.split(r"\s+(?:\||·|—|–|-)\s+", title)
+            for piece in pieces:
+                candidate = piece.strip()
+                if ":" in candidate:
+                    before, after = (part.strip() for part in candidate.split(":", 1))
+                    if _is_generic_course_title(before) and not _is_generic_course_title(after):
+                        candidate = after
+                    elif _is_generic_course_title(after) and not _is_generic_course_title(before):
+                        candidate = before
+                if candidate and not _is_generic_course_title(candidate):
+                    return candidate
+
+    for heading in headings:
+        title = clean_text_field(heading.get_text(" ", strip=True))
+        if title:
+            title = re.sub(r"^[^\w]+", "", title)
+        if title and not _is_generic_course_title(title):
+            return title
+
+    return None
 
 
 def _same_resource(candidate_url: str | None, page_url: str) -> bool:
@@ -184,9 +279,17 @@ def _is_institutional_about_path(path: str) -> bool:
 
 
 def _is_course_detail_path(url: str) -> bool:
+    parsed_url = urllib.parse.urlsplit(url)
+    query = urllib.parse.parse_qs(parsed_url.query, keep_blank_values=True)
+    path = urllib.parse.unquote(parsed_url.path).casefold()
+    if (
+        re.search(r"/(?:course/view|course/info|enrol/index)\.php$", path)
+        and bool(query.get("id", [""])[0])
+    ):
+        return True
     segments = [
         urllib.parse.unquote(segment).casefold()
-        for segment in urllib.parse.urlsplit(url).path.strip("/").split("/")
+        for segment in parsed_url.path.strip("/").split("/")
         if segment
     ]
     for index, segment in enumerate(segments):
@@ -206,6 +309,19 @@ def _is_course_detail_path(url: str) -> bool:
         ):
             return True
     return False
+
+
+def course_info_fallback_url(url: str) -> str | None:
+    parsed = urllib.parse.urlsplit(url)
+    if not parsed.path.casefold().endswith("/course/view.php"):
+        return None
+    query = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
+    if not query.get("id", [""])[0]:
+        return None
+    path = parsed.path[: -len("view.php")] + "info.php"
+    return urllib.parse.urlunsplit(
+        (parsed.scheme, parsed.netloc, path, parsed.query, "")
+    )
 
 
 class Parser:
@@ -649,7 +765,7 @@ class Parser:
             return None
 
         soup = Parser.parse_html(html)
-        title = _course_title_from_page(soup)
+        title = _course_title_from_page(soup, url)
         if not title or _is_generic_course_title(title):
             return None
 
@@ -657,7 +773,12 @@ class Parser:
             Parser._meta_content(soup, property_name="og:description"),
             Parser._meta_content(soup, property_name="description", name=True),
         ]
-        main_content = soup.find(["main", "article"]) or soup.body or soup
+        main_content = (
+            soup.find(["main", "article"])
+            or soup.find(id=re.compile("region-main", re.I))
+            or soup.body
+            or soup
+        )
         description_candidates.extend(
             paragraph.get_text(" ", strip=True)
             for paragraph in main_content.find_all("p")
@@ -981,12 +1102,10 @@ class CoursehoodGate:
         return enriched
 
     @classmethod
-    def _is_login_wall(cls, html: str) -> bool:
+    def _is_login_wall(cls, html: str, url: str | None = None) -> bool:
         soup = BeautifulSoup(html, "html.parser")
-        if soup.find("input", attrs={"type": re.compile(r"password", re.I)}):
-            return True
         text = _normalized_page_text(soup.get_text(" ", strip=True))
-        return bool(
+        has_login_copy = bool(
             re.search(
                 r"\b(?:login required|please log in|sign in to continue|"
                 r"sign in to access|log in to access|inicia sesion para continuar|"
@@ -994,6 +1113,47 @@ class CoursehoodGate:
                 text,
             )
         )
+        has_password = soup.find("input", attrs={"type": re.compile(r"password", re.I)})
+        if not has_password and not has_login_copy:
+            return False
+        main = (
+            soup.find(["main", "article"])
+            or soup.find(id=re.compile("region-main", re.I))
+        )
+        title = _course_title_from_page(soup, url)
+        paragraphs = (
+            [
+                clean_text_field(paragraph.get_text(" ", strip=True))
+                for paragraph in main.find_all("p")
+                if not paragraph.find_parent("form")
+            ]
+            if isinstance(main, Tag)
+            else []
+        )
+        summaries = (
+            [
+                clean_text_field(element.get_text(" ", strip=True))
+                for element in main.select(".summary, [class*='description']")
+                if not element.find_parent("form")
+            ]
+            if isinstance(main, Tag)
+            else []
+        )
+        description = (
+            Parser._meta_content(soup, property_name="og:description")
+            or Parser._meta_content(soup, property_name="description", name=True)
+            or " ".join(value for value in [*paragraphs, *summaries] if value)
+        )
+        if (
+            url is not None
+            and _is_course_detail_path(url)
+            and title
+            and not _is_generic_course_title(title)
+            and description
+            and len(description) >= 60
+        ):
+            return False
+        return True
 
     @classmethod
     def _course_from_card_hint(
@@ -1010,7 +1170,7 @@ class CoursehoodGate:
             or len(hint["summary"]) < 80
             or _is_generic_course_title(hint["title"])
             or is_placeholder_course_title(hint["title"])
-            or not cls._is_login_wall(html)
+            or not cls._is_login_wall(html, url)
         ):
             return None
         if not _same_resource(hint["url"], url) or cls._is_catalog_page(html, url):
@@ -1196,11 +1356,11 @@ class CoursehoodGate:
             return None
         if Parser._blocked_fallback_path(url):
             return None
-        if cls._is_login_wall(html):
+        if cls._is_login_wall(html, url):
             return None
 
         soup = BeautifulSoup(html, "html.parser")
-        title = _course_title_from_page(soup)
+        title = _course_title_from_page(soup, url)
         if (
             title is None
             or is_placeholder_course_title(title)
