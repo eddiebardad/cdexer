@@ -2145,3 +2145,143 @@ def test_crawler_caps_browser_navigation_to_absolute_deadline(
     assert page.goto.call_args.kwargs["timeout"] == 1500
     page.close.assert_called_once()
 
+
+@pytest.mark.parametrize(
+    ("driver_name", "limit"),
+    [
+        ("sitemap_html", 0),
+        ("sitemap_html", 3),
+        ("jsonld_itemlist", 0),
+        ("jsonld_itemlist", 3),
+    ],
+)
+def test_generic_drivers_mark_clean_exact_page_cap_complete(
+    monkeypatch: pytest.MonkeyPatch,
+    driver_name: str,
+    limit: int,
+) -> None:
+    seed_url = "https://catalog.example.test/catalog"
+    sitemap_url = "https://catalog.example.test/sitemap.xml"
+    course_urls = [
+        f"https://catalog.example.test/courses/{index}"
+        for index in (1, 2)
+    ]
+    description = (
+        "A practical curriculum with structured lessons, guided exercises, "
+        "and resources for independent learners."
+    )
+    course_pages = {
+        url: (
+            '<script type="application/ld+json">'
+            + json.dumps(
+                {
+                    "@context": "https://schema.org",
+                    "@type": "Course",
+                    "name": f"Course {index}",
+                    "description": description,
+                    "url": url,
+                    "inLanguage": "en",
+                }
+            )
+            + "</script>"
+        )
+        for index, url in enumerate(course_urls, start=1)
+    }
+    itemlist = {
+        "@context": "https://schema.org",
+        "@type": "ItemList",
+        "itemListElement": [
+            {
+                "@type": "ListItem",
+                "item": {
+                    "@type": "Course",
+                    "name": f"Course {index}",
+                    "description": description,
+                    "url": url,
+                    "inLanguage": "en",
+                },
+            }
+            for index, url in enumerate(course_urls, start=1)
+        ],
+    }
+    seed_html = (
+        '<script type="application/ld+json">'
+        + json.dumps(itemlist)
+        + "</script>"
+    )
+    sitemap_xml = (
+        "<urlset>"
+        + "".join(f"<url><loc>{url}</loc></url>" for url in course_urls)
+        + "</urlset>"
+    ).encode()
+
+    class MemoryCrawler:
+        def __init__(self, **kwargs: Any) -> None:
+            del kwargs
+
+        def __enter__(self) -> MemoryCrawler:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            del args
+
+        def _validate_safe_url(
+            self,
+            url: str,
+            *args: Any,
+            **kwargs: Any,
+        ) -> None:
+            del args, kwargs
+            assert urlsplit(url).hostname == "catalog.example.test"
+
+        def get(self, url: str, **kwargs: Any) -> str:
+            del kwargs
+            if url == seed_url:
+                return seed_html
+            return course_pages[url]
+
+        def get_bytes(self, url: str, **kwargs: Any) -> bytes:
+            del kwargs
+            assert url == sitemap_url
+            return sitemap_xml
+
+    monkeypatch.setattr(drivers, "Crawler", MemoryCrawler)
+    params: dict[str, Any] = {
+        "url_include": [r"/courses/"],
+        "max_pages": 2,
+    }
+    if driver_name == "sitemap_html":
+        params["sitemap_urls"] = [sitemap_url]
+    else:
+        params["seed_urls"] = [seed_url]
+    provider = ProviderDefinition.model_validate(
+        {
+            "id": "test_catalog",
+            "name": "Test Catalog",
+            "base_url": seed_url,
+            "allowed_hosts": ["catalog.example.test"],
+            "default_language": "en",
+            "recommended_limit": 0,
+            "requires_browser": False,
+            "datacenter_waf_sensitive": False,
+            "strategies": [{"driver": driver_name, "params": params}],
+        }
+    )
+    adapter = SimpleNamespace(url_error_count=0, enumeration_complete=False)
+
+    courses = list(
+        drivers.run_driver(
+            driver_name,
+            adapter,
+            seed_url,
+            provider,
+            params,
+            limit=limit,
+            enable_modules=False,
+        )
+    )
+
+    assert len(courses) == 2
+    assert adapter.url_error_count == 0
+    assert adapter.enumeration_complete is True
+

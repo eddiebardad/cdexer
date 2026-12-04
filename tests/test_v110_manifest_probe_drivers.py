@@ -305,7 +305,7 @@ def test_declarative_drivers_extract_offline(
     assert courses
     assert all(course.provider == provider.name for course in courses)
     if driver_name == "html_catalog":
-        assert adapter.enumeration_complete is False
+        assert adapter.enumeration_complete is True
 
 
 class _FakeResponse:

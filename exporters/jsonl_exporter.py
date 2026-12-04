@@ -32,8 +32,12 @@ def _read_stream(path: Path) -> Any:
     return path.open("rb")
 
 
-def verify_jsonl_batch(path: Path) -> dict[str, Any]:
-    """Validate a complete JSONL batch and return its footer."""
+def verify_jsonl_batch(
+    path: Path,
+    *,
+    allow_incomplete: bool = False,
+) -> dict[str, Any]:
+    """Validate JSONL integrity and optionally accept an intentional partial batch."""
     digest = hashlib.sha256()
     footer: dict[str, Any] | None = None
     records = 0
@@ -72,7 +76,7 @@ def verify_jsonl_batch(path: Path) -> dict[str, Any]:
         raise ValueError("JSONL footer record_count does not match the batch")
     if footer.get("sha256") != digest.hexdigest():
         raise ValueError("JSONL footer sha256 does not match the batch")
-    if footer.get("enumeration_complete") is not True:
+    if footer.get("enumeration_complete") is not True and not allow_incomplete:
         raise ValueError("JSONL batch enumeration is incomplete")
     if "full_catalog" in footer:
         if not isinstance(footer["full_catalog"], bool):
@@ -156,7 +160,7 @@ class JSONLExporter(BaseExporter):
                 os.fsync(raw.fileno())
             if self._suppress_publish(part):
                 return
-            verify_jsonl_batch(part)
+            verify_jsonl_batch(part, allow_incomplete=self.allow_incomplete)
             os.replace(part, output)
         except BaseException:
             _cleanup_part(part)
@@ -224,7 +228,7 @@ class JSONLExporter(BaseExporter):
         self.record_count = count
         if self._suppress_publish(part):
             return
-        verify_jsonl_batch(part)
+        verify_jsonl_batch(part, allow_incomplete=self.allow_incomplete)
         os.replace(part, output)
         self.resume_path.unlink(missing_ok=True)
         logger.info("Resumed JSONL batch published to %s", output)
@@ -264,17 +268,7 @@ class JSONLExporter(BaseExporter):
             if status_source is not None
             else self.url_error_count
         )
-        enumeration_complete = (
-            bool(
-                getattr(
-                    status_source,
-                    "enumeration_complete",
-                    self.enumeration_complete,
-                )
-            )
-            if status_source is not None
-            else self.enumeration_complete
-        )
+        enumeration_complete = self._enumeration_complete()
         footer = {
             _FOOTER_KEY: True,
             "schema_version": SCHEMA_VERSION,
@@ -300,12 +294,14 @@ class JSONLExporter(BaseExporter):
                 "enumeration_complete",
                 self.enumeration_complete,
             )
-        )
+        ) and self.enumeration_complete
 
     def _suppress_publish(self, part: Path) -> bool:
         if not self.publish_guard:
             return False
-        if self.record_count == 0 or not self._enumeration_complete():
+        if self.record_count == 0 or (
+            not self._enumeration_complete() and not self.allow_incomplete
+        ):
             part.unlink(missing_ok=True)
             return True
         return False

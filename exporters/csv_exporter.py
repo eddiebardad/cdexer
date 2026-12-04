@@ -120,7 +120,8 @@ class CSVExporter(BaseExporter):
         else:
             with atomic_output_path(
                 destination,
-                lambda: self.record_count > 0 and self.enumeration_is_complete(),
+                lambda: self.record_count > 0
+                and (self.enumeration_is_complete() or self.allow_incomplete),
             ) as part:
                 with part.open(mode="w", newline="", encoding="utf-8") as stream:
                     writer = csv.DictWriter(

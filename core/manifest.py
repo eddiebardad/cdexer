@@ -77,7 +77,7 @@ class _HtmlCatalogParams(_SafePatternParams):
     course_info_fallback_hosts: list[str] = Field(default_factory=list, max_length=50)
     next_page_selector: str | None = None
     max_pages: int = Field(default=20, ge=1, le=50)
-    complete_when_exhausted: bool = False
+    complete_when_exhausted: bool = True
     selectors: dict[str, str] = Field(default_factory=dict)
     allow_dom_fallback: bool = True
 

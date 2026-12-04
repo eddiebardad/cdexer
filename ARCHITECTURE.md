@@ -1,6 +1,6 @@
 # ARCHITECTURE.md — cdexer
 
-> **Versión:** 1.2.1 · **cdexer: catálogos dinámicos Moodle/Totara con detección genérica**
+> **Versión:** 1.2.2 · **cdexer: catálogos dinámicos Moodle/Totara con detección genérica**
 > Documento de referencia técnica para el CLI autónomo de este repositorio.
 > Cualquier cambio arquitectónico debe reflejarse aquí antes de implementarse.
 
@@ -108,7 +108,7 @@ cdexer/
 └── legacy/                  # Scripts obsoletos (en .gitignore — no se publican en Git)
 ```
 
-`core/extractor.py` extrae JSON-LD, Microdata, OpenGraph, JSON SSR y enlaces same-origin hallados en respuestas JSON XHR; `core/parser.py` aporta el fallback DOM y `CoursehoodGate` evita aceptar páginas sin señales suficientes de curso. Las rutas Moodle `course/info.php?id=...` y `enrol/index.php?id=...` se reconocen como fichas públicas; `course/view.php?id=...` puede usar `info.php` cuando el detalle exige autenticación. Si `probe` confirma ese patrón, limita el atajo `view.php` → `info.php` al host observado y lo conserva en el perfil `html_catalog` sugerido. Las fases HTTPX y Playwright comparten el deadline absoluto del sondeo; la exploración estática visita como máximo tres hubs. La espera de hidratación solo se activa ante señales dinámicas y menos de tres enlaces de ficha. Las rutas Open edX `/courses/<id>/about` no se tratan como rutas institucionales `/about`; las páginas institucionales localizadas como `/es/about-us` siguen excluidas. La suite contiene actualmente **608 tests offline** distribuidos en los módulos de prueba listados arriba.
+`core/extractor.py` extrae JSON-LD, Microdata, OpenGraph, JSON SSR y enlaces same-origin hallados en respuestas JSON XHR; `core/parser.py` aporta el fallback DOM y `CoursehoodGate` evita aceptar páginas sin señales suficientes de curso. Las rutas Moodle `course/info.php?id=...` y `enrol/index.php?id=...` se reconocen como fichas públicas; `course/view.php?id=...` puede usar `info.php` cuando el detalle exige autenticación. Si `probe` confirma ese patrón, limita el atajo `view.php` → `info.php` al host observado y lo conserva en el perfil `html_catalog` sugerido. Las fases HTTPX y Playwright comparten el deadline absoluto del sondeo; la exploración estática visita como máximo tres hubs. La espera de hidratación solo se activa ante señales dinámicas y menos de tres enlaces de ficha. Las rutas Open edX `/courses/<id>/about` no se tratan como rutas institucionales `/about`; las páginas institucionales localizadas como `/es/about-us` siguen excluidas. H6.8 publica lotes no vacíos cuando el recorrido se detiene al alcanzar un límite efectivo y declara `enumeration_complete: false`; si se agota antes, la enumeración sigue siendo completa. Sin límite, los errores o el truncamiento impiden publicar. La suite contiene actualmente **616 tests offline** distribuidos en los módulos de prueba listados arriba.
 
 ---
 
@@ -382,7 +382,7 @@ FOLLOW_REDIRECTS = True
 
 ---
 
-## 8. Proveedores y manifiesto (v1.2.1)
+## 8. Proveedores y manifiesto (v1.2.2)
 
 La tabla muestra los cuatro perfiles que vienen en el manifiesto semilla; no fija el catálogo de otras ejecuciones. La selección de un manifiesto externo reemplaza por completo esa semilla.
 
@@ -415,7 +415,7 @@ Los cuatro perfiles de la semilla declaran `default_access_type: Gratis con cert
 
 `is_placeholder_course_title()` descarta títulos internos exactos como `Dummy`, `Capacitate Assets` y placeholders de staging. Los adaptadores aplican el filtro antes de contar `--limit`, y `BatchQualityGate` lo conserva como red de seguridad. Las expresiones no coinciden con nombres legítimos como `Unit Testing en Python` o `Gestión de Digital Assets`. Aprende.org limpia solo saludos al inicio y frases promocionales al cierre de la descripción; si solo queda la muletilla, conserva `description=None`.
 
-El comando principal es `cdexer`; `cursodex` se conserva como alias de compatibilidad. Ambos aceptan `--version` y `-V`, que emiten `cdexer 1.2.1` en `stdout`, terminan con código `0` y no generan `run_summary`.
+El comando principal es `cdexer`; `cursodex` se conserva como alias de compatibilidad. Ambos aceptan `--version` y `-V`, que emiten `cdexer 1.2.2` en `stdout`, terminan con código `0` y no generan `run_summary`.
 
 El crawler acepta solo HTTPS, rechaza credenciales, destinos locales o direcciones IP no públicas, valida cada salto de redirección y limita respuestas a 64 MiB y 240 segundos por solicitud. Tras validar DNS, el transporte HTTPX conecta a una IP pública fijada y conserva el hostname solicitado para SNI y validación del certificado TLS. Playwright configura reglas de resolución DNS a IPs validadas, desactiva el proxy del sistema y bloquea solicitudes a hosts no fijados; las navegaciones de documento se presupuestan por separado de hasta 80 subrecursos por página. La espera de hidratación está limitada a 3,5 segundos y solo ocurre en páginas con señales dinámicas y menos de tres enlaces de detalle. El probe aplica el mismo principio de pinning por solicitud y redirección. Estas medidas cierran la brecha entre validar una respuesta DNS y conectarse a una resolución posterior.
 
@@ -441,9 +441,9 @@ En `0.9.4`, el matching de categorías usa un índice tokenizado y patrones de f
 
 ### 8.2 Streaming JSONL y recuperación
 
-`-f jsonl` escribe cada curso como JSON compacto en una línea UTF-8 terminada en LF. `.jsonl.gz` usa gzip y `.jsonld.gz` comprime JSON-LD; los lotes JSONL finalizan con un único `_cursodex_batch_eof` que incluye versión de esquema, proveedor, UUID de corrida, cantidad, errores de URL, SHA-256 de las líneas de cursos, `enumeration_complete` y `full_catalog`. El último es opcional al leer lotes históricos y solo es verdadero para una enumeración completa sin filtros. `verify_jsonl_batch()` valida el contenido en streaming y rechaza lotes incompletos o alterados. Las salidas a archivo se validan en `<output>.part` y se publican atómicamente; el CLI no sustituye un destino previo por un lote vacío o de enumeración incompleta.
+`-f jsonl` escribe cada curso como JSON compacto en una línea UTF-8 terminada en LF. `.jsonl.gz` usa gzip y `.jsonld.gz` comprime JSON-LD; los lotes JSONL finalizan con un único `_cursodex_batch_eof` que incluye versión de esquema, proveedor, UUID de corrida, cantidad, errores de URL, SHA-256 de las líneas de cursos, `enumeration_complete` y `full_catalog`. El último es opcional al leer lotes históricos y solo es verdadero para una enumeración completa sin filtros. `verify_jsonl_batch()` valida integridad y rechaza lotes incompletos por defecto; el publicador puede validar un lote intencionalmente parcial cuando `--limit > 0`, conservando `enumeration_complete: false` y `full_catalog: false`. Las salidas a archivo se publican atómicamente y el CLI nunca sustituye un destino por un lote vacío.
 
-Para JSONL, los drivers y `StrategyRunner.run_streaming()` procesan cursos iterativamente, validan el lote con memoria acotada y aíslan el staging de cada estrategia; un intento fallido no se mezcla con la siguiente estrategia. El curso ya validado se reconstruye desde el staging sin volver a ejecutar el clasificador. `--limit 0` representa el catálogo completo. `--resume` conserva registros completos en `<output>.resume.jsonl`, recorta una última línea incompleta y salta URLs ya procesadas; el control de calidad usa el lote acumulado y cada archivo se lee/trunca una sola vez. `--since` omite entradas de sitemap cuyo `<lastmod>` válido sea anterior a la fecha solicitada, mientras entradas sin fecha válida se incluyen conservadoramente. `--cache-dir` permite reutilizar los detalles de Aprende.org.
+Para JSONL, los drivers y `StrategyRunner.run_streaming()` procesan cursos iterativamente, validan el lote con memoria acotada y aíslan el staging de cada estrategia; un intento fallido no se mezcla con la siguiente estrategia. El curso ya validado se reconstruye desde el staging sin volver a ejecutar el clasificador. `--limit 0` representa el catálogo completo; un límite positivo publica hasta ese número de cursos y etiqueta el lote como parcial cuando efectivamente detiene el recorrido. Si el catálogo se agota antes del límite, `enumeration_complete` puede ser true y `full_catalog` sigue siendo false. Sin límite, `html_catalog`, `sitemap_html` y `jsonld_itemlist` marcan la enumeración completa solo cuando agotan limpiamente las páginas/URLs descubiertas, no hay errores de URL y no se supera el tope de descubrimiento. `--resume` conserva registros completos en `<output>.resume.jsonl`, recorta una última línea incompleta y salta URLs ya procesadas; el control de calidad usa el lote acumulado y cada archivo se lee/trunca una sola vez. `--since` omite entradas de sitemap cuyo `<lastmod>` válido sea anterior a la fecha solicitada, mientras entradas sin fecha válida se incluyen conservadoramente. `--cache-dir` permite reutilizar los detalles de Aprende.org.
 
 ### 8.3 Streaming e integridad de archivos
 

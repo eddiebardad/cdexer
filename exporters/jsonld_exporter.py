@@ -161,7 +161,8 @@ class JSONLDExporter(BaseExporter):
         else:
             with atomic_output_path(
                 destination,
-                lambda: self.record_count > 0 and self.enumeration_is_complete(),
+                lambda: self.record_count > 0
+                and (self.enumeration_is_complete() or self.allow_incomplete),
             ) as part:
                 if part.name.casefold().endswith(".gz"):
                     with gzip.open(part, mode="wt", encoding="utf-8", newline="\n") as stream:

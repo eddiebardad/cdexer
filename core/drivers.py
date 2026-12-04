@@ -800,14 +800,14 @@ def _sitemap_locations(
                 if entry.tag.rsplit("}", 1)[-1].casefold() == "loc" and entry.text
             ]
             for location in _prioritize_sitemap_locations(locations):
-                if len(discovered) >= max_pages:
+                if len(discovered) > max_pages:
                     truncated = True
                     return
                 if location.casefold().split("?", 1)[0].endswith((".xml", ".xml.gz")):
                     visit(location, depth + 1)
             return
         for entry in root.iter():
-            if len(discovered) >= max_pages:
+            if len(discovered) > max_pages:
                 truncated = True
                 return
             if entry.tag.rsplit("}", 1)[-1].casefold() != "loc" or not entry.text:
@@ -821,11 +821,11 @@ def _sitemap_locations(
             ):
                 seen_courses.add(location)
                 discovered.append(location)
-        if len(discovered) >= max_pages:
+        if len(discovered) > max_pages:
             truncated = True
 
     for sitemap_url in sitemap_urls:
-        if len(discovered) >= max_pages:
+        if len(discovered) > max_pages:
             truncated = True
             break
         visit(sitemap_url, 0)
@@ -909,7 +909,7 @@ def _sitemap_html(
         finally:
             adapter.url_error_count = state["url_error_count"]
             adapter.enumeration_complete = bool(
-                state["complete"] and limit == 0 and state["url_error_count"] == 0
+                state["complete"] and state["url_error_count"] == 0
             )
 
     return iter_courses()
@@ -1007,7 +1007,6 @@ def _jsonld_itemlist(
             adapter.enumeration_complete = bool(
                 enumeration_verified
                 and state["complete"]
-                and limit == 0
                 and state["url_error_count"] == 0
             )
 
@@ -1231,10 +1230,9 @@ def _html_catalog(
         finally:
             adapter.url_error_count = state["url_error_count"]
             adapter.enumeration_complete = bool(
-                params.get("complete_when_exhausted", False)
+                params.get("complete_when_exhausted", True)
                 and state["complete"]
                 and not reached_page_cap
-                and limit == 0
                 and state["url_error_count"] == 0
             )
 

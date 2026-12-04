@@ -21,9 +21,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from typer.testing import CliRunner
 
+import core.drivers as drivers
 from cli import app
+from core.exceptions import NetworkError
+from core.manifest import clear_provider_manifest_cache
 from exporters.csv_exporter import CSVExporter
 from exporters.jsonl_exporter import (
     JSONLExporter,
@@ -483,6 +487,189 @@ def test_cli_streams_jsonl_to_file_with_verified_footer(tmp_path: Path) -> None:
     assert not Path(f"{destination}.part").exists()
 
 
+def _catalog_manifest(path: Path, seed_url: str) -> None:
+    path.write_text(
+        yaml.safe_dump(
+            {
+                "providers": [
+                    {
+                        "id": "test_catalog",
+                        "name": "Test Catalog",
+                        "base_url": seed_url,
+                        "allowed_hosts": ["catalog.example.test"],
+                        "default_language": "en",
+                        "recommended_limit": 0,
+                        "requires_browser": False,
+                        "datacenter_waf_sensitive": False,
+                        "strategies": [
+                            {
+                                "driver": "html_catalog",
+                                "params": {
+                                    "seed_urls": [seed_url],
+                                    "url_include": [r"/courses/"],
+                                    "max_pages": 10,
+                                },
+                            }
+                        ],
+                    }
+                ]
+            },
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+    clear_provider_manifest_cache()
+
+
+def _catalog_course_html(url: str, title: str) -> str:
+    course = {
+        "@context": "https://schema.org",
+        "@type": "Course",
+        "name": title,
+        "description": (
+            "A complete course with structured lessons, practical activities, "
+            "and a curriculum for independent learners."
+        ),
+        "url": url,
+        "inLanguage": "en",
+    }
+    return (
+        '<script type="application/ld+json">'
+        + json.dumps(course)
+        + "</script>"
+    )
+
+
+class _MemoryCatalogCrawler:
+    pages: dict[str, str] = {}
+    fail_seed = False
+
+    def __init__(self, **kwargs: Any) -> None:
+        del kwargs
+
+    def __enter__(self) -> "_MemoryCatalogCrawler":
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        del args
+
+    def _validate_safe_url(self, url: str, *args: Any, **kwargs: Any) -> None:
+        del args, kwargs
+        assert url.startswith("https://catalog.example.test/")
+
+    def get(self, url: str, **kwargs: Any) -> str:
+        del kwargs
+        if self.fail_seed and url.endswith("/catalog"):
+            raise NetworkError("simulated catalog failure")
+        return self.pages[url]
+
+
+def _run_declarative_catalog_cli(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    limit: int | None,
+    fail_seed: bool = False,
+) -> tuple[Any, Path]:
+    seed_url = "https://catalog.example.test/catalog"
+    course_urls = [
+        f"https://catalog.example.test/courses/{index}"
+        for index in range(1, 8)
+    ]
+    _MemoryCatalogCrawler.pages = {
+        seed_url: "".join(
+            f'<a href="/courses/{index}">Course {index}</a>'
+            for index in range(1, len(course_urls) + 1)
+        ),
+        **{
+            url: _catalog_course_html(url, f"Catalog Course {index}")
+            for index, url in enumerate(course_urls, start=1)
+        },
+    }
+    _MemoryCatalogCrawler.fail_seed = fail_seed
+    monkeypatch.setattr(drivers, "Crawler", _MemoryCatalogCrawler)
+
+    manifest_path = tmp_path / "providers.yml"
+    _catalog_manifest(manifest_path, seed_url)
+    destination = tmp_path / "catalog.jsonl"
+    args = [
+        "run",
+        "--provider",
+        "test_catalog",
+        "--providers-file",
+        str(manifest_path),
+        "--output",
+        str(destination),
+        "--format",
+        "jsonl",
+    ]
+    if limit is not None:
+        args.extend(["--limit", str(limit)])
+    result = runner.invoke(app, args)
+    return result, destination
+
+
+def test_cli_publishes_intentionally_limited_jsonl_with_incomplete_footer(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result, destination = _run_declarative_catalog_cli(
+        tmp_path,
+        monkeypatch,
+        limit=5,
+    )
+
+    assert result.exit_code == 0, result.stderr
+    assert destination.exists()
+    lines = destination.read_text(encoding="utf-8").splitlines()
+    records = [json.loads(line) for line in lines]
+    assert len(records) == 6
+    footer = records[-1]
+    assert footer["_cursodex_batch_eof"] is True
+    assert footer["record_count"] == 5
+    assert footer["enumeration_complete"] is False
+    assert verify_jsonl_batch(destination, allow_incomplete=True) == footer
+
+
+@pytest.mark.parametrize(
+    ("limit", "full_catalog"),
+    [(None, True), (9, False)],
+)
+def test_cli_publishes_complete_html_catalog_before_limit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    limit: int | None,
+    full_catalog: bool,
+) -> None:
+    result, destination = _run_declarative_catalog_cli(
+        tmp_path,
+        monkeypatch,
+        limit=limit,
+    )
+
+    assert result.exit_code == 0, result.stderr
+    footer = verify_jsonl_batch(destination)
+    assert footer["record_count"] == 7
+    assert footer["enumeration_complete"] is True
+    assert footer["full_catalog"] is full_catalog
+
+
+def test_cli_does_not_publish_failed_unlimited_catalog_as_complete(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result, destination = _run_declarative_catalog_cli(
+        tmp_path,
+        monkeypatch,
+        limit=None,
+        fail_seed=True,
+    )
+
+    assert result.exit_code == 1
+    assert not destination.exists()
+    assert not Path(f"{destination}.part").exists()
+
+
 def test_cli_exit_code_2_when_zero_courses():
     """Código 2 cuando no hay cursos extraídos, con [] en stdout si --output -."""
     result = runner.invoke(
@@ -719,7 +906,7 @@ def test_cli_subprocess_version_is_clean(version_flag: str) -> None:
         encoding="utf-8",
     )
     assert res.returncode == 0
-    assert res.stdout == "cdexer 1.2.1\n"
+    assert res.stdout == "cdexer 1.2.2\n"
     assert res.stderr == ""
     assert "run_summary" not in res.stderr
 
@@ -769,7 +956,7 @@ def test_installed_console_script_help_commands_and_no_arguments() -> None:
     assert top_level_help.stderr == ""
     for version in versions:
         assert version.returncode == 0
-        assert version.stdout == "cdexer 1.2.1\n"
+        assert version.stdout == "cdexer 1.2.2\n"
         assert version.stderr == ""
     assert run_help.returncode == 0
     assert "run" in run_help.stdout

@@ -1,7 +1,7 @@
 """
 cli.py
 ==============================================================================
-Punto de entrada de línea de comandos para cdexer (v1.2.0).
+Punto de entrada de línea de comandos para cdexer (v1.2.2).
 
 Cumple estrictamente el contrato Unix:
 1. stdout: reservado para datos estructurados limpios (--output -).
@@ -19,7 +19,7 @@ import re
 import sys
 import tempfile
 import time
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from itertools import islice
 from pathlib import Path
 from typing import Annotated, Any
@@ -109,6 +109,17 @@ class _ProviderCourseList(list[Course]):
     def __init__(self) -> None:
         super().__init__()
         self.enumeration_complete = True
+
+
+def _track_intentional_limit(
+    courses: Iterable[Course],
+    limit: int,
+    exporter: BaseExporter,
+) -> Iterator[Course]:
+    for emitted, course in enumerate(courses, start=1):
+        if limit > 0 and emitted >= limit:
+            exporter.allow_incomplete = True
+        yield course
 
 
 def _scrape_all_providers(
@@ -488,7 +499,10 @@ def _execute_scrape(
                 if active_manifest is _PROVIDER_MANIFEST
                 else _iter_all_providers(*iterator_options, manifest=active_manifest)
             )
-            exporter.export(all_courses, output)
+            exporter.export(
+                _track_intentional_limit(all_courses, limit, exporter),
+                output,
+            )
             courses_extracted = exporter.record_count
         elif provider_instance:
             assert target_url is not None
@@ -520,7 +534,10 @@ def _execute_scrape(
                 )
                 if limit > 0:
                     extracted_iter = islice(extracted_iter, limit)
-            exporter.export(extracted_iter, output)
+            exporter.export(
+                _track_intentional_limit(extracted_iter, limit, exporter),
+                output,
+            )
             courses_extracted = exporter.record_count
         else:
             assert target_url is not None
@@ -532,12 +549,19 @@ def _execute_scrape(
             )
             if isinstance(exporter, JSONLExporter):
                 exporter.provider = "all"
-            exporter.export(extracted, output)
+            exporter.export(
+                _track_intentional_limit(extracted, limit, exporter),
+                output,
+            )
             courses_extracted = exporter.record_count
 
         if isinstance(exporter, JSONLExporter):
             elapsed = time.perf_counter() - start_time
-            if output != "-" and not exporter._enumeration_complete():
+            if (
+                output != "-"
+                and not exporter.allow_incomplete
+                and not exporter._enumeration_complete()
+            ):
                 logger.error("La enumeración quedó incompleta; no se publica el archivo.")
                 emit_run_summary(
                     provider=provider_name,
@@ -573,7 +597,11 @@ def _execute_scrape(
         elapsed = time.perf_counter() - start_time
         needs_review_count = exporter.needs_review_count
 
-        if output != "-" and not exporter.enumeration_is_complete():
+        if (
+            output != "-"
+            and not exporter.allow_incomplete
+            and not exporter.enumeration_is_complete()
+        ):
             logger.error("La enumeración quedó incompleta; no se publica el archivo.")
             emit_run_summary(
                 provider=provider_name,

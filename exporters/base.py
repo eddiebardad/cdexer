@@ -53,6 +53,7 @@ class BaseExporter(ABC):
         self.needs_review_count = 0
         self.url_error_count = 0
         self.enumeration_complete = True
+        self.allow_incomplete = False
         self.status_source: object | None = None
 
     def iter_unique_courses(self, courses: Iterable[Course]) -> Iterator[Course]:
