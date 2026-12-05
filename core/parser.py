@@ -22,6 +22,7 @@ from core.extractor import (
     extract_course_candidates,
     extract_ssr_json_candidates,
     has_catalog_primary_type,
+    resolve_fallback_language,
 )
 from core.manifest import _compile_safe_pattern
 from core.quality import is_placeholder_course_title
@@ -1343,7 +1344,13 @@ class CoursehoodGate:
     ) -> Course | None:
         course_values = dict(values)
         for key, value in defaults.items():
-            if key == "provider" or course_values.get(key) is None:
+            if key == "in_language" and course_values.get(key) is None:
+                course_values[key] = resolve_fallback_language(
+                    value,
+                    course_values.get("name"),
+                    course_values.get("description"),
+                )
+            elif key == "provider" or course_values.get(key) is None:
                 course_values[key] = value
         course_values["url"] = values.get("url") or url
         try:

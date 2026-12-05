@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Referencia técnica de cdexer 1.2.5: CLI autónomo en Python con manifiesto único, descubrimiento declarativo multi-arquetipo, probe y exportación semántica.">
+  <meta name="description" content="Referencia técnica de cdexer 1.2.6: CLI autónomo en Python con manifiesto único, descubrimiento declarativo multi-arquetipo, probe y exportación semántica.">
   <title>cdexer — Documentación Técnica</title>
   <style>
     :root {
@@ -207,7 +207,7 @@
 <body>
   <div class="layout">
     <aside class="sidebar" aria-label="Navegación de la documentación técnica">
-      <a class="brand" href="#inicio">CDEXER <span>Referencia técnica · v1.2.5</span></a>
+      <a class="brand" href="#inicio">CDEXER <span>Referencia técnica · v1.2.6</span></a>
       <nav>
         <a href="#arquitectura">Arquitectura</a>
         <a href="#proveedores">Proveedores</a>
@@ -225,7 +225,7 @@
 
     <main>
       <header class="hero" id="inicio">
-        <div class="eyebrow">Versión 1.2.5 · 662 tests offline</div>
+        <div class="eyebrow">Versión 1.2.6 · 703 tests offline</div>
         <h1>cdexer — Documentación Técnica</h1>
         <p class="lead">
           Programa CLI independiente en Python para extraer, normalizar con Pydantic v2
@@ -316,7 +316,7 @@
         </div>
         <p class="notice warning"><strong>Filtro anti-falsos gratis:</strong> no se acepta acceso obligatorio de pago ni una prueba temporal como curso gratuito.</p>
         <p>El manifiesto seleccionado centraliza IDs, hosts, límites, estrategias y credenciales. En modo <code>fixed</code>, todo curso gratuito hereda <code>default_access_type</code>; en <code>detect</code>, se conserva la credencial inferida de metadatos/HTML y el default solo cubre la falta de señales. Los cursos de pago se omiten antes de aplicar el límite. <code>BatchQualityGate</code> acepta cualquier tipo de credencial válida si <code>is_accessible_for_free</code> es true.</p>
-        <p>Los drivers declarativos <code>sitemap_jsonld</code>, <code>sitemap_html</code>, <code>jsonld_itemlist</code>, <code>html_catalog</code> y <code>rss_catalog</code> permiten proveedores YAML sin clase Python. <code>CoursehoodGate</code> descarta páginas JSON-LD de catálogo, rótulos genéricos e índices de varias fichas; acepta evidencia estructurada, selectores explícitos o DOM con título real, descripción sustantiva y señales curriculares ES/EN/PT/FR. El enriquecimiento de idioma, nivel, duración y categoría requiere evidencia de la página. El descubrimiento prioriza clusters de tarjetas repetidas en el contenido principal sobre menús, y fusiona pistas de tarjeta verificadas; el rescate ante login exige resumen curricular único de al menos 80 caracteres. <code>probe</code> reemplaza candidatas fallidas dentro de sus presupuestos y emite un perfil <code>html_catalog</code> validado con URLs confirmadas para mantener la paridad con <code>run</code>. El descubrimiento genérico preserva IDs de query strings, sigue hasta dos saltos y prioriza sitemaps curriculares. JSONL ofrece salida en streaming con footer SHA-256, compresión y reanudación; <code>--since</code> filtra por <code>&lt;lastmod&gt;</code> y <code>--cache-dir</code> reutiliza detalles de Aprende. En OpenLearn, un 403 de Cloudflare por HTTPX activa el fallback Chromium configurado; si el navegador encuentra un desafío, el host se detiene sin evasión.</p>
+        <p>Los drivers declarativos <code>sitemap_jsonld</code>, <code>sitemap_html</code>, <code>jsonld_itemlist</code>, <code>html_catalog</code> y <code>rss_catalog</code> permiten proveedores YAML sin clase Python. <code>CoursehoodGate</code> descarta páginas JSON-LD de catálogo, rótulos genéricos e índices de varias fichas; acepta evidencia estructurada, selectores explícitos o DOM con título real, descripción sustantiva y señales curriculares ES/EN/PT/FR. El enriquecimiento de idioma, nivel, duración y categoría requiere evidencia de la página. Para <code>in_language</code>, los nombres ISO 639-1/639-3 se normalizan a BCP 47; <code>Other</code>/<code>Unknown</code> pasa a <code>und</code>, y los idiomas de interfaz/default se contrastan con el texto propio de la ficha. El descubrimiento prioriza clusters de tarjetas repetidas en el contenido principal sobre menús, y fusiona pistas de tarjeta verificadas; el rescate ante login exige resumen curricular único de al menos 80 caracteres. <code>probe</code> reemplaza candidatas fallidas dentro de sus presupuestos y emite un perfil <code>html_catalog</code> validado con URLs confirmadas para mantener la paridad con <code>run</code>. El descubrimiento genérico preserva IDs de query strings, sigue hasta dos saltos y prioriza sitemaps curriculares. JSONL ofrece salida en streaming con footer SHA-256, compresión y reanudación; <code>--since</code> filtra por <code>&lt;lastmod&gt;</code> y <code>--cache-dir</code> reutiliza detalles de Aprende. En OpenLearn, un 403 de Cloudflare por HTTPX activa el fallback Chromium configurado; si el navegador encuentra un desafío, el host se detiene sin evasión.</p>
       </section>
 
       <section id="manifiesto">
@@ -468,7 +468,7 @@ uv run cdexer run --url "https://example.org/catalog" --enable-bfs --max-pages 2
             <thead><tr><th>Opción</th><th>Propósito</th></tr></thead>
             <tbody>
               <tr><td><code>--url, -u</code></td><td>URL de catálogo o curso; el dominio detecta el proveedor.</td></tr>
-              <tr><td><code>--version, -V</code></td><td>Muestra <code>cdexer 1.2.5</code> y sale limpiamente.</td></tr>
+              <tr><td><code>--version, -V</code></td><td>Muestra <code>cdexer 1.2.6</code> y sale limpiamente.</td></tr>
               <tr><td><code>--provider, -p</code></td><td>Un ID del manifiesto o <code>all</code>.</td></tr>
               <tr><td><code>--output, -o</code></td><td>Archivo de destino o <code>-</code> para stdout (JSON-LD por defecto).</td></tr>
               <tr><td><code>--format, -f</code></td><td><code>csv</code>, <code>jsonld</code> o <code>jsonl</code>; si se omite, se infiere por extensión y <code>-</code> usa JSON-LD.</td></tr>
@@ -564,7 +564,7 @@ uv run cdexer run --url "https://example.org/catalog" --enable-bfs --max-pages 2
         </div>
         <p><strong>Distinción lingüística:</strong> #13 abarca CINE-F `021 + 022 + 0232`, incluida la Filología, Literatura y Lingüística. #15 abarca `0231`, adquisición de idiomas conforme al MCER. El vocabulario transversal se apoya en DigComp 2.2, DigCompEdu, EntreComp, LifeComp y GreenComp.</p>
         <p><strong>Niveles:</strong> Principiante, Intermedio y Avanzado.</p>
-        <p><strong>Idiomas normalizados:</strong> es, en, pt, fr, de e it (ISO 639-1).</p>
+        <p><strong>Idiomas normalizados:</strong> subetiquetas BCP 47, preferentemente ISO 639-1 y con ISO 639-3 para idiomas sin código de dos letras; valores indeterminados como <code>Other</code>/<code>Unknown</code> se representan como <code>und</code>.</p>
       </section>
 
       <section id="revision">
@@ -623,7 +623,7 @@ uv run cdexer run --url "https://example.org/catalog" --enable-bfs --max-pages 2
       </section>
 
       <footer>
-        <p>Referencia técnica autocontenida de cdexer 1.2.5. No necesita JavaScript ni recursos externos para navegar, imprimir o guardarse como PDF.</p>
+        <p>Referencia técnica autocontenida de cdexer 1.2.6. No necesita JavaScript ni recursos externos para navegar, imprimir o guardarse como PDF.</p>
         <p><a href="https://github.com/eddiebardad/cdexer">Repositorio GitHub</a> · <a href="https://github.com/eddiebardad/cdexer/releases">Releases</a></p>
         <p><a href="https://github.com/eddiebardad/cdexer/blob/main/README.md">README.md</a> · <a href="https://github.com/eddiebardad/cdexer/blob/main/docs/USER_GUIDE.md">USER_GUIDE.md</a> · <a href="https://github.com/eddiebardad/cdexer/blob/main/ARCHITECTURE.md">ARCHITECTURE.md</a> · <a href="https://github.com/eddiebardad/cdexer/blob/main/docs/TAXONOMY.md">TAXONOMY.md</a> · <a href="https://github.com/eddiebardad/cdexer/blob/main/PLAN.md">PLAN.md</a></p>
       </footer>

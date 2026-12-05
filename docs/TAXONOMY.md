@@ -1,6 +1,6 @@
 # Taxonomía normativa y guía semántica de Cursodex
 
-**Versión de referencia:** cdexer `v1.2.4`
+**Versión de referencia:** cdexer `v1.2.6`
 
 **Fuentes de verdad del comportamiento:** [`mappings/vocab_map.yml`](../mappings/vocab_map.yml) y [`schemas/models.py`](../schemas/models.py).
 **Propósito:** catalogación consistente, auditoría de resultados y base de conocimiento para el futuro generador de rutas `schema:ItemList` (Hito 4).
@@ -35,6 +35,8 @@ Los nombres `CustomVocab:1`, `CustomVocab:2` y `CustomVocab:3` se usan aquí com
 - **Nivel no equivale a prerrequisito:** `educationalLevel` es una etiqueta ordinal; `coursePrerequisites` expresa conocimientos o cursos previos. No deducir un nivel solo del título.
 - **Acceso gratuito no equivale a credencial gratuita:** `isAccessibleForFree` debe ser verdadero para todos los cursos admitidos; `AccessType` distingue la credencial y no permite aceptar un curso cuyo acceso obligatorio sea de pago.
 - **Datos ausentes se mantienen ausentes:** no completar duración, requisitos, nivel o idioma por inferencia no verificable. Para credenciales, se aplica únicamente el `default_access_type` explícitamente declarado según `access_type_mode`.
+
+La resolución de `in_language` reconoce alias de idiomas ISO 639-1/639-3 y etiquetas explícitas como `Language`, `Idioma`, `Langue` y `Língua`. Los valores `Other`, `Unknown` y equivalentes se representan como `und` (BCP 47). El atributo de interfaz `<html lang>` y `provider.default_language` son fallbacks: si el texto propio de la ficha es suficientemente extenso y no sustenta ese idioma, el sistema usa una detección léxica/de escritura de alta confianza o `und`, nunca atribuye automáticamente el idioma de la carcasa.
 
 ## 2. Fuentes Normativas Internacionales y Europeas
 

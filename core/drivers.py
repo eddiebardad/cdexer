@@ -28,6 +28,7 @@ from core.extractor import (
     extract_course_candidates,
     extract_itemlist_entries,
     extract_json_catalog_urls,
+    resolve_fallback_language,
 )
 from core.manifest import (
     ProviderDefinition,
@@ -341,7 +342,12 @@ class SitemapJsonLdDriver:
                     )
                     continue
                 values.setdefault("provider", self.provider.name)
-                values.setdefault("in_language", self.provider.default_language)
+                if values.get("in_language") is None:
+                    values["in_language"] = resolve_fallback_language(
+                        self.provider.default_language,
+                        values.get("name"),
+                        values.get("description"),
+                    )
                 if self.provider.access_type_mode == "fixed":
                     values["access_type"] = self.provider.default_access_type
                 elif values.get("access_type") is None:

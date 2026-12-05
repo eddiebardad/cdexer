@@ -15,6 +15,7 @@ from core import drivers, probe
 from core.crawler import Crawler
 from core.exceptions import NetworkError
 from core.extractor import (
+    enrich_course_candidate_from_html,
     extract_course_candidates,
     extract_json_catalog_urls,
     extract_page_language,
@@ -23,7 +24,7 @@ from core.extractor import (
 from core.manifest import ProviderDefinition
 from core.parser import CoursehoodGate, Parser
 from core.strategy import StrategyRunner
-from schemas.models import Course
+from schemas.models import Course, resolve_language
 
 _NEW_CORPUS_HOSTS = (
     "cognitiveclass.ai",
@@ -1284,6 +1285,137 @@ def test_page_language_uses_locale_path_and_confident_visible_text() -> None:
     ) == "es"
 
 
+def test_explicit_tetum_language_overrides_english_lms_shell() -> None:
+    html = """
+    <html lang="en"><head>
+      <meta property="og:title" content="Kursu E-Learning ASEAN nian kona-ba Protesaun Labarik sira iha Kontestu Migrasaun">
+      <meta property="og:description" content="Kursu auto-didátiku kona-ba protesaun labarik sira iha kontestu migrasaun iha rejiaun ASEAN.">
+    </head><body><main>
+      <div><span>Language:</span><span>Tetum</span></div>
+    </main></body></html>
+    """
+    enriched = enrich_course_candidate_from_html(
+        {"name": "Kursu E-Learning ASEAN nian kona-ba Protesaun Labarik sira"},
+        html,
+        "https://agora.example.test/course/info.php?id=75085",
+    )
+
+    assert enriched["in_language"] == "tet"
+
+
+def test_empty_language_field_does_not_consume_the_next_labeled_row() -> None:
+    html = """
+    <html lang="en"><head>
+      <meta property="og:title" content="Kursu E-Learning ASEAN nian kona-ba Protesaun Labarik sira iha Kontestu Migrasaun">
+      <meta property="og:description" content="Kursu auto-didátiku kona-ba protesaun labarik sira iha kontestu migrasaun iha rejiaun ASEAN.">
+    </head><body><main>
+      <div><div>Language:</div><div>Hide course from catalogue: No</div></div>
+    </main></body></html>
+    """
+
+    assert extract_page_language(
+        html,
+        "https://agora.example.test/course/info.php?id=75085",
+    ) == "tet"
+
+
+def test_other_language_label_never_inherits_english_lms_shell() -> None:
+    html = """
+    <html lang="en"><head>
+      <meta property="og:title" content="Pelatihan kesehatan masyarakat">
+      <meta property="og:description" content="Program ini dirancang untuk membantu peserta memahami kesehatan dan layanan masyarakat dengan pendekatan yang tepat.">
+    </head><body><main>
+      <div><span>Language:</span><span>Other</span></div>
+    </main></body></html>
+    """
+    enriched = enrich_course_candidate_from_html(
+        {"name": "Pelatihan kesehatan masyarakat"},
+        html,
+        "https://agora.example.test/course/info.php?id=75086",
+    )
+
+    assert enriched["in_language"] == "und"
+
+
+def test_english_course_keeps_english_lms_shell_language() -> None:
+    html = """
+    <html lang="en"><head>
+      <meta property="og:title" content="Community Learning Foundations">
+      <meta property="og:description" content="This course introduces practical skills through guided lessons and activities. Learners will complete an assessment with support from instructors.">
+    </head><body></body></html>
+    """
+
+    assert extract_page_language(
+        html,
+        "https://agora.example.test/course/info.php?id=75087",
+    ) == "en"
+
+
+def test_provider_default_language_is_checked_against_course_text() -> None:
+    course = CoursehoodGate.make_course(
+        {
+            "name": "Kursu E-Learning ASEAN nian kona-ba Protesaun Labarik sira",
+            "description": (
+                "Kursu auto-didátiku kona-ba protesaun labarik sira iha kontestu "
+                "migrasaun iha rejiaun ASEAN."
+            ),
+        },
+        "https://agora.example.test/course/info.php?id=75085",
+        {"provider": "Agora", "in_language": "en"},
+    )
+
+    assert course is not None
+    assert course.in_language == "tet"
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("Tetum", "tet"),
+        ("Tetun", "tet"),
+        ("Bahasa Indonesia", "id"),
+        ("Arabic", "ar"),
+        ("Portuguese", "pt"),
+        ("Español", "es"),
+        ("Français", "fr"),
+        ("Slovak", "sk"),
+        ("Malay", "ms"),
+        ("Tagalog", "tl"),
+        ("Vietnamese", "vi"),
+        ("Thai", "th"),
+        ("Khmer", "km"),
+        ("Burmese", "my"),
+        ("Lao", "lo"),
+        ("Swahili", "sw"),
+        ("Ukrainian", "uk"),
+        ("Russian", "ru"),
+        ("Chinese", "zh"),
+        ("Hindi", "hi"),
+        ("Bengali", "bn"),
+        ("Urdu", "ur"),
+        ("Persian", "fa"),
+        ("Turkish", "tr"),
+        ("Dutch", "nl"),
+        ("Polish", "pl"),
+        ("Japanese", "ja"),
+        ("Korean", "ko"),
+        ("Amharic", "am"),
+        ("Somali", "so"),
+        ("Hausa", "ha"),
+        ("Yoruba", "yo"),
+        ("Other", "und"),
+        ("Autre", "und"),
+        ("Outro", "und"),
+        ("Unknown", "und"),
+    ],
+)
+def test_explicit_language_names_normalize_to_bcp47_primary_subtags(
+    raw: str,
+    expected: str,
+) -> None:
+    assert resolve_language(raw) == expected
+
+
 def test_explicit_free_access_allows_an_optional_paid_certificate() -> None:
     url = "https://catalog.example.test/courses/free-audit"
     html = (
@@ -1493,7 +1625,7 @@ def test_probe_reports_quality_and_hit_rate_separately() -> None:
     assert result["valid_samples"] == 2
     assert result["extraction_hit_rate"] == pytest.approx(2 / 3, abs=0.01)
     assert result["default_language"] == "es"
-    assert result["sample_courses"][0]["in_language"] == "es"
+    assert result["sample_courses"][0]["in_language"] == "en"
 
 
 def _course_card_catalog(root: str) -> str:

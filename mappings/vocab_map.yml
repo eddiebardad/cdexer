@@ -11,7 +11,9 @@
 # contenidos en la categoría. Excluir modalidad/formato (e-learning, course,
 # training, formation) y controlar homógrafos; lo no asignado queda pendiente.
 # `languages` uses BCP 47 primary subtags (ISO 639-1 where available; ISO 639-3
-# three-letter subtags otherwise). Course durations serialize as ISO 8601.
+# three-letter subtags otherwise); Other/Unknown normalize to `und`. A shell
+# locale/default is retained only when course text supports it, otherwise `und`.
+# Course durations serialize as ISO 8601.
 # REGLA ARQUITECTÓNICA CRÍTICA:
 # Las coincidencias léxicas más largas prevalecen; el orden del catálogo desempata.
 # Mantener las áreas TIC antes de las áreas generales de CINE-F 2013.
@@ -1738,6 +1740,7 @@ languages:
     - "pt"
     - "portuguese"
     - "portugués"
+    - "português"
     - "portugues"
     - "por"
     - "pt-br"
@@ -1748,8 +1751,18 @@ languages:
     - "french"
     - "francés"
     - "frances"
+    - "français"
+    - "francais"
     - "fra"
     - "fre"
+
+  ar:
+    - "ar"
+    - "ara"
+    - "arabic"
+    - "árabe"
+    - "arabe"
+    - "العربية"
 
   de:
     - "de"
@@ -1764,3 +1777,223 @@ languages:
     - "italian"
     - "italiano"
     - "ita"
+
+  id:
+    - "id"
+    - "ind"
+    - "indonesian"
+    - "indonesio"
+    - "bahasa indonesia"
+
+  ms:
+    - "ms"
+    - "msa"
+    - "may"
+    - "malay"
+    - "malayo"
+    - "bahasa melayu"
+    - "bahasa malaysia"
+
+  tl:
+    - "tl"
+    - "tgl"
+    - "fil"
+    - "filipino"
+    - "tagalog"
+    - "pilipino"
+
+  vi:
+    - "vi"
+    - "vie"
+    - "vietnamese"
+    - "vietnamita"
+    - "tiếng việt"
+
+  th:
+    - "th"
+    - "tha"
+    - "thai"
+    - "tailandés"
+    - "tailandes"
+    - "ภาษาไทย"
+
+  km:
+    - "km"
+    - "khm"
+    - "khmer"
+    - "cambodian"
+    - "camboyano"
+    - "ភាសាខ្មែរ"
+
+  my:
+    - "my"
+    - "mya"
+    - "bur"
+    - "burmese"
+    - "myanmar"
+    - "birmano"
+
+  lo:
+    - "lo"
+    - "lao"
+    - "lao language"
+    - "laos"
+
+  sw:
+    - "sw"
+    - "swa"
+    - "swahili"
+    - "kiswahili"
+    - "suajili"
+
+  uk:
+    - "uk"
+    - "ukr"
+    - "ukrainian"
+    - "ucraniano"
+    - "українська"
+
+  ru:
+    - "ru"
+    - "rus"
+    - "russian"
+    - "ruso"
+    - "русский"
+
+  zh:
+    - "zh"
+    - "zho"
+    - "chi"
+    - "chinese"
+    - "mandarin"
+    - "chino"
+    - "中文"
+
+  hi:
+    - "hi"
+    - "hin"
+    - "hindi"
+    - "hindi language"
+    - "हिन्दी"
+
+  bn:
+    - "bn"
+    - "ben"
+    - "bengali"
+    - "bangla"
+    - "বাংলা"
+
+  ur:
+    - "ur"
+    - "urd"
+    - "urdu"
+    - "اردو"
+
+  fa:
+    - "fa"
+    - "fas"
+    - "per"
+    - "persian"
+    - "farsi"
+    - "فارسی"
+
+  tr:
+    - "tr"
+    - "tur"
+    - "turkish"
+    - "turco"
+    - "türkçe"
+
+  nl:
+    - "nl"
+    - "nld"
+    - "dut"
+    - "dutch"
+    - "neerlandés"
+    - "neerlandes"
+    - "nederlands"
+
+  pl:
+    - "pl"
+    - "pol"
+    - "polish"
+    - "polaco"
+    - "polski"
+
+  ja:
+    - "ja"
+    - "jpn"
+    - "japanese"
+    - "japonés"
+    - "japones"
+    - "日本語"
+
+  ko:
+    - "ko"
+    - "kor"
+    - "korean"
+    - "coreano"
+    - "한국어"
+
+  am:
+    - "am"
+    - "amh"
+    - "amharic"
+    - "amhárico"
+    - "አማርኛ"
+
+  so:
+    - "so"
+    - "som"
+    - "somali"
+    - "somalí"
+    - "somali language"
+
+  ha:
+    - "ha"
+    - "hau"
+    - "hausa"
+
+  yo:
+    - "yo"
+    - "yor"
+    - "yoruba"
+
+  tet:
+    - "tet"
+    - "tetum"
+    - "tetun"
+    - "tétum"
+    - "tetum language"
+
+  sk:
+    - "sk"
+    - "slk"
+    - "slo"
+    - "slovak"
+    - "slovaco"
+    - "slovenčina"
+
+  und:
+    - "und"
+    - "other"
+    - "otro"
+    - "otra"
+    - "autre"
+    - "autres"
+    - "outro"
+    - "outra"
+    - "unknown"
+    - "unspecified"
+    - "not specified"
+    - "indeterminate"
+    - "indeterminado"
+    - "indeterminada"
+    - "indéterminé"
+    - "indéterminée"
+    - "desconocido"
+    - "desconocida"
+    - "desconhecido"
+    - "desconhecida"
+    - "inconnu"
+    - "inconnue"

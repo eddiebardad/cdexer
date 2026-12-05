@@ -77,6 +77,23 @@ _LANGUAGE_MARKERS = {
         "formation", "la", "le", "les", "niveau", "objectifs", "pour",
         "competences", "une",
     },
+    "id": {
+        "adalah", "anda", "bisa", "dalam", "dengan", "ini", "mereka",
+        "pada", "untuk", "yang",
+    },
+    "ms": {
+        "adalah", "anda", "boleh", "dalam", "dengan", "ini", "mereka",
+        "pada", "untuk", "yang",
+    },
+    "tet": {"iha", "kona", "nian", "sira"},
+    "de": {"aber", "auf", "das", "der", "die", "ein", "eine", "und", "werden"},
+    "it": {"che", "con", "della", "delle", "dello", "gli", "sono", "una"},
+    "nl": {"de", "een", "het", "niet", "van", "voor", "zijn"},
+    "pl": {"jest", "oraz", "przez", "sie", "to", "w", "z"},
+    "sw": {"hii", "katika", "kwa", "na", "ni", "za"},
+    "tl": {"ang", "at", "mga", "ng", "para", "sa"},
+    "ha": {"da", "domin", "kuma", "ne", "yana"},
+    "yo": {"ati", "fun", "ni", "pelu", "ti"},
 }
 _DURATION_LABEL = re.compile(
     r"\b(?:duraci[oó]n|dura[cç][aã]o|duration|dur[eé]e|length|longueur|"
@@ -87,6 +104,11 @@ _DURATION_LABEL = re.compile(
 )
 _LEVEL_LABEL = re.compile(
     r"\b(?:nivel|niveau|level|difficulty|dificultad)\b",
+    re.IGNORECASE,
+)
+_LANGUAGE_LABEL = re.compile(
+    r"^(?:language|course language|language of instruction|idioma|idioma do curso|"
+    r"langue|langue du cours|l[ií]ngua|l[ií]ngua do curso)$",
     re.IGNORECASE,
 )
 _TOPIC_LABEL = re.compile(
@@ -115,6 +137,10 @@ _PROSE_DURATION = re.compile(
 _INLINE_LEVEL = re.compile(
     r"\b(?:nivel|level|difficulty|dificultad)\s*[:\-]?\s*"
     r"([a-záéíóúüñ0-9 -]{1,32})",
+    re.IGNORECASE,
+)
+_INLINE_LANGUAGE = re.compile(
+    r"\b(?:language|idioma|langue|l[ií]ngua)[ \t]*[:：][ \t]*([^\n.;]{1,60})",
     re.IGNORECASE,
 )
 _REVERSE_LEVEL = re.compile(
@@ -272,12 +298,82 @@ def _infer_language_from_text(text: str) -> str | None:
     ranked = sorted(scores.items(), key=lambda item: item[1], reverse=True)
     if ranked[0][1] >= 4 and ranked[0][1] - ranked[1][1] >= 2:
         return ranked[0][0]
+    return _infer_language_from_script(text)
+
+
+def _infer_language_from_script(text: str) -> str | None:
+    """Identify scripts with a strong language association; otherwise return und."""
+    script_counts = {
+        "th": len(re.findall(r"[\u0e00-\u0e7f]", text)),
+        "km": len(re.findall(r"[\u1780-\u17ff]", text)),
+        "my": len(re.findall(r"[\u1000-\u109f]", text)),
+        "lo": len(re.findall(r"[\u0e80-\u0eff]", text)),
+        "ja": len(re.findall(r"[\u3040-\u30ff]", text)),
+        "ko": len(re.findall(r"[\uac00-\ud7af]", text)),
+    }
+    strongest = max(script_counts, key=lambda language: script_counts[language])
+    if script_counts[strongest] >= 4:
+        return strongest
+
+    cyrillic = len(re.findall(r"[\u0400-\u04ff]", text))
+    if cyrillic >= 4:
+        if re.search(r"[ієїґ]", text, re.IGNORECASE):
+            return "uk"
+        if re.search(r"[ыэёъ]", text, re.IGNORECASE):
+            return "ru"
+        return "und"
+
+    ambiguous_scripts = (
+        r"[\u0600-\u06ff]",  # Arabic, Persian, and Urdu share this script.
+        r"[\u4e00-\u9fff]",  # Han is used by Chinese and Japanese.
+        r"[\u0900-\u097f]",  # Devanagari is shared by several languages.
+        r"[\u0980-\u09ff]",  # Bengali script is not exclusive to Bengali.
+        r"[\u1200-\u137f]",  # Ethiopic is shared by several languages.
+    )
+    if any(len(re.findall(pattern, text)) >= 4 for pattern in ambiguous_scripts):
+        return "und"
     return None
+
+
+def resolve_fallback_language(
+    language: str | None,
+    name: Any = None,
+    description: Any = None,
+) -> str | None:
+    """Validate a shell/provider language fallback against sufficiently rich text."""
+    normalized_language = _normalize_language(language)
+    if normalized_language is None:
+        return None
+
+    text = " ".join(
+        value for value in (clean_text_field(name), clean_text_field(description)) if value
+    )
+    words = re.findall(r"[^\W_]+", text, flags=re.UNICODE)
+    if len(words) < 8:
+        return normalized_language
+
+    inferred = _infer_language_from_text(text)
+    if inferred:
+        return inferred
+
+    ascii_text = unicodedata.normalize("NFKD", text.casefold())
+    ascii_text = "".join(
+        character for character in ascii_text if not unicodedata.combining(character)
+    )
+    ascii_words = set(re.sub(r"[^a-z]+", " ", ascii_text).split())
+    markers = _LANGUAGE_MARKERS.get(normalized_language)
+    if markers and ascii_words.intersection(markers):
+        return normalized_language
+    return "und"
 
 
 def extract_page_language(html: str, url: str) -> str | None:
     """Prefer clear course-text language evidence over the LMS interface locale."""
     soup = BeautifulSoup(html, "html.parser")
+    explicit_language = _explicit_labeled_language(soup)
+    if explicit_language is not None:
+        return explicit_language
+
     html_tag = soup.find("html")
     interface_language: str | None = None
     if isinstance(html_tag, Tag):
@@ -317,16 +413,7 @@ def extract_page_language(html: str, url: str) -> str | None:
             course_text = " ".join(
                 [course_text, *(value for value in paragraphs[:3] if value)]
             )
-    content_language = _infer_language_from_text(course_text)
-    if (
-        interface_language
-        and content_language
-        and content_language != interface_language
-    ):
-        return content_language
-    if interface_language:
-        return interface_language
-
+    meta_languages: list[str] = []
     for meta in soup.find_all("meta"):
         key = str(
             meta.get("property")
@@ -337,17 +424,42 @@ def extract_page_language(html: str, url: str) -> str | None:
         if key in {"og:locale", "content-language", "language"}:
             language = _normalize_language(meta.get("content"))
             if language:
-                return language
+                meta_languages.append(language)
 
+    path_languages: list[str] = []
     for segment in urlsplit(url).path.split("/"):
         normalized = segment.casefold()
         if re.fullmatch(r"(?:es|en|pt|fr)(?:-[a-z]{2})?", normalized):
             language = _normalize_language(normalized)
             if language:
-                return language
+                path_languages.append(language)
 
+    content_language = _infer_language_from_text(course_text)
+    if content_language and content_language != "und":
+        return content_language
+    if meta_languages and (
+        interface_language is None or meta_languages[0] != interface_language
+    ):
+        return meta_languages[0]
+    if interface_language:
+        return resolve_fallback_language(interface_language, course_text)
+    if meta_languages:
+        return meta_languages[0]
+    if path_languages:
+        return resolve_fallback_language(path_languages[0], course_text)
+    if content_language:
+        return content_language
     main = soup.find(["main", "article"]) or soup.body or soup
     return _infer_language_from_text(main.get_text(" ", strip=True))
+
+
+def _explicit_labeled_language(soup: BeautifulSoup) -> str | None:
+    for label, value in [*_labeled_values(soup), *_inline_labeled_values(soup)]:
+        if not _LANGUAGE_LABEL.fullmatch(label.strip().rstrip(":：")):
+            continue
+        if value.strip():
+            return _normalize_language(value) or "und"
+    return None
 
 
 def _labeled_values(soup: BeautifulSoup) -> list[tuple[str, str]]:
@@ -365,6 +477,7 @@ def _labeled_values(soup: BeautifulSoup) -> list[tuple[str, str]]:
                 sibling_classes: Any = sibling.attrs.get("class", [])
                 if (
                     not sibling_text.strip(" :-\u2013—")
+                    or re.match(r"^[^:\n]{1,48}:\s*\S", sibling_text)
                     or (
                         isinstance(sibling_classes, list)
                         and any("separator" in str(name).casefold() for name in sibling_classes)
@@ -415,6 +528,7 @@ def _labeled_values(soup: BeautifulSoup) -> list[tuple[str, str]]:
         if not (
             _DURATION_LABEL.search(label_text)
             or _LEVEL_LABEL.search(label_text)
+            or _LANGUAGE_LABEL.fullmatch(label_text.strip().rstrip(":："))
             or _TOPIC_LABEL.search(label_text)
         ):
             continue
@@ -424,6 +538,13 @@ def _labeled_values(soup: BeautifulSoup) -> list[tuple[str, str]]:
                 (label_text, value_element.get_text(" ", strip=True))
             )
     for label in soup.find_all(True):
+        label_text = label.get_text(" ", strip=True).strip().rstrip(":：")
+        if _LANGUAGE_LABEL.fullmatch(label_text):
+            value_element = adjacent_value(label)
+            if value_element is not None:
+                pairs.append(
+                    (label_text, value_element.get_text(" ", strip=True))
+                )
         classes: list[str] | str = label.attrs.get("class", [])
         class_names = classes if isinstance(classes, list) else [classes]
         if not any("label" in str(name).casefold() for name in class_names):
@@ -462,6 +583,10 @@ def _inline_labeled_values(soup: BeautifulSoup) -> list[tuple[str, str]]:
     values.extend(
         ("level", match.group(1).strip())
         for match in _REVERSE_LEVEL.finditer(text)
+    )
+    values.extend(
+        ("language", match.group(1).strip())
+        for match in _INLINE_LANGUAGE.finditer(text)
     )
     return values
 
@@ -529,7 +654,10 @@ def enrich_course_candidate_from_html(
     """Fill absent course fields only from explicit page metadata or labeled values."""
     enriched = dict(candidate)
     soup = BeautifulSoup(html, "html.parser")
-    if not enriched.get("in_language"):
+    explicit_language = _explicit_labeled_language(soup)
+    if explicit_language is not None:
+        enriched["in_language"] = explicit_language
+    elif not enriched.get("in_language"):
         language = extract_page_language(html, base_url)
         if language:
             enriched["in_language"] = language
