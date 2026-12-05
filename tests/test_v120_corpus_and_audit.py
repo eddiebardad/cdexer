@@ -590,6 +590,350 @@ def test_html_catalog_navigation_cap_does_not_block_queued_course_details(
     assert adapter.enumeration_complete is False
 
 
+def test_html_catalog_follows_generic_query_pagination_in_browser_transport(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = "https://catalog.example.test"
+    seed_url = f"{root}/course/index.php"
+    listing_urls = [
+        seed_url,
+        f"{seed_url}?page=2",
+        f"{seed_url}?page=3",
+    ]
+    course_ids_by_page = (
+        range(1, 13),
+        range(13, 25),
+        range(25, 37),
+    )
+    pages: dict[str, str] = {}
+    for index, (listing_url, course_ids) in enumerate(
+        zip(listing_urls, course_ids_by_page, strict=True)
+    ):
+        course_links = "".join(
+            f'<a href="/course/view.php?id={course_id}">Course {course_id}</a>'
+            for course_id in course_ids
+        )
+        next_page = (
+            f'<nav class="pagination"><a class="page-link" '
+            f'aria-label="Next page" href="{listing_urls[index + 1]}">'
+            "Next page</a></nav>"
+            if index + 1 < len(listing_urls)
+            else ""
+        )
+        pages[listing_url] = f"<main>{course_links}{next_page}</main>"
+    for course_id in range(1, 37):
+        info_url = f"{root}/course/info.php?id={course_id}"
+        structured_course = {
+            "@context": "https://schema.org",
+            "@type": "Course",
+            "name": f"Public Course {course_id}",
+            "url": info_url,
+            "description": (
+                "A substantive public course description with clear learning "
+                "outcomes and practical activities."
+            ),
+            "inLanguage": "en",
+        }
+        pages[info_url] = f"""
+        <script type="application/ld+json">
+          {json.dumps(structured_course)}
+        </script>
+        """
+    fetched: list[tuple[str, bool]] = []
+
+    class MemoryCrawler:
+        def __init__(self, **kwargs: Any) -> None:
+            del kwargs
+
+        def __enter__(self) -> MemoryCrawler:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            del args
+
+        def _validate_safe_url(self, url: str, *args: Any, **kwargs: Any) -> None:
+            del args, kwargs
+            assert urlsplit(url).hostname == "catalog.example.test"
+
+        def get(self, url: str, **kwargs: Any) -> str:
+            fetched.append((url, kwargs.get("render", False)))
+            return pages[url]
+
+    monkeypatch.setattr(drivers, "Crawler", MemoryCrawler)
+    provider = ProviderDefinition.model_validate(
+        {
+            "id": "test_catalog",
+            "name": "Test Catalog",
+            "base_url": seed_url,
+            "allowed_hosts": ["catalog.example.test"],
+            "default_language": "en",
+            "recommended_limit": 0,
+            "requires_browser": True,
+            "datacenter_waf_sensitive": False,
+            "strategies": [{"driver": "html_catalog"}],
+        }
+    )
+    adapter = SimpleNamespace(url_error_count=0, enumeration_complete=True)
+    courses = list(
+        drivers.run_driver(
+            "html_catalog",
+            adapter,
+            seed_url,
+            provider,
+            {
+                "seed_urls": [seed_url],
+                "url_include": [r"/course/view\.php[\?&]id="],
+                "course_info_fallback_hosts": ["catalog.example.test"],
+                "max_pages": 3,
+            },
+            limit=25,
+            enable_modules=False,
+            transport="browser",
+        )
+    )
+
+    listing_requests = [request_url for request_url, _ in fetched if request_url in listing_urls]
+    assert listing_requests == listing_urls
+    course_requests = [
+        request_url for request_url, _ in fetched if "/course/info.php?" in request_url
+    ]
+    assert len(courses) == 25, course_requests[-5:]
+    assert [course.name for course in courses] == [
+        f"Public Course {course_id}" for course_id in range(1, 26)
+    ]
+    assert fetched[0] == (seed_url, True)
+    assert all(not render for url, render in fetched if url != seed_url)
+    assert adapter.enumeration_complete is False
+
+
+def test_html_catalog_renders_secondary_page_with_pagination_only_shell(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = "https://catalog.example.test"
+    seed_url = f"{root}/course/index.php"
+    second_page = f"{seed_url}?page=2"
+    course_urls = [
+        f"{root}/course/info.php?id={course_id}"
+        for course_id in (1, 2)
+    ]
+
+    def course_listing(course_id: int, *, include_next: bool) -> str:
+        next_link = (
+            f'<nav class="pagination"><a class="page-link" '
+            f'aria-label="Next page" href="{seed_url}?page={course_id + 1}">'
+            "Next page</a></nav>"
+            if include_next
+            else ""
+        )
+        return (
+            f'<main><a href="{course_urls[course_id - 1]}">'
+            f"Course {course_id}</a>{next_link}</main>"
+        )
+
+    course_pages = {
+        url: _jsonld_course_page(
+            url,
+            f"Public Course {course_id}",
+            "A substantive public course description with clear learning "
+            "outcomes and practical activities.",
+        )
+        for course_id, url in enumerate(course_urls, start=1)
+    }
+    static_shell = (
+        f'<nav class="pagination"><a class="page-link" '
+        f'href="{seed_url}?page=">Current page</a>'
+        f'<a class="page-link" aria-label="Next page" '
+        f'href="{seed_url}?page=3">Next page</a></nav>'
+    )
+    assert Parser.extract_catalog_links(
+        Parser.parse_html(static_shell),
+        second_page,
+        allowed_hosts=["catalog.example.test"],
+    ) == [f"{seed_url}?page=3"]
+    fetched: list[tuple[str, bool]] = []
+
+    class MemoryCrawler:
+        def __init__(self, **kwargs: Any) -> None:
+            del kwargs
+
+        def __enter__(self) -> MemoryCrawler:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            del args
+
+        def _validate_safe_url(self, url: str, *args: Any, **kwargs: Any) -> None:
+            del args, kwargs
+            assert urlsplit(url).hostname == "catalog.example.test"
+
+        def get(self, url: str, **kwargs: Any) -> str:
+            render = kwargs.get("render", False)
+            fetched.append((url, render))
+            if url == seed_url:
+                return course_listing(1, include_next=True)
+            if url == second_page and render:
+                return course_listing(2, include_next=False)
+            if url == second_page:
+                return static_shell
+            return course_pages[url]
+
+    monkeypatch.setattr(drivers, "Crawler", MemoryCrawler)
+    provider = ProviderDefinition.model_validate(
+        {
+            "id": "test_catalog",
+            "name": "Test Catalog",
+            "base_url": seed_url,
+            "allowed_hosts": ["catalog.example.test"],
+            "default_language": "en",
+            "recommended_limit": 0,
+            "requires_browser": True,
+            "datacenter_waf_sensitive": False,
+            "strategies": [{"driver": "html_catalog"}],
+        }
+    )
+    adapter = SimpleNamespace(url_error_count=0, enumeration_complete=True)
+    courses = list(
+        drivers.run_driver(
+            "html_catalog",
+            adapter,
+            seed_url,
+            provider,
+            {
+                "seed_urls": [seed_url],
+                "url_include": [r"/course/info\.php[\?&]id="],
+                "course_info_fallback_hosts": ["catalog.example.test"],
+                "max_pages": 10,
+            },
+            limit=2,
+            enable_modules=False,
+            transport="browser",
+        )
+    )
+
+    assert [course.name for course in courses] == ["Public Course 1", "Public Course 2"]
+    assert (second_page, False) in fetched
+    assert (second_page, True) in fetched
+    assert adapter.enumeration_complete is False
+
+
+def test_html_catalog_prioritizes_details_before_twenty_page_pagination(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = "https://catalog.example.test"
+    seed_url = f"{root}/course/index.php"
+    listing_urls = [
+        seed_url,
+        *(f"{seed_url}?page={page_number}" for page_number in range(2, 21)),
+    ]
+    listings: dict[str, str] = {}
+    course_pages: dict[str, str] = {}
+    for page_number, listing_url in enumerate(listing_urls, start=1):
+        first_course_id = (page_number - 1) * 10 + 1
+        links = "".join(
+            f'<a href="/course/info.php?id={course_id}">'
+            f"Public Course {course_id}</a>"
+            for course_id in range(first_course_id, first_course_id + 10)
+        )
+        next_link = (
+            f'<nav class="pagination"><a class="page-link" '
+            f'aria-label="Next page" href="{listing_urls[page_number]}">'
+            "Next page</a></nav>"
+            if page_number < len(listing_urls)
+            else ""
+        )
+        listings[listing_url] = f"<main>{links}{next_link}</main>"
+        for course_id in range(first_course_id, first_course_id + 10):
+            info_url = f"{root}/course/info.php?id={course_id}"
+            course_pages[info_url] = _jsonld_course_page(
+                info_url,
+                f"Public Course {course_id}",
+                "A substantive public course description with clear learning "
+                "outcomes and practical activities.",
+            )
+
+    second_page = listing_urls[1]
+    static_shell = (
+        f'<nav class="pagination"><a class="page-link" '
+        f'aria-label="Next page" href="{listing_urls[2]}">'
+        "Next page</a></nav>"
+    )
+    fetched: list[tuple[str, bool]] = []
+
+    class MemoryCrawler:
+        def __init__(self, **kwargs: Any) -> None:
+            del kwargs
+
+        def __enter__(self) -> MemoryCrawler:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            del args
+
+        def _validate_safe_url(self, url: str, *args: Any, **kwargs: Any) -> None:
+            del args, kwargs
+            assert urlsplit(url).hostname == "catalog.example.test"
+
+        def get(self, url: str, **kwargs: Any) -> str:
+            render = kwargs.get("render", False)
+            fetched.append((url, render))
+            if url == second_page and not render:
+                return static_shell
+            if url in listings:
+                assert render or url == second_page
+                return listings[url]
+            return course_pages[url]
+
+    monkeypatch.setattr(drivers, "Crawler", MemoryCrawler)
+    provider = ProviderDefinition.model_validate(
+        {
+            "id": "test_catalog",
+            "name": "Test Catalog",
+            "base_url": seed_url,
+            "allowed_hosts": ["catalog.example.test"],
+            "default_language": "en",
+            "recommended_limit": 0,
+            "requires_browser": True,
+            "datacenter_waf_sensitive": False,
+            "strategies": [{"driver": "html_catalog"}],
+        }
+    )
+    adapter = SimpleNamespace(url_error_count=0, enumeration_complete=True)
+    courses = list(
+        drivers.run_driver(
+            "html_catalog",
+            adapter,
+            seed_url,
+            provider,
+            {
+                "seed_urls": [seed_url],
+                "url_include": [r"/course/info\.php[\?&]id="],
+                "course_info_fallback_hosts": ["catalog.example.test"],
+                "max_pages": 100,
+            },
+            limit=25,
+            enable_modules=False,
+            transport="browser",
+        )
+    )
+
+    listing_requests = [
+        (request_url, render)
+        for request_url, render in fetched
+        if request_url in listings
+    ]
+    assert listing_requests == [
+        (seed_url, True),
+        (second_page, False),
+        (second_page, True),
+        (listing_urls[2], True),
+    ]
+    assert len(courses) == 25
+    assert [course.name for course in courses] == [
+        f"Public Course {course_id}" for course_id in range(1, 26)
+    ]
+    assert adapter.enumeration_complete is False
+
+
 def test_probe_stops_when_a_response_exceeds_the_byte_budget() -> None:
     client = _Client(
         {"https://catalog.example.test/": _Response(body=b"12345")}

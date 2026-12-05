@@ -89,6 +89,11 @@ _LEVEL_LABEL = re.compile(
     r"\b(?:nivel|niveau|level|difficulty|dificultad)\b",
     re.IGNORECASE,
 )
+_TOPIC_LABEL = re.compile(
+    r"\b(?:topic|subject(?:\s+area)?|theme|thematic area|tema|assunto|"
+    r"sujet|th[eè]me|mati[eè]re)\b",
+    re.IGNORECASE,
+)
 _INLINE_DURATION = re.compile(
     r"\b(?:duraci[oó]n(?:\s+del\s+curso)?|dura[cç][aã]o(?:\s+do\s+curso)?|"
     r"duration(?:\s+of\s+the\s+course)?|dur[eé]e|length|longueur|"
@@ -407,7 +412,11 @@ def _labeled_values(soup: BeautifulSoup) -> list[tuple[str, str]]:
             )
     for label in soup.find_all(["strong", "span"]):
         label_text = label.get_text(" ", strip=True)
-        if not (_DURATION_LABEL.search(label_text) or _LEVEL_LABEL.search(label_text)):
+        if not (
+            _DURATION_LABEL.search(label_text)
+            or _LEVEL_LABEL.search(label_text)
+            or _TOPIC_LABEL.search(label_text)
+        ):
             continue
         value_element = adjacent_value(label)
         if value_element is not None:
@@ -543,11 +552,14 @@ def enrich_course_candidate_from_html(
     contextual_keywords = [
         value
         for label, value in pairs
-        if re.search(
-            r"\b(?:audience|public cible|learning objectives|objectives|"
-            r"objetivos|objectifs|category|categor[ií]a|cat[eé]gorie)\b",
-            label,
-            re.IGNORECASE,
+        if (
+            _TOPIC_LABEL.search(label)
+            or re.search(
+                r"\b(?:audience|public cible|learning objectives|objectives|"
+                r"objetivos|objectifs|category|categor[ií]a|cat[eé]gorie)\b",
+                label,
+                re.IGNORECASE,
+            )
         )
         and value
     ]

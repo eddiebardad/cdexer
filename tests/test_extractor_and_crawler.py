@@ -9,7 +9,7 @@ from playwright.sync_api import Error as PlaywrightError
 
 from core.crawler import Crawler, crawl_site
 from core.exceptions import ScraperException
-from core.extractor import extract_course_candidates
+from core.extractor import enrich_course_candidate_from_html, extract_course_candidates
 from core.parser import Parser, parse_course_page
 
 
@@ -58,6 +58,26 @@ def test_jsonld_graph_candidate_flattens_course_instance_fields() -> None:
     assert course.provider == "Open Academy"
     assert course.authors == ["Ada Lovelace"]
     assert course.time_required == "PT2H"
+
+
+def test_explicit_topic_and_subject_labels_enrich_course_keywords() -> None:
+    url = "https://academy.example/courses/inclusion"
+    html = """
+    <dl><dt>Topic</dt><dd>Humanitarian action</dd></dl>
+    <div><span>Subject:</span><span>Child protection</span></div>
+    """
+
+    enriched = enrich_course_candidate_from_html(
+        {
+            "name": "Inclusive response",
+            "url": url,
+            "description": "A course description with substantive learning outcomes.",
+        },
+        html,
+        url,
+    )
+
+    assert enriched["keywords"] == ["Humanitarian action", "Child protection"]
 
 
 def test_jsonld_traverses_main_entity_and_item_list_elements() -> None:

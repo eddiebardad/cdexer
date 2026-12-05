@@ -1,10 +1,10 @@
 # Guía de usuario y operación
 
-Guía práctica para ejecutar cdexer 1.2.4 como programa CLI independiente en Python. Extrae, normaliza y clasifica metadatos de cursos abiertos; no descarga ni aloja el contenido del curso.
+Guía práctica para ejecutar cdexer 1.2.5 como programa CLI independiente en Python. Extrae, normaliza y clasifica metadatos de cursos abiertos; no descarga ni aloja el contenido del curso.
 
 El CLI no requiere servidor, base de datos externa, n8n, Omeka S ni DexGrid. Para extraer datos sí necesita acceso de red a los catálogos de los proveedores seleccionados.
 
-El comando principal es `cdexer`; el ejecutable `cursodex` se mantiene como alias de compatibilidad hacia `cdexer` y ambos muestran `cdexer 1.2.4`.
+El comando principal es `cdexer`; el ejecutable `cursodex` se mantiene como alias de compatibilidad hacia `cdexer` y ambos muestran `cdexer 1.2.5`.
 
 ## 1. Instalación desde cero
 
@@ -141,6 +141,8 @@ Desde v1.2.3, las categorías mantienen sus 17 términos preferidos en español 
 
 Desde v1.2.4, `max_pages` de `html_catalog` limita las páginas de navegación, no las fichas individuales. Los perfiles sugeridos por `probe` admiten cientos de cursos y mantienen un tope global de URLs; en transporte browser, las fichas de hosts confirmados con `course_info_fallback_hosts` se solicitan primero por HTTPX estático.
 
+Desde v1.2.5, los enlaces de paginación reconocibles se conservan aunque estén dentro de elementos de navegación. Si una página secundaria devuelve solo controles de paginación en HTTP estático, `html_catalog` la vuelve a solicitar con Playwright en transporte browser para obtener las fichas hidratadas; sus páginas hermanas del mismo path se renderizan directamente. El driver procesa las fichas pendientes antes de abrir otra página de listado y aplica el límite en lotes, sin recorrer páginas innecesarias. Estas reglas son genéricas y no dependen del host. El conector NetAcad autoriza los subrecursos públicos de API y estado de autenticación que necesita su catálogo actual, manteniendo separada la navegación principal.
+
 Si `--limit` positivo detiene el recorrido antes de reunir el número solicitado, el CLI publica el lote no vacío y el footer JSONL marca `enumeration_complete: false` y `full_catalog: false`. Si el catálogo se agota antes del límite, la enumeración queda completa y `full_catalog` sigue siendo false por el límite solicitado. Sin límite, un fallo o truncamiento real impide publicar; un lote vacío nunca sustituye un destino previo. Un resultado limpio sin cursos conserva el código de salida `2`.
 
 Si la respuesta HTTP 2xx no contiene suficientes candidatos, o HTTP devuelve 403/503 sin una señal de desafío, `--try-browser` puede renderizar la semilla y seguir las fichas dentro de los límites de tiempo, bytes y páginas. Los hosts de scripts/XHR se fijan a IPs globales verificadas; navegación a hosts no permitidos y subrecursos sin pin se bloquean, e imágenes, vídeo y fuentes se abortan. Un bloqueo o desafío CAPTCHA/Turnstile no activa reintento de navegador: el diagnóstico termina sin intentar eludir la protección del sitio.
@@ -197,7 +199,7 @@ uv run cdexer run -p openlearn --limit 0 --output openlearn.jsonl.gz --resume
 
 `--output -` selecciona JSON-LD si no se especifica otro formato. `stdout` se reserva para los datos; `stderr` lleva logs y el resumen estructurado.
 
-El comando raíz `uv run cdexer --version` o `uv run cdexer -V` imprime exactamente `cdexer 1.2.4` y termina con código `0`, sin logs ni `run_summary`. `uv run cdexer --help` también termina con código `0`.
+El comando raíz `uv run cdexer --version` o `uv run cdexer -V` imprime exactamente `cdexer 1.2.5` y termina con código `0`, sin logs ni `run_summary`. `uv run cdexer --help` también termina con código `0`.
 
 Los conectores descartan títulos exactos de registros de prueba o contenedores de staging antes de consumir `--limit`; no filtran cursos reales que mencionan pruebas de software o activos digitales. Aprende.org retira únicamente las frases de bienvenida al comienzo y las muletillas promocionales al final de las descripciones. El texto intermedio permanece intacto y, si el recorte deja una descripción vacía, el curso se conserva con `description=None`.
 

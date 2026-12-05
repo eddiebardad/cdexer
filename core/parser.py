@@ -438,6 +438,7 @@ class Parser:
             "pricing",
         }
         ranked: list[tuple[int, int, bool, str]] = []
+        pagination_links: list[tuple[int, str]] = []
         seen: set[str] = set()
         single_segment_cards: list[tuple[int, str, str, bool]] = []
         card_hints = {
@@ -488,6 +489,67 @@ class Parser:
             query_keys = {
                 key.casefold() for key, _ in urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
             }
+            query_pairs = urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
+            pagination_query_keys = {
+                "offset",
+                "page",
+                "page_index",
+                "pageindex",
+                "page_number",
+                "pagenumber",
+                "p",
+                "start",
+            }
+            anchor_classes: object = anchor.attrs.get("class", [])
+            class_tokens = (
+                {str(value).casefold() for value in anchor_classes}
+                if isinstance(anchor_classes, list)
+                else {str(anchor_classes).casefold()}
+            )
+            parent_pagination = any(
+                isinstance(parent, Tag)
+                and "pagination"
+                in " ".join(
+                    str(value)
+                    for value in (
+                        parent.attrs.get("class", [])
+                        if isinstance(parent.attrs.get("class", []), list)
+                        else [parent.attrs.get("class", "")]
+                    )
+                ).casefold()
+                for parent in anchor.parents
+            )
+            relation: object = anchor.attrs.get("rel", [])
+            relation_tokens = (
+                {str(value).casefold() for value in relation}
+                if isinstance(relation, list)
+                else {str(relation).casefold()}
+            )
+            pagination_marker = bool(
+                class_tokens.intersection({"page-link", "pagination", "pager"})
+                or parent_pagination
+                or "next" in relation_tokens
+                or "prev" in relation_tokens
+                or "previous" in relation_tokens
+                or re.search(
+                    r"\b(?:next|previous|prev)\s+page\b",
+                    str(anchor.attrs.get("aria-label", "")),
+                    re.IGNORECASE,
+                )
+            )
+            same_path_pagination = (
+                host == base_host
+                and parsed.path == urllib.parse.urlsplit(base_url).path
+                and query_keys.intersection(pagination_query_keys)
+                and pagination_marker
+            )
+            if same_path_pagination:
+                if any(
+                    key.casefold() in pagination_query_keys and value.strip()
+                    for key, value in query_pairs
+                ):
+                    pagination_links.append((position, url))
+                continue
             card_class = False
             class_text = ""
             for depth, parent in enumerate(anchor.parents):
@@ -559,7 +621,20 @@ class Parser:
         )
         if content_candidates_exist:
             ranked = [item for item in ranked if not item[2]]
-        return [url for _, _, _, url in ranked[:max_results]]
+        pagination_urls = list(
+            dict.fromkeys(url for _, url in sorted(pagination_links))
+        )
+        pagination_url_set = set(pagination_urls)
+        ranked_urls = [
+            url
+            for _, _, _, url in ranked
+            if url not in pagination_url_set
+        ]
+        regular_limit = max(0, max_results - min(max_results, len(pagination_urls)))
+        return [
+            *ranked_urls[:regular_limit],
+            *pagination_urls[:max_results],
+        ]
 
     @staticmethod
     def extract_catalog_cards(

@@ -149,7 +149,7 @@ Los Pasos 1–4C están completados y `cdexer v1.0.0` es el CLI autónomo vigent
 - `ProviderDefinition` valida `default_access_type` y `access_type_mode` (`fixed`/`detect`). En `fixed`, todos los cursos gratuitos heredan el valor por defecto; en `detect`, se conserva la inferencia explícita y se usa el default solo sin señales. `BatchQualityGate` no filtra credenciales: todos los `AccessType` son válidos si `is_accessible_for_free is True`.
 - `is_placeholder_course_title()` detecta únicamente títulos internos de prueba/staging; los proveedores y drivers lo aplican antes de consumir `--limit`, y `BatchQualityGate` lo repite como red de seguridad. No filtrar títulos legítimos que mencionen testing o digital assets.
 - Aprende.org solo elimina muletillas de bienvenida al inicio y promocionales al final de `description`; el texto intermedio no se toca y el resultado vacío permanece como `None`, sin descartar el curso.
-- `cdexer --version` / `cdexer -V` y los flags equivalentes del alias `cursodex` imprimen la versión declarada del producto (actualmente `cdexer 1.2.4`) en `stdout`, salen con código `0` y no emiten `run_summary`.
+- `cdexer --version` / `cdexer -V` y los flags equivalentes del alias `cursodex` imprimen la versión declarada del producto (actualmente `cdexer 1.2.5`) en `stdout`, salen con código `0` y no emiten `run_summary`.
 - JSONL usa líneas UTF-8 con LF, un footer `_cursodex_batch_eof` con conteo/hash/completitud y verificación previa a publicación atómica; `.jsonl.gz` y `.jsonld.gz` son extensiones admitidas.
 - `--limit 0` solicita el catálogo completo; `--resume` conserva un staging plano validable, `--since` filtra sitemaps por `<lastmod>` y `--cache-dir` guarda detalles opcionales de Aprende.org.
 - El footer JSONL marca `full_catalog` solo para enumeraciones completas sin límites, `--since` ni omisión WAF de proveedores; lectores deben aceptar footers históricos sin esa clave.
@@ -166,7 +166,7 @@ La referencia normativa, el inventario de sinónimos y los límites de las 17 ca
 - Cuatro proveedores activos: `ms_learn`, `openlearn`, `aprende` y `netacad`.
 - Taxonomía controlada de 17 categorías, 3 niveles educativos y 3 valores `AccessType`.
 - Tres formatos de salida: JSONL streaming con footer `_cursodex_batch_eof`, JSON-LD y CSV.
-- La línea base v1.0.0 recogía 530 casos; la suite actual de v1.2.4 recoge 658 tests offline y usa respuestas simuladas.
+- La línea base v1.0.0 recogía 530 casos; la suite actual de v1.2.5 recoge 662 tests offline y usa respuestas simuladas.
 
 ## H6.9 · Vocabulario y normalización multilingües
 

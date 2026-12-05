@@ -331,6 +331,7 @@ class NetacadProvider(ProviderBase):
                     target_url,
                     allowed_hosts=self.allowed_hosts,
                     reject_login_path=True,
+                    resource_hosts=("api.netacad.com", "auth.netacad.com"),
                 ) as page:
                     try:
                         page.wait_for_function(_COURSE_LINK_WAIT, timeout=15_000)

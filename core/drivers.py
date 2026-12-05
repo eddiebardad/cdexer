@@ -8,6 +8,7 @@ import re
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator
 from datetime import date, datetime
+from itertools import islice
 from typing import Any
 from urllib.parse import parse_qsl, urljoin, urlsplit
 
@@ -616,6 +617,32 @@ def _is_catalog_hub_url(url: str) -> bool:
     )
 
 
+def _is_same_path_pagination_url(current_url: str, candidate_url: str) -> bool:
+    current = urlsplit(current_url)
+    candidate = urlsplit(candidate_url)
+    if (
+        current.scheme.casefold() != candidate.scheme.casefold()
+        or current.netloc.casefold() != candidate.netloc.casefold()
+        or current.path != candidate.path
+    ):
+        return False
+    pagination_keys = {
+        "offset",
+        "page",
+        "page_index",
+        "pageindex",
+        "page_number",
+        "pagenumber",
+        "p",
+        "start",
+    }
+    candidate_keys = {
+        key.casefold()
+        for key, _ in parse_qsl(candidate.query, keep_blank_values=True)
+    }
+    return bool(candidate_keys.intersection(pagination_keys))
+
+
 def _is_course_detail_url(
     url: str,
     params: dict[str, Any],
@@ -1079,18 +1106,37 @@ def _html_catalog(
         )
         visited: set[str] = set()
         seed_urls = set(seeds)
-        queue = deque((seed, 0) for seed in seeds)
         card_hints_by_url: dict[str, CatalogCardHint] = {}
+        detail_queue: deque[tuple[str, int]] = deque()
+        navigation_queue: deque[tuple[str, int]] = deque()
+        visited_navigation_urls: set[str] = set()
+        browser_render_pagination_paths: set[tuple[str, str, str]] = set()
         emitted = 0
         navigation_pages = 0
+
+        def enqueue_catalog_url(candidate: str, depth: int) -> None:
+            candidate_params = _fallback_profile_params(params, candidate)
+            if _is_course_detail_url(
+                candidate,
+                candidate_params,
+                card_hints_by_url.get(candidate),
+            ):
+                detail_queue.append((candidate, depth))
+            else:
+                navigation_queue.append((candidate, depth))
+
+        for seed in seeds:
+            enqueue_catalog_url(seed, 0)
+
         try:
             with Crawler(render=params.get("_transport") == "browser") as crawler:
                 def records() -> Iterator[tuple[Course, str]]:
                     nonlocal navigation_pages
-                    while queue:
+                    while detail_queue or navigation_queue:
                         if len(visited) >= max_queued_urls:
                             state["complete"] = False
                             return
+                        queue = detail_queue if detail_queue else navigation_queue
                         page_url, depth = queue.popleft()
                         requested_url = page_url
                         preferred_info_url = _preferred_course_info_url(page_url, params)
@@ -1126,6 +1172,8 @@ def _html_catalog(
                             continue
                         visited.add(page_url)
                         visited.add(requested_url)
+                        if not is_detail_page:
+                            visited_navigation_urls.add(page_url)
                         fast_course_detail = (
                             is_detail_page
                             and _is_course_info_fallback_host(page_url, params)
@@ -1136,10 +1184,28 @@ def _html_catalog(
                             and not is_seed
                             and not is_detail_page
                         )
+                        same_path_pagination_sibling = secondary_navigation_page and any(
+                            previous_url != page_url
+                            and _is_same_path_pagination_url(previous_url, page_url)
+                            for previous_url in visited_navigation_urls
+                        )
+                        parsed_page_url = urlsplit(page_url)
+                        pagination_path_key = (
+                            parsed_page_url.scheme.casefold(),
+                            parsed_page_url.netloc.casefold(),
+                            parsed_page_url.path,
+                        )
                         render_page = (
                             browser_transport
                             and not fast_course_detail
-                            and not secondary_navigation_page
+                            and (
+                                not secondary_navigation_page
+                                or (
+                                    same_path_pagination_sibling
+                                    and pagination_path_key
+                                    in browser_render_pagination_paths
+                                )
+                            )
                         )
                         used_browser_fallback = render_page
                         try:
@@ -1172,6 +1238,10 @@ def _html_catalog(
                                     )
                                     continue
                                 used_browser_fallback = True
+                                if same_path_pagination_sibling:
+                                    browser_render_pagination_paths.add(
+                                        pagination_path_key
+                                    )
                             else:
                                 fallback_url = course_info_fallback_url(page_url)
                                 if (
@@ -1218,16 +1288,20 @@ def _html_catalog(
                                 ),
                                 card_hint=card_hint,
                             )
+                            static_catalog_links = Parser.extract_catalog_links(
+                                static_soup,
+                                page_url,
+                                allowed_hosts=provider.allowed_hosts,
+                            )
                             has_static_links = bool(
                                 Parser.extract_catalog_cards(
                                     static_soup,
                                     page_url,
                                     allowed_hosts=provider.allowed_hosts,
                                 )
-                                or Parser.extract_catalog_links(
-                                    static_soup,
-                                    page_url,
-                                    allowed_hosts=provider.allowed_hosts,
+                                or any(
+                                    not _is_same_path_pagination_url(page_url, link)
+                                    for link in static_catalog_links
                                 )
                             )
                             if has_static_course is None and not has_static_links:
@@ -1249,6 +1323,11 @@ def _html_catalog(
                                         browser_exc,
                                     )
                                     continue
+                                used_browser_fallback = True
+                                if same_path_pagination_sibling:
+                                    browser_render_pagination_paths.add(
+                                        pagination_path_key
+                                    )
                         profile_params = _fallback_profile_params(params, page_url)
                         parsed = CoursehoodGate.parse_page(
                             html,
@@ -1333,10 +1412,20 @@ def _html_catalog(
                                 and not _is_catalog_hub_url(link)
                             ):
                                 continue
-                            if len(queue) + len(visited) >= max_queued_urls:
+                            if (
+                                len(detail_queue)
+                                + len(navigation_queue)
+                                + len(visited)
+                                >= max_queued_urls
+                            ):
                                 state["complete"] = False
                                 break
-                            queue.append((link, depth + 1))
+                            link_depth = (
+                                depth
+                                if _is_same_path_pagination_url(page_url, link)
+                                else depth + 1
+                            )
+                            enqueue_catalog_url(link, link_depth)
                         next_selector = params.get("next_page_selector")
                         if isinstance(next_selector, str):
                             next_link = soup.select_one(next_selector)
@@ -1344,17 +1433,48 @@ def _html_catalog(
                             if isinstance(href, str):
                                 next_url = urljoin(page_url, href)
                                 if next_url not in visited and _matches_profile_url(next_url, params):
-                                    if len(queue) + len(visited) >= max_queued_urls:
+                                    if (
+                                        len(detail_queue)
+                                        + len(navigation_queue)
+                                        + len(visited)
+                                        >= max_queued_urls
+                                    ):
                                         state["complete"] = False
                                     else:
-                                        queue.append((next_url, depth + 1))
+                                        next_depth = (
+                                            depth
+                                            if _is_same_path_pagination_url(
+                                                page_url,
+                                                next_url,
+                                            )
+                                            else depth + 1
+                                        )
+                                        enqueue_catalog_url(next_url, next_depth)
 
-                for course in CoursehoodGate.filter_batch(records()):
-                    yield course
-                    emitted += 1
-                    if limit > 0 and emitted >= limit:
-                        state["complete"] = False
+                if limit > 0:
+                    record_iterator = records()
+                    pending_records: list[tuple[Course, str]] = []
+                    batch_size = limit
+                    while emitted < limit:
+                        remaining = limit - emitted
+                        next_records = list(islice(record_iterator, batch_size))
+                        pending_records.extend(next_records)
+                        filtered_courses = list(
+                            CoursehoodGate.filter_batch(pending_records)
+                        )
+                        exhausted = len(next_records) < batch_size
+                        if len(filtered_courses) < remaining and not exhausted:
+                            batch_size = remaining - len(filtered_courses)
+                            continue
+                        for course in filtered_courses[:remaining]:
+                            yield course
+                            emitted += 1
+                        if emitted >= limit:
+                            state["complete"] = False
                         break
+                else:
+                    for course in CoursehoodGate.filter_batch(records()):
+                        yield course
         finally:
             adapter.url_error_count = state["url_error_count"]
             adapter.enumeration_complete = bool(

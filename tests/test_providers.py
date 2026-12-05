@@ -155,6 +155,8 @@ def _netacad_card(
 
 
 class _FakePage:
+    url = "https://www.netacad.com/catalogs/learn?category=course"
+
     def __init__(self, html: str, wait_timeouts: list[int]) -> None:
         self.html = html
         self.wait_timeouts = wait_timeouts
@@ -190,7 +192,7 @@ class _PaginatedFakePage:
     def __init__(self, pages: list[str]) -> None:
         self.pages = pages
         self.index = 0
-        self.url = NetacadProvider.default_url
+        self.url = "https://www.netacad.com/catalogs/learn?category=course"
 
     def wait_for_function(self, expression: str, timeout: int) -> None:
         del expression, timeout
@@ -214,9 +216,10 @@ class _PaginatedFakePage:
 def _mock_netacad_page(
     monkeypatch: pytest.MonkeyPatch,
     html: str,
-) -> tuple[list[str], list[int]]:
+) -> tuple[list[str], list[int], list[tuple[str, ...]]]:
     opened_urls: list[str] = []
     wait_timeouts: list[int] = []
+    resource_hosts_seen: list[tuple[str, ...]] = []
 
     @contextmanager
     def fake_open_page(
@@ -225,13 +228,15 @@ def _mock_netacad_page(
         wait_until: str = "domcontentloaded",
         allowed_hosts: tuple[str, ...] | None = None,
         reject_login_path: bool = False,
+        resource_hosts: tuple[str, ...] | None = None,
     ) -> Iterator[_FakePage]:
         del allowed_hosts, reject_login_path
         opened_urls.append(url)
+        resource_hosts_seen.append(resource_hosts or ())
         yield _FakePage(html, wait_timeouts)
 
     monkeypatch.setattr(Crawler, "open_page", fake_open_page)
-    return opened_urls, wait_timeouts
+    return opened_urls, wait_timeouts, resource_hosts_seen
 
 
 def test_provider_aliases_resolve_all_four_active_providers() -> None:
@@ -1587,7 +1592,10 @@ def test_netacad_uses_rendered_catalog_filters_paid_items_and_honors_limit(
       {_netacad_card("unknown-price", "Unknown Price", price=None)}
       {_netacad_card("free-two", "Free Two", price="Gratis", duration="30 Minutes", level="Intermediate")}
     </body></html>"""
-    opened_urls, wait_timeouts = _mock_netacad_page(monkeypatch, html)
+    opened_urls, wait_timeouts, resource_hosts_seen = _mock_netacad_page(
+        monkeypatch,
+        html,
+    )
 
     courses = list(
         NetacadProvider().scrape(
@@ -1609,6 +1617,7 @@ def test_netacad_uses_rendered_catalog_filters_paid_items_and_honors_limit(
     assert courses[1].access_type is AccessType.free_with_certificate
     assert opened_urls == [NetacadProvider.default_url]
     assert wait_timeouts == [15_000]
+    assert resource_hosts_seen == [("api.netacad.com", "auth.netacad.com")]
 
 
 @pytest.mark.parametrize(
@@ -1652,6 +1661,7 @@ def test_netacad_follows_multiple_catalog_pages(
     )
     page = _PaginatedFakePage([first_page, second_page])
     opened_urls: list[str] = []
+    resource_hosts_seen: list[tuple[str, ...]] = []
 
     @contextmanager
     def fake_open_page(
@@ -1660,9 +1670,11 @@ def test_netacad_follows_multiple_catalog_pages(
         wait_until: str = "domcontentloaded",
         allowed_hosts: tuple[str, ...] | None = None,
         reject_login_path: bool = False,
+        resource_hosts: tuple[str, ...] | None = None,
     ):
         del crawler, wait_until, allowed_hosts, reject_login_path
         opened_urls.append(url)
+        resource_hosts_seen.append(resource_hosts or ())
         yield page
 
     monkeypatch.setattr(Crawler, "open_page", fake_open_page)
@@ -1671,6 +1683,7 @@ def test_netacad_follows_multiple_catalog_pages(
     assert [course.name for course in courses] == ["Page One Course", "Page Two Course"]
     assert page.index == 1
     assert opened_urls == [NetacadProvider.default_url]
+    assert resource_hosts_seen == [("api.netacad.com", "auth.netacad.com")]
 
 
 def test_netacad_skips_placeholder_before_applying_limit(
@@ -1711,7 +1724,7 @@ def test_netacad_individual_detail_uses_extruct_and_requires_free_evidence(
         f'<script type="application/ld+json">{json.dumps(structured)}</script>'
         "<h1>Python Essentials 1</h1><p>Price: Free</p>"
     )
-    opened_urls, _ = _mock_netacad_page(monkeypatch, html)
+    opened_urls, _, _ = _mock_netacad_page(monkeypatch, html)
 
     courses = list(NetacadProvider().scrape(url, limit=1))
 

@@ -2,13 +2,13 @@
 
 **Documento de Gobernanza y Plan Maestro de Implementación**  
 **Proyecto:** Cursodex — proyecto de máster para la extracción e interoperabilidad de metadatos de cursos abiertos
-**Versión:** 1.2.4 (H6.10 implementado; Pasos 4A–4C completados)
+**Versión:** 1.2.5 (H6.11/H6.11b implementados; Pasos 4A–4C completados)
 **Fecha de corte:** Noviembre 2026 | **Hito Final:** 30 de abril de 2027  
 **Referencias normativas:** [ARCHITECTURE.md](./ARCHITECTURE.md), [.agent/rules/cursodex.md](./.agent/rules/cursodex.md)
 
 > **Alcance:** este plan conserva la arquitectura completa por fases. Este repositorio desarrolla y prueba exclusivamente el CLI autónomo de extracción en Python; no requiere servidor, base de datos externa, n8n, Omeka S ni DexGrid. Los hitos de integración, publicación y curación describen componentes externos del caso de uso en producción (`cursodex.com`), no dependencias para usar el CLI.
 >
-> **Release actual del CLI:** `cdexer v1.2.4`; `cursodex` se conserva como alias de compatibilidad. H6.7 amplía el descubrimiento genérico a catálogos Moodle/Totara, H6.8 precisa la publicación de lotes limitados, H6.9 incorpora entradas multilingües y normalización ISO, y H6.10 desacopla el presupuesto de páginas de navegación del de fichas y habilita lotes limitados parciales no vacíos.
+> **Release actual del CLI:** `cdexer v1.2.5`; `cursodex` se conserva como alias de compatibilidad. H6.7 amplía el descubrimiento genérico a catálogos Moodle/Totara, H6.8 precisa la publicación de lotes limitados, H6.9 incorpora entradas multilingües y normalización ISO, H6.10 desacopla el presupuesto de páginas de navegación del de fichas y habilita lotes limitados parciales no vacíos, H6.11 conserva la paginación genérica y repara la hidratación pública de NetAcad, y H6.11b prioriza fichas pendientes para detener a tiempo las corridas limitadas.
 
 ---
 
@@ -58,7 +58,7 @@ Cursodex es un proyecto de máster sobre metadatos abiertos, semánticos e inter
 
 ---
 
-## 2. Estado Actual Exacto del Repositorio (Snapshot v1.2.4)
+## 2. Estado Actual Exacto del Repositorio (Snapshot v1.2.5)
 
 **[Alcance: este repositorio — Extractor CLI]**
 
@@ -67,7 +67,7 @@ Cursodex es un proyecto de máster sobre metadatos abiertos, semánticos e inter
 El repositorio ha superado los **Pasos 1, 2, 3, 4A–4C, H6.1 y H6.3**, con validación de pruebas offline, lint y tipado:
 
 * **Gestión de Entorno y Gobernanza (`pyproject.toml`, `uv.lock`):**
-  * Entorno totalmente gestionado por `uv` (`link-mode = "copy"`), con paquete instalable y versión de release `1.2.4`.
+  * Entorno totalmente gestionado por `uv` (`link-mode = "copy"`), con paquete instalable y versión de release `1.2.5`.
   * Dependencias fijadas y reproducibles para HTTP (`httpx`, `playwright`), extracción (`extruct`, `beautifulsoup4`, `lxml`, `lxml-html-clean`, `html5lib`), modelo (`pydantic`, `pyyaml`) y CLI (`typer`, `click`, `typing-extensions`).
   * Dependencias de desarrollo completas (`pytest`, `pytest-httpx`, `respx`, `ruff`, `mypy`).
 
@@ -101,7 +101,7 @@ El repositorio ha superado los **Pasos 1, 2, 3, 4A–4C, H6.1 y H6.3**, con vali
   * Control de excepciones Click/Typer: captura `click.ClickException` para evitar la colisión nativa de código 2 de Click y anula el markup Rich (`rich_markup_mode=None`) para prevenir escapes ANSI en tuberías.
   * Invocación sin argumentos: emite mensaje a `stderr` con código 1 sin escribir en `stdout`.
 
-* **Calidad y Tests:** 658 tests offline, con mocks para proveedores y validación de Ruff/mypy incluyendo `tests/`.
+* **Calidad y Tests:** 662 tests offline, con mocks para proveedores y validación de Ruff/mypy incluyendo `tests/`.
 
 ---
 
@@ -115,7 +115,7 @@ El repositorio ha superado los **Pasos 1, 2, 3, 4A–4C, H6.1 y H6.3**, con vali
 
 El manifiesto semilla v1 contiene cuatro perfiles operativos: `ms_learn`, `openlearn`, `aprende` y `netacad`. El conjunto activo de cada ejecución, sin embargo, lo gobierna exclusivamente el manifiesto seleccionado por la precedencia documentada en H6.1; un archivo externo reemplaza por completo la semilla. HubSpot Academy se movió a `legacy/` y está excluido del tracking: su sitemap ya no publicaba rutas `/courses/` y la shell SPA española no ofrecía metadatos de curso utilizables en estático.
 
-### 2.3 Arquitectura modular y evolución hasta v1.2.4
+### 2.3 Arquitectura modular y evolución hasta v1.2.5
 
 `mappings/providers.yml` es el manifiesto semilla predeterminado: declara la identidad, los hosts válidos, el idioma y la política de credencial de sus perfiles, además de sus estrategias. En v1.1.0 se incorporó el manifiesto activo único por `--providers-file` > `CDEXER_PROVIDERS_FILE` > semilla predeterminada, sin overlays ni fusiones; esta regla permanece en v1.2.0. H6.3 amplía los drivers genéricos con descubrimiento de query IDs, tarjetas repetidas de slugs simples, dos saltos de navegación, priorización de sitemaps curriculares, SSR/Next Flight y diagnósticos separados para CDN pasivo y WAF. `core/manifest.py` valida el contrato con Pydantic y `core/drivers.py` registra los drivers específicos y declarativos.
 
@@ -517,5 +517,17 @@ Las 17 etiquetas canónicas españolas permanecen inmutables. `mappings/vocab_ma
 `html_catalog.max_pages` limita únicamente páginas de navegación/listado; las fichas coincidentes con el perfil o identificadas como tarjetas continúan dentro de un tope independiente de 5.000 URLs en cola/visitadas. Los perfiles existentes con `max_pages: 20` siguen siendo válidos y pueden extraer más de cien fichas, sin exceder el límite de navegación. `probe` sugiere hasta 250 páginas y el manifiesto acepta hasta 500 para `html_catalog`, `sitemap_html` y `jsonld_itemlist`. En transporte browser, las fichas de hosts que verificaron `course_info_fallback_hosts` se piden por HTTPX estático; los listados conservan el transporte browser.
 
 Con `--limit > 0`, un lote con al menos un curso válido se publica aunque se hayan extraído menos registros que el límite y `enumeration_complete` sea falso; su footer mantiene `full_catalog: false`. Sin límite, una enumeración incompleta continúa impidiendo la publicación. Se conserva el contrato de salida existente para cero cursos: código `2` cuando no hubo error técnico. Validación offline: **658 tests**; categorías canónicas, conectores expertos y `mappings/providers.yml` sin cambios; `SCHEMA_VERSION = "1.0.0"`.
+
+## 12. Cierre del release `cdexer v1.2.5` — H6.11
+
+`Parser.extract_catalog_links` conserva paginación reconocible en elementos de navegación. En `html_catalog` con transporte browser, las páginas secundarias se prueban primero por HTTP estático; si solo contienen controles de paginación y no curso ni enlaces de catálogo, se vuelven a renderizar para recoger las fichas hidratadas. La decisión es genérica y no añade reglas de dominio. El extractor enriquece `keywords` con valores explícitos de `Topic`/`Subject`.
+
+El conector especializado NetAcad permite los subrecursos públicos de `api.netacad.com` y `auth.netacad.com` que necesita el catálogo SPA actual; conserva su URL semilla antigua y no amplía los hosts de navegación. Los demás conectores semilla, `mappings/providers.yml`, las 17 categorías y `SCHEMA_VERSION = "1.0.0"` permanecen intactos. Validación offline: **661 tests**. NetAcad produjo 5/5 cursos en 8,95 s y 25/25 en 9,89 s. En Agora, con `html_catalog` (`transport: browser`, `course_info_fallback_hosts: [agora.unicef.org]`, `max_pages: 3`) y timeout HTTP de 15 s, `--limit 25` produjo 25 cursos en 55,73 s y `--limit 50` produjo 35 en 53,96 s; ambos terminaron con código `0`, `enumeration_complete: false` y `full_catalog: false`. Con `max_pages: 100`, las ejecuciones en vivo no terminaron dentro de 180 s, así que no se afirma cobertura completa del catálogo.
+
+### H6.11b · Cola detail-first en `html_catalog`
+
+La cola separa fichas y navegación; todas las fichas pendientes se procesan antes de abrir otra página de catálogo. En ejecuciones limitadas, los registros se validan en prefijos incrementales para detenerse al alcanzar el número de cursos válidos y conservar la deduplicación en el prefijo recorrido. Si una página de paginación hermanada confirma que el HTML estático es solo un cascarón, las siguientes páginas del mismo path se abren directamente con Playwright y evitan el HTTPX previo redundante.
+
+Validación en vivo con `max_pages: 100`: Agora produjo 25/25 cursos en 46,26 s con `--limit 25`, y 50/50 en 78,18 s con `--limit 50`; ambas ejecuciones terminaron con código `0`, `enumeration_complete: false` y `full_catalog: false`. Validación offline: **662 tests**.
 
 La integración con n8n, Omeka S, CSV Import / Bulk Import y DexGrid sigue siendo opcional y externa al repositorio; no es requisito para instalar ni ejecutar el CLI.
