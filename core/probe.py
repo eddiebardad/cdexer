@@ -2281,11 +2281,12 @@ def probe_site(
             selected_transport = "browser"
     provider_slug = suggested_id
     source_counts = Counter(selected_sources)
+    suggested_max_pages = min(500, max(250, len(sample_urls) + 1))
     if best_engine == "itemlist" and source_counts["itemlist"]:
         suggested_driver = "jsonld_itemlist"
         suggested_params: dict[str, Any] = {
             "seed_urls": [clean_seed],
-            "max_pages": max(20, len(sample_urls) + 1),
+            "max_pages": suggested_max_pages,
             "follow_detail": True,
         }
     elif (
@@ -2310,7 +2311,7 @@ def probe_site(
                 "url_include": include_patterns,
                 "url_exclude": [],
                 "allow_dom_fallback": True,
-                "max_pages": max(20, len(sample_urls) + 1),
+                "max_pages": suggested_max_pages,
             }
     else:
         suggested_driver = "html_catalog"
@@ -2319,7 +2320,7 @@ def probe_site(
             "url_include": include_patterns,
             "url_exclude": [],
             "allow_dom_fallback": True,
-            "max_pages": max(20, len(sample_urls) + 1),
+            "max_pages": suggested_max_pages,
         }
     if suggested_driver == "html_catalog" and course_info_fallback_hosts:
         suggested_params["course_info_fallback_hosts"] = sorted(

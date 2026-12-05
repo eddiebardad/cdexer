@@ -429,6 +429,167 @@ def test_html_catalog_two_hop_cycle_terminates_without_revisiting_pages(
     ]
 
 
+def test_html_catalog_browser_uses_http_for_known_course_info_details(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = "https://catalog.example.test"
+    seed_url = f"{root}/course/index.php"
+    info_url = f"{root}/course/info.php?id=42"
+    course_html = """
+    <script type="application/ld+json">
+      {"@context":"https://schema.org","@type":"Course",
+       "name":"Public Course","description":"A substantive public course description.",
+       "inLanguage":"en"}
+    </script>
+    """
+    pages = {
+        seed_url: '<a href="/course/view.php?id=42">Course</a>',
+        info_url: course_html,
+    }
+    fetched: list[tuple[str, bool]] = []
+
+    class MemoryCrawler:
+        def __init__(self, **kwargs: Any) -> None:
+            del kwargs
+
+        def __enter__(self) -> MemoryCrawler:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            del args
+
+        def _validate_safe_url(self, url: str, *args: Any, **kwargs: Any) -> None:
+            del args, kwargs
+            assert urlsplit(url).hostname == "catalog.example.test"
+
+        def get(self, url: str, **kwargs: Any) -> str:
+            fetched.append((url, kwargs.get("render", False)))
+            return pages[url]
+
+    monkeypatch.setattr(drivers, "Crawler", MemoryCrawler)
+    provider = ProviderDefinition.model_validate(
+        {
+            "id": "test_catalog",
+            "name": "Test Catalog",
+            "base_url": seed_url,
+            "allowed_hosts": ["catalog.example.test"],
+            "default_language": "en",
+            "recommended_limit": 0,
+            "requires_browser": True,
+            "datacenter_waf_sensitive": False,
+            "strategies": [{"driver": "html_catalog"}],
+        }
+    )
+    adapter = SimpleNamespace(url_error_count=0, enumeration_complete=False)
+    courses = list(
+        drivers.run_driver(
+            "html_catalog",
+            adapter,
+            seed_url,
+            provider,
+            {
+                "seed_urls": [seed_url],
+                "url_include": [r"/course/view\.php[\?&]id="],
+                "course_info_fallback_hosts": ["catalog.example.test"],
+                "max_pages": 1,
+            },
+            limit=0,
+            enable_modules=False,
+            transport="browser",
+        )
+    )
+
+    assert [course.name for course in courses] == ["Public Course"]
+    assert fetched == [(seed_url, True), (info_url, False)]
+    assert adapter.enumeration_complete is True
+
+
+def test_html_catalog_navigation_cap_does_not_block_queued_course_details(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = "https://catalog.example.test"
+    seed_url = f"{root}/catalog"
+    first_category = f"{root}/category/first?categoryid=1"
+    second_category = f"{root}/category/second?categoryid=2"
+    course_url = f"{root}/courses/one"
+    course_html = """
+    <script type="application/ld+json">
+      {"@context":"https://schema.org","@type":"Course","name":"Queued Course",
+       "description":"A substantive course description with clear learning outcomes.",
+       "inLanguage":"en"}
+    </script>
+    """
+    pages = {
+        seed_url: (
+            '<a href="/category/first?categoryid=1">First</a>'
+            '<a href="/category/second?categoryid=2">Second</a>'
+        ),
+        first_category: '<a href="/courses/one">Course</a>',
+        second_category: "",
+        course_url: course_html,
+    }
+    fetched: list[tuple[str, bool]] = []
+
+    class MemoryCrawler:
+        def __init__(self, **kwargs: Any) -> None:
+            del kwargs
+
+        def __enter__(self) -> MemoryCrawler:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            del args
+
+        def _validate_safe_url(self, url: str, *args: Any, **kwargs: Any) -> None:
+            del args, kwargs
+            assert urlsplit(url).hostname == "catalog.example.test"
+
+        def get(self, url: str, **kwargs: Any) -> str:
+            fetched.append((url, kwargs.get("render", False)))
+            return pages[url]
+
+    monkeypatch.setattr(drivers, "Crawler", MemoryCrawler)
+    provider = ProviderDefinition.model_validate(
+        {
+            "id": "test_catalog",
+            "name": "Test Catalog",
+            "base_url": seed_url,
+            "allowed_hosts": ["catalog.example.test"],
+            "default_language": "en",
+            "recommended_limit": 0,
+            "requires_browser": True,
+            "datacenter_waf_sensitive": False,
+            "strategies": [{"driver": "html_catalog"}],
+        }
+    )
+    adapter = SimpleNamespace(url_error_count=0, enumeration_complete=True)
+    courses = list(
+        drivers.run_driver(
+            "html_catalog",
+            adapter,
+            seed_url,
+            provider,
+            {
+                "seed_urls": [seed_url],
+                "url_include": [r"/courses/"],
+                "course_info_fallback_hosts": ["catalog.example.test"],
+                "max_pages": 2,
+            },
+            limit=0,
+            enable_modules=False,
+            transport="browser",
+        )
+    )
+
+    assert [course.name for course in courses] == ["Queued Course"]
+    assert fetched == [
+        (seed_url, True),
+        (first_category, False),
+        (course_url, False),
+    ]
+    assert adapter.enumeration_complete is False
+
+
 def test_probe_stops_when_a_response_exceeds_the_byte_budget() -> None:
     client = _Client(
         {"https://catalog.example.test/": _Response(body=b"12345")}
@@ -1819,6 +1980,7 @@ def test_moodle_info_fallback_round_trips_through_suggested_provider(
     suggested = ProviderDefinition.model_validate(result["suggested_provider"])
     assert suggested.strategies[0].driver == "html_catalog"
     assert r"/course/info\.php\?id=" in suggested.strategies[0].params["url_include"]
+    assert suggested.strategies[0].params["max_pages"] >= 250
     assert suggested.strategies[0].params["course_info_fallback_hosts"] == [
         "campus.example.test"
     ]

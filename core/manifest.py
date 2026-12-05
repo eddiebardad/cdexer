@@ -59,7 +59,7 @@ class _SitemapJsonLdParams(BaseModel):
 class _SitemapHtmlParams(_SafePatternParams):
     sitemap_urls: list[str] = Field(default_factory=list, max_length=100)
     robots_url: str | None = None
-    max_pages: int = Field(default=100, ge=1, le=100)
+    max_pages: int = Field(default=500, ge=1, le=500)
     selectors: dict[str, str] = Field(default_factory=dict)
     allow_dom_fallback: bool = True
 
@@ -67,7 +67,7 @@ class _SitemapHtmlParams(_SafePatternParams):
 class _JsonLdItemListParams(_SafePatternParams):
     seed_urls: list[str] = Field(default_factory=list, max_length=50)
     base_url: str | None = None
-    max_pages: int = Field(default=100, ge=1, le=100)
+    max_pages: int = Field(default=500, ge=1, le=500)
     follow_detail: bool = True
 
 
@@ -76,7 +76,7 @@ class _HtmlCatalogParams(_SafePatternParams):
     base_url: str | None = None
     course_info_fallback_hosts: list[str] = Field(default_factory=list, max_length=50)
     next_page_selector: str | None = None
-    max_pages: int = Field(default=20, ge=1, le=50)
+    max_pages: int = Field(default=100, ge=1, le=500)
     complete_when_exhausted: bool = True
     selectors: dict[str, str] = Field(default_factory=dict)
     allow_dom_fallback: bool = True

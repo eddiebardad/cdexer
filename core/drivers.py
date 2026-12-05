@@ -45,6 +45,7 @@ from utils.logger import get_logger
 
 logger = get_logger(__name__)
 MAX_SITEMAP_URLS = 50_000
+MAX_HTML_CATALOG_URLS = 5_000
 
 Driver = Callable[
     [Any, str, ProviderDefinition, dict[str, Any], int, bool],
@@ -606,9 +607,37 @@ def _is_catalog_hub_url(url: str) -> bool:
                 "/learning",
                 "/browse",
                 "/course/index.php",
+                "/course/search.php",
+                "/search",
+                "/search.php",
+                "/category.php",
             )
         )
     )
+
+
+def _is_course_detail_url(
+    url: str,
+    params: dict[str, Any],
+    card_hint: CatalogCardHint | None,
+) -> bool:
+    if card_hint is not None:
+        return True
+    parsed = urlsplit(url)
+    path = parsed.path.casefold()
+    if path.endswith(
+        ("/course/view.php", "/course/info.php", "/enrol/index.php")
+    ):
+        return True
+    if _is_catalog_hub_url(url):
+        return False
+    query_keys = {
+        key.casefold()
+        for key, _ in parse_qsl(parsed.query, keep_blank_values=True)
+    }
+    if query_keys.intersection({"page", "page_no", "offset", "start"}):
+        return False
+    return _matches_profile_url(url, params)
 
 
 def _safe_course_url(
@@ -729,7 +758,7 @@ def _sitemap_locations(
 ) -> list[str]:
     configured = params.get("sitemap_urls")
     sitemap_urls = list(configured) if isinstance(configured, list) else []
-    max_pages = int(params.get("max_pages", 100))
+    max_pages = int(params.get("max_pages", 500))
     if not sitemap_urls:
         origin = f"https://{urlsplit(provider.base_url).netloc}"
         robots_url = params.get("robots_url") or f"{origin}/robots.txt"
@@ -929,7 +958,7 @@ def _jsonld_itemlist(
     def iter_courses() -> Iterator[Course]:
         state: dict[str, Any] = {"url_error_count": 0, "complete": True}
         seeds = params.get("seed_urls") or [params.get("base_url") or url]
-        max_pages = int(params.get("max_pages", 100))
+        max_pages = int(params.get("max_pages", 500))
         emitted = 0
         entry_count = 0
         enumeration_verified = False
@@ -1014,15 +1043,19 @@ def _jsonld_itemlist(
 
 
 def _preferred_course_info_url(url: str, params: dict[str, Any]) -> str | None:
+    if not _is_course_info_fallback_host(url, params):
+        return None
+    return course_info_fallback_url(url)
+
+
+def _is_course_info_fallback_host(url: str, params: dict[str, Any]) -> bool:
     fallback_hosts = params.get("course_info_fallback_hosts")
     if not isinstance(fallback_hosts, list) or not all(
         isinstance(host, str) for host in fallback_hosts
     ):
-        return None
+        return False
     host = (urlsplit(url).hostname or "").casefold()
-    if host not in {fallback_host.casefold() for fallback_host in fallback_hosts}:
-        return None
-    return course_info_fallback_url(url)
+    return host in {fallback_host.casefold() for fallback_host in fallback_hosts}
 
 
 @register_driver("html_catalog")
@@ -1039,21 +1072,23 @@ def _html_catalog(
     def iter_courses() -> Iterator[Course]:
         state: dict[str, Any] = {"url_error_count": 0, "complete": True}
         seeds = params.get("seed_urls") or [params.get("base_url") or url]
-        max_pages = int(params.get("max_pages", 20))
-        max_queued_urls = max_pages * 100
+        max_pages = int(params.get("max_pages", 100))
+        max_queued_urls = min(
+            MAX_HTML_CATALOG_URLS,
+            max(100, max_pages * 100),
+        )
         visited: set[str] = set()
         seed_urls = set(seeds)
         queue = deque((seed, 0) for seed in seeds)
         card_hints_by_url: dict[str, CatalogCardHint] = {}
         emitted = 0
-        reached_page_cap = False
+        navigation_pages = 0
         try:
             with Crawler(render=params.get("_transport") == "browser") as crawler:
                 def records() -> Iterator[tuple[Course, str]]:
-                    nonlocal reached_page_cap
+                    nonlocal navigation_pages
                     while queue:
-                        if len(visited) >= max_pages:
-                            reached_page_cap = True
+                        if len(visited) >= max_queued_urls:
                             state["complete"] = False
                             return
                         page_url, depth = queue.popleft()
@@ -1063,64 +1098,157 @@ def _html_catalog(
                             page_url = preferred_info_url
                         if requested_url in visited or page_url in visited:
                             continue
+                        card_hint = (
+                            card_hints_by_url.get(requested_url)
+                            or card_hints_by_url.get(page_url)
+                        )
+                        profile_params = _fallback_profile_params(params, page_url)
+                        is_seed = requested_url in seed_urls or page_url in seed_urls
+                        if (
+                            not is_seed
+                            and not _matches_profile_url(page_url, profile_params)
+                            and not _is_catalog_hub_url(page_url)
+                        ):
+                            continue
+                        is_detail_page = _is_course_detail_url(
+                            page_url,
+                            profile_params,
+                            card_hint,
+                        )
+                        if not is_detail_page:
+                            if navigation_pages >= max_pages:
+                                state["complete"] = False
+                                continue
+                            navigation_pages += 1
                         if not _safe_course_url(crawler, provider, page_url):
                             state["url_error_count"] += 1
                             state["complete"] = False
                             continue
                         visited.add(page_url)
                         visited.add(requested_url)
-                        card_hint = (
-                            card_hints_by_url.get(requested_url)
-                            or card_hints_by_url.get(page_url)
+                        fast_course_detail = (
+                            is_detail_page
+                            and _is_course_info_fallback_host(page_url, params)
                         )
-                        is_seed = page_url in seed_urls
-                        if (
-                            not is_seed
-                            and not _matches_profile_url(page_url, params)
-                            and not _is_catalog_hub_url(page_url)
-                        ):
-                            continue
+                        browser_transport = params.get("_transport") == "browser"
+                        secondary_navigation_page = (
+                            browser_transport
+                            and not is_seed
+                            and not is_detail_page
+                        )
+                        render_page = (
+                            browser_transport
+                            and not fast_course_detail
+                            and not secondary_navigation_page
+                        )
+                        used_browser_fallback = render_page
                         try:
                             html = crawler.get(
                                 page_url,
-                                render=params.get("_transport") == "browser",
+                                render=render_page,
                                 expected_format="html",
                                 allowed_hosts=provider.allowed_hosts,
                                 reject_login_path=card_hint is None,
                             )
                         except (NetworkError, ParsingError) as exc:
-                            fallback_url = course_info_fallback_url(page_url)
-                            if (
-                                fallback_url is None
-                                or not _safe_course_url(crawler, provider, fallback_url)
-                            ):
-                                state["url_error_count"] += 1
-                                state["complete"] = False
-                                logger.warning(
-                                    "HTML catalog page skipped url=%s error=%s",
+                            if secondary_navigation_page:
+                                try:
+                                    html = crawler.get(
+                                        page_url,
+                                        render=True,
+                                        expected_format="html",
+                                        allowed_hosts=provider.allowed_hosts,
+                                        reject_login_path=card_hint is None,
+                                    )
+                                except (NetworkError, ParsingError) as browser_exc:
+                                    state["url_error_count"] += 1
+                                    state["complete"] = False
+                                    logger.warning(
+                                        "HTML catalog navigation skipped url=%s "
+                                        "http_error=%s browser_error=%s",
+                                        page_url,
+                                        exc,
+                                        browser_exc,
+                                    )
+                                    continue
+                                used_browser_fallback = True
+                            else:
+                                fallback_url = course_info_fallback_url(page_url)
+                                if (
+                                    fallback_url is None
+                                    or not _safe_course_url(crawler, provider, fallback_url)
+                                ):
+                                    state["url_error_count"] += 1
+                                    state["complete"] = False
+                                    logger.warning(
+                                        "HTML catalog page skipped url=%s error=%s",
+                                        page_url,
+                                        exc,
+                                    )
+                                    continue
+                                try:
+                                    html = crawler.get(
+                                        fallback_url,
+                                        render=False,
+                                        expected_format="html",
+                                        allowed_hosts=provider.allowed_hosts,
+                                        reject_login_path=True,
+                                    )
+                                    page_url = fallback_url
+                                except (NetworkError, ParsingError) as fallback_exc:
+                                    state["url_error_count"] += 1
+                                    state["complete"] = False
+                                    logger.warning(
+                                        "HTML catalog page skipped url=%s error=%s "
+                                        "fallback_error=%s",
+                                        page_url,
+                                        exc,
+                                        fallback_exc,
+                                    )
+                                    continue
+                        if secondary_navigation_page and not used_browser_fallback:
+                            static_soup = Parser.parse_html(html)
+                            has_static_course = CoursehoodGate.parse_page(
+                                html,
+                                page_url,
+                                _course_defaults(provider),
+                                profile_params,
+                                allow_dom_fallback=bool(
+                                    params.get("allow_dom_fallback", True)
+                                ),
+                                card_hint=card_hint,
+                            )
+                            has_static_links = bool(
+                                Parser.extract_catalog_cards(
+                                    static_soup,
                                     page_url,
-                                    exc,
-                                )
-                                continue
-                            try:
-                                html = crawler.get(
-                                    fallback_url,
-                                    render=False,
-                                    expected_format="html",
                                     allowed_hosts=provider.allowed_hosts,
-                                    reject_login_path=True,
                                 )
-                                page_url = fallback_url
-                            except (NetworkError, ParsingError) as fallback_exc:
-                                state["url_error_count"] += 1
-                                state["complete"] = False
-                                logger.warning(
-                                    "HTML catalog page skipped url=%s error=%s fallback_error=%s",
+                                or Parser.extract_catalog_links(
+                                    static_soup,
                                     page_url,
-                                    exc,
-                                    fallback_exc,
+                                    allowed_hosts=provider.allowed_hosts,
                                 )
-                                continue
+                            )
+                            if has_static_course is None and not has_static_links:
+                                try:
+                                    html = crawler.get(
+                                        page_url,
+                                        render=True,
+                                        expected_format="html",
+                                        allowed_hosts=provider.allowed_hosts,
+                                        reject_login_path=card_hint is None,
+                                    )
+                                except (NetworkError, ParsingError) as browser_exc:
+                                    state["url_error_count"] += 1
+                                    state["complete"] = False
+                                    logger.warning(
+                                        "HTML catalog navigation lacked static evidence "
+                                        "url=%s browser_error=%s",
+                                        page_url,
+                                        browser_exc,
+                                    )
+                                    continue
                         profile_params = _fallback_profile_params(params, page_url)
                         parsed = CoursehoodGate.parse_page(
                             html,
@@ -1232,7 +1360,6 @@ def _html_catalog(
             adapter.enumeration_complete = bool(
                 params.get("complete_when_exhausted", True)
                 and state["complete"]
-                and not reached_page_cap
                 and state["url_error_count"] == 0
             )
 

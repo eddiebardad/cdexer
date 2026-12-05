@@ -1,7 +1,7 @@
 """
 cli.py
 ==============================================================================
-Punto de entrada de línea de comandos para cdexer (v1.2.3).
+Punto de entrada de línea de comandos para cdexer (v1.2.4).
 
 Cumple estrictamente el contrato Unix:
 1. stdout: reservado para datos estructurados limpios (--output -).
@@ -116,6 +116,8 @@ def _track_intentional_limit(
     limit: int,
     exporter: BaseExporter,
 ) -> Iterator[Course]:
+    if limit > 0:
+        exporter.allow_incomplete = True
     for emitted, course in enumerate(courses, start=1):
         if limit > 0 and emitted >= limit:
             exporter.allow_incomplete = True

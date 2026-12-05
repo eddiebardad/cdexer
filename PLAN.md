@@ -2,13 +2,13 @@
 
 **Documento de Gobernanza y Plan Maestro de Implementación**  
 **Proyecto:** Cursodex — proyecto de máster para la extracción e interoperabilidad de metadatos de cursos abiertos
-**Versión:** 1.2.3 (H6.9 implementado; Pasos 4A–4C completados)
+**Versión:** 1.2.4 (H6.10 implementado; Pasos 4A–4C completados)
 **Fecha de corte:** Noviembre 2026 | **Hito Final:** 30 de abril de 2027  
 **Referencias normativas:** [ARCHITECTURE.md](./ARCHITECTURE.md), [.agent/rules/cursodex.md](./.agent/rules/cursodex.md)
 
 > **Alcance:** este plan conserva la arquitectura completa por fases. Este repositorio desarrolla y prueba exclusivamente el CLI autónomo de extracción en Python; no requiere servidor, base de datos externa, n8n, Omeka S ni DexGrid. Los hitos de integración, publicación y curación describen componentes externos del caso de uso en producción (`cursodex.com`), no dependencias para usar el CLI.
 >
-> **Release actual del CLI:** `cdexer v1.2.3`; `cursodex` se conserva como alias de compatibilidad. H6.7 amplía el descubrimiento genérico a catálogos Moodle/Totara, H6.8 precisa la publicación de lotes limitados y H6.9 incorpora entradas multilingües y normalización ISO sin modificar las categorías canónicas ni los contratos interoperables aguas abajo.
+> **Release actual del CLI:** `cdexer v1.2.4`; `cursodex` se conserva como alias de compatibilidad. H6.7 amplía el descubrimiento genérico a catálogos Moodle/Totara, H6.8 precisa la publicación de lotes limitados, H6.9 incorpora entradas multilingües y normalización ISO, y H6.10 desacopla el presupuesto de páginas de navegación del de fichas y habilita lotes limitados parciales no vacíos.
 
 ---
 
@@ -58,7 +58,7 @@ Cursodex es un proyecto de máster sobre metadatos abiertos, semánticos e inter
 
 ---
 
-## 2. Estado Actual Exacto del Repositorio (Snapshot v1.2.3)
+## 2. Estado Actual Exacto del Repositorio (Snapshot v1.2.4)
 
 **[Alcance: este repositorio — Extractor CLI]**
 
@@ -67,7 +67,7 @@ Cursodex es un proyecto de máster sobre metadatos abiertos, semánticos e inter
 El repositorio ha superado los **Pasos 1, 2, 3, 4A–4C, H6.1 y H6.3**, con validación de pruebas offline, lint y tipado:
 
 * **Gestión de Entorno y Gobernanza (`pyproject.toml`, `uv.lock`):**
-  * Entorno totalmente gestionado por `uv` (`link-mode = "copy"`), con paquete instalable y versión de release `1.2.3`.
+  * Entorno totalmente gestionado por `uv` (`link-mode = "copy"`), con paquete instalable y versión de release `1.2.4`.
   * Dependencias fijadas y reproducibles para HTTP (`httpx`, `playwright`), extracción (`extruct`, `beautifulsoup4`, `lxml`, `lxml-html-clean`, `html5lib`), modelo (`pydantic`, `pyyaml`) y CLI (`typer`, `click`, `typing-extensions`).
   * Dependencias de desarrollo completas (`pytest`, `pytest-httpx`, `respx`, `ruff`, `mypy`).
 
@@ -101,7 +101,7 @@ El repositorio ha superado los **Pasos 1, 2, 3, 4A–4C, H6.1 y H6.3**, con vali
   * Control de excepciones Click/Typer: captura `click.ClickException` para evitar la colisión nativa de código 2 de Click y anula el markup Rich (`rich_markup_mode=None`) para prevenir escapes ANSI en tuberías.
   * Invocación sin argumentos: emite mensaje a `stderr` con código 1 sin escribir en `stdout`.
 
-* **Calidad y Tests:** 651 tests offline, con mocks para proveedores y validación de Ruff/mypy incluyendo `tests/`.
+* **Calidad y Tests:** 658 tests offline, con mocks para proveedores y validación de Ruff/mypy incluyendo `tests/`.
 
 ---
 
@@ -115,7 +115,7 @@ El repositorio ha superado los **Pasos 1, 2, 3, 4A–4C, H6.1 y H6.3**, con vali
 
 El manifiesto semilla v1 contiene cuatro perfiles operativos: `ms_learn`, `openlearn`, `aprende` y `netacad`. El conjunto activo de cada ejecución, sin embargo, lo gobierna exclusivamente el manifiesto seleccionado por la precedencia documentada en H6.1; un archivo externo reemplaza por completo la semilla. HubSpot Academy se movió a `legacy/` y está excluido del tracking: su sitemap ya no publicaba rutas `/courses/` y la shell SPA española no ofrecía metadatos de curso utilizables en estático.
 
-### 2.3 Arquitectura modular y evolución hasta v1.2.3
+### 2.3 Arquitectura modular y evolución hasta v1.2.4
 
 `mappings/providers.yml` es el manifiesto semilla predeterminado: declara la identidad, los hosts válidos, el idioma y la política de credencial de sus perfiles, además de sus estrategias. En v1.1.0 se incorporó el manifiesto activo único por `--providers-file` > `CDEXER_PROVIDERS_FILE` > semilla predeterminada, sin overlays ni fusiones; esta regla permanece en v1.2.0. H6.3 amplía los drivers genéricos con descubrimiento de query IDs, tarjetas repetidas de slugs simples, dos saltos de navegación, priorización de sitemaps curriculares, SSR/Next Flight y diagnósticos separados para CDN pasivo y WAF. `core/manifest.py` valida el contrato con Pydantic y `core/drivers.py` registra los drivers específicos y declarativos.
 
@@ -511,5 +511,11 @@ H6.8 permite publicar lotes no vacíos detenidos por un límite efectivo con `en
 Las 17 etiquetas canónicas españolas permanecen inmutables. `mappings/vocab_map.yml` añade términos de entrada `es`/`en`/`pt`/`fr` como nodos *spoke* hacia el término preferido español, bajo los criterios de ISO 25964-1:2011 y 25964-2:2013; los términos de modalidad no activan por sí solos `Educación y Pedagogía`. `resolve_language()` devuelve la subetiqueta primaria BCP 47, prioriza ISO 639-1 y admite códigos ISO 639-3 de tres letras cuando corresponda. La extracción de HTML etiqueta-valores y prosa temporal multilingüe normaliza a ISO 8601; para intervalos no representables como una duración única, usa el límite superior acordado. Se preservan `SCHEMA_VERSION = "1.0.0"` y todos los contratos downstream. Validación offline: **651 tests**, sin modificar conectores semilla ni `mappings/providers.yml`.
 
 **[Alcance: despliegue externo — cursodex.com]**
+
+## 11. Cierre del release `cdexer v1.2.4` — H6.10
+
+`html_catalog.max_pages` limita únicamente páginas de navegación/listado; las fichas coincidentes con el perfil o identificadas como tarjetas continúan dentro de un tope independiente de 5.000 URLs en cola/visitadas. Los perfiles existentes con `max_pages: 20` siguen siendo válidos y pueden extraer más de cien fichas, sin exceder el límite de navegación. `probe` sugiere hasta 250 páginas y el manifiesto acepta hasta 500 para `html_catalog`, `sitemap_html` y `jsonld_itemlist`. En transporte browser, las fichas de hosts que verificaron `course_info_fallback_hosts` se piden por HTTPX estático; los listados conservan el transporte browser.
+
+Con `--limit > 0`, un lote con al menos un curso válido se publica aunque se hayan extraído menos registros que el límite y `enumeration_complete` sea falso; su footer mantiene `full_catalog: false`. Sin límite, una enumeración incompleta continúa impidiendo la publicación. Se conserva el contrato de salida existente para cero cursos: código `2` cuando no hubo error técnico. Validación offline: **658 tests**; categorías canónicas, conectores expertos y `mappings/providers.yml` sin cambios; `SCHEMA_VERSION = "1.0.0"`.
 
 La integración con n8n, Omeka S, CSV Import / Bulk Import y DexGrid sigue siendo opcional y externa al repositorio; no es requisito para instalar ni ejecutar el CLI.

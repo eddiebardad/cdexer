@@ -487,7 +487,7 @@ def test_cli_streams_jsonl_to_file_with_verified_footer(tmp_path: Path) -> None:
     assert not Path(f"{destination}.part").exists()
 
 
-def _catalog_manifest(path: Path, seed_url: str) -> None:
+def _catalog_manifest(path: Path, seed_url: str, *, max_pages: int = 10) -> None:
     path.write_text(
         yaml.safe_dump(
             {
@@ -507,7 +507,7 @@ def _catalog_manifest(path: Path, seed_url: str) -> None:
                                 "params": {
                                     "seed_urls": [seed_url],
                                     "url_include": [r"/courses/"],
-                                    "max_pages": 10,
+                                    "max_pages": max_pages,
                                 },
                             }
                         ],
@@ -543,6 +543,7 @@ def _catalog_course_html(url: str, title: str) -> str:
 class _MemoryCatalogCrawler:
     pages: dict[str, str] = {}
     fail_seed = False
+    fail_urls: set[str] = set()
 
     def __init__(self, **kwargs: Any) -> None:
         del kwargs
@@ -561,6 +562,8 @@ class _MemoryCatalogCrawler:
         del kwargs
         if self.fail_seed and url.endswith("/catalog"):
             raise NetworkError("simulated catalog failure")
+        if url in self.fail_urls:
+            raise NetworkError("simulated course failure")
         return self.pages[url]
 
 
@@ -570,27 +573,35 @@ def _run_declarative_catalog_cli(
     *,
     limit: int | None,
     fail_seed: bool = False,
+    course_count: int = 7,
+    max_pages: int = 10,
+    failed_course_indices: set[int] | None = None,
 ) -> tuple[Any, Path]:
     seed_url = "https://catalog.example.test/catalog"
-    course_urls = [
-        f"https://catalog.example.test/courses/{index}"
-        for index in range(1, 8)
-    ]
+    failed_indices = failed_course_indices or set()
+    course_urls = {
+        index: f"https://catalog.example.test/courses/{index}"
+        for index in range(1, course_count + 1)
+    }
     _MemoryCatalogCrawler.pages = {
         seed_url: "".join(
             f'<a href="/courses/{index}">Course {index}</a>'
-            for index in range(1, len(course_urls) + 1)
+            for index in range(1, course_count + 1)
         ),
         **{
             url: _catalog_course_html(url, f"Catalog Course {index}")
-            for index, url in enumerate(course_urls, start=1)
+            for index, url in course_urls.items()
+            if index not in failed_indices
         },
     }
     _MemoryCatalogCrawler.fail_seed = fail_seed
+    _MemoryCatalogCrawler.fail_urls = {
+        url for index, url in course_urls.items() if index in failed_indices
+    }
     monkeypatch.setattr(drivers, "Crawler", _MemoryCatalogCrawler)
 
     manifest_path = tmp_path / "providers.yml"
-    _catalog_manifest(manifest_path, seed_url)
+    _catalog_manifest(manifest_path, seed_url, max_pages=max_pages)
     destination = tmp_path / "catalog.jsonl"
     args = [
         "run",
@@ -628,7 +639,68 @@ def test_cli_publishes_intentionally_limited_jsonl_with_incomplete_footer(
     assert footer["_cursodex_batch_eof"] is True
     assert footer["record_count"] == 5
     assert footer["enumeration_complete"] is False
+    assert footer["full_catalog"] is False
     assert verify_jsonl_batch(destination, allow_incomplete=True) == footer
+
+
+@pytest.mark.parametrize(
+    ("limit", "course_count"),
+    [(25, 40), (100, 120)],
+)
+def test_cli_html_catalog_max_pages_only_caps_navigation_pages(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    limit: int,
+    course_count: int,
+) -> None:
+    result, destination = _run_declarative_catalog_cli(
+        tmp_path,
+        monkeypatch,
+        limit=limit,
+        course_count=course_count,
+        max_pages=20,
+    )
+
+    assert result.exit_code == 0, result.stderr
+    footer = verify_jsonl_batch(destination, allow_incomplete=True)
+    assert footer["record_count"] == limit
+    assert footer["enumeration_complete"] is False
+    assert footer["full_catalog"] is False
+
+
+def test_cli_publishes_nonempty_incomplete_limited_catalog(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result, destination = _run_declarative_catalog_cli(
+        tmp_path,
+        monkeypatch,
+        limit=100,
+        course_count=19,
+        failed_course_indices={19},
+    )
+
+    assert result.exit_code == 0, result.stderr
+    footer = verify_jsonl_batch(destination, allow_incomplete=True)
+    assert footer["record_count"] == 18
+    assert footer["enumeration_complete"] is False
+    assert footer["full_catalog"] is False
+
+
+def test_cli_does_not_publish_empty_limited_catalog(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result, destination = _run_declarative_catalog_cli(
+        tmp_path,
+        monkeypatch,
+        limit=100,
+        course_count=0,
+    )
+
+    assert result.exit_code == 2
+    assert not destination.exists()
+    assert not Path(f"{destination}.part").exists()
 
 
 @pytest.mark.parametrize(
@@ -663,6 +735,23 @@ def test_cli_does_not_publish_failed_unlimited_catalog_as_complete(
         monkeypatch,
         limit=None,
         fail_seed=True,
+    )
+
+    assert result.exit_code == 1
+    assert not destination.exists()
+    assert not Path(f"{destination}.part").exists()
+
+
+def test_cli_does_not_publish_nonempty_incomplete_unlimited_catalog(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result, destination = _run_declarative_catalog_cli(
+        tmp_path,
+        monkeypatch,
+        limit=None,
+        course_count=19,
+        failed_course_indices={19},
     )
 
     assert result.exit_code == 1
@@ -906,7 +995,7 @@ def test_cli_subprocess_version_is_clean(version_flag: str) -> None:
         encoding="utf-8",
     )
     assert res.returncode == 0
-    assert res.stdout == "cdexer 1.2.3\n"
+    assert res.stdout == "cdexer 1.2.4\n"
     assert res.stderr == ""
     assert "run_summary" not in res.stderr
 
@@ -956,7 +1045,7 @@ def test_installed_console_script_help_commands_and_no_arguments() -> None:
     assert top_level_help.stderr == ""
     for version in versions:
         assert version.returncode == 0
-        assert version.stdout == "cdexer 1.2.3\n"
+        assert version.stdout == "cdexer 1.2.4\n"
         assert version.stderr == ""
     assert run_help.returncode == 0
     assert "run" in run_help.stdout
