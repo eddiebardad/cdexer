@@ -117,22 +117,19 @@ class StrategyRunner:
                     enable_modules,
                     **driver_options,
                 )
+
                 normalized_courses = [
-                    Course.model_validate(
-                        {
-                            **course.model_dump(),
-                            "provider": provider.name,
-                            "in_language": course.in_language or provider.default_language,
-                            "access_type": (
-                                provider.default_access_type
-                                if provider.access_type_mode == "fixed"
-                                else course.access_type
-                            ),
-                        }
+                    BatchQualityGate.normalize_course_for_provider(
+                        course,
+                        provider,
                     )
                     for course in raw_courses
                 ]
-                courses = BatchQualityGate.validate(normalized_courses, provider)
+
+                courses = BatchQualityGate.validate(
+                    normalized_courses,
+                    provider,
+                )
             except HTTPStatusError as exc:
                 last_error = exc
                 if exc.waf_blocked and exc.host:
@@ -265,19 +262,9 @@ class StrategyRunner:
                         candidates=raw_courses,
                     ):
                         for course in candidates:
-                            yield Course.model_validate(
-                                {
-                                    **course.model_dump(),
-                                    "provider": provider.name,
-                                    "in_language": (
-                                        course.in_language or provider.default_language
-                                    ),
-                                    "access_type": (
-                                        provider.default_access_type
-                                        if provider.access_type_mode == "fixed"
-                                        else course.access_type
-                                    ),
-                                }
+                            yield BatchQualityGate.normalize_course_for_provider(
+                                course,
+                                provider,
                             )
 
                     count = BatchQualityGate.validate_to_stream(

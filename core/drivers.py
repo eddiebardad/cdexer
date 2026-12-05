@@ -41,7 +41,7 @@ from core.parser import (
     Parser,
     course_info_fallback_url,
 )
-from core.quality import is_placeholder_course_title
+from core.quality import BatchQualityGate, is_placeholder_course_title
 from schemas.models import Course
 from utils.logger import get_logger
 
@@ -1461,7 +1461,7 @@ def _html_catalog(
                     record_iterator = records()
                     pending_records: list[tuple[Course, str]] = []
                     batch_size = limit
-                    while emitted < limit:
+                    while True:
                         remaining = limit - emitted
                         next_records = list(islice(record_iterator, batch_size))
                         pending_records.extend(next_records)
@@ -1469,15 +1469,21 @@ def _html_catalog(
                             CoursehoodGate.filter_batch(pending_records)
                         )
                         exhausted = len(next_records) < batch_size
-                        if len(filtered_courses) < remaining and not exhausted:
-                            batch_size = remaining - len(filtered_courses)
+                        quality_valid_count = BatchQualityGate.count_valid_courses(
+                            filtered_courses,
+                            provider,
+                        )
+                        if quality_valid_count < remaining and not exhausted:
+                            batch_size = remaining - quality_valid_count
                             continue
-                        for course in filtered_courses[:remaining]:
+                        for course in filtered_courses:
                             yield course
-                            emitted += 1
+                        emitted += quality_valid_count
                         if emitted >= limit:
                             state["complete"] = False
-                        break
+                            break
+                        if exhausted:
+                            break
                 else:
                     for course in CoursehoodGate.filter_batch(records()):
                         yield course

@@ -1,6 +1,6 @@
 # Taxonomía normativa y guía semántica de Cursodex
 
-**Versión de referencia:** cdexer `v1.2.6`
+**Versión de referencia:** cdexer `v1.2.7`
 
 **Fuentes de verdad del comportamiento:** [`mappings/vocab_map.yml`](../mappings/vocab_map.yml) y [`schemas/models.py`](../schemas/models.py).
 **Propósito:** catalogación consistente, auditoría de resultados y base de conocimiento para el futuro generador de rutas `schema:ItemList` (Hito 4).

@@ -71,6 +71,31 @@ def _provider(
     )
 
 
+def test_manifest_default_language_accepts_and_roundtrips_primary_subtags() -> None:
+    for language, expected in (
+        ("en", "en"),
+        ("es", "es"),
+        ("tet", "tet"),
+        ("TET", "tet"),
+        ("und", "und"),
+    ):
+        raw = _raw_provider()
+        raw["default_language"] = language
+        provider = ProviderDefinition.model_validate(raw)
+
+        assert provider.default_language == expected
+        assert (
+            ProviderDefinition.model_validate(provider.model_dump()).default_language
+            == expected
+        )
+
+    for language in ("", " ", "a", "abcd", "en-US", "e1"):
+        raw = _raw_provider()
+        raw["default_language"] = language
+        with pytest.raises(ValueError, match="default_language"):
+            ProviderDefinition.model_validate(raw)
+
+
 def _write_manifest(path: Path, providers: list[dict[str, Any]]) -> None:
     path.write_text(
         yaml.safe_dump({"providers": providers}, sort_keys=False),

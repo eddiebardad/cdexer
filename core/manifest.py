@@ -304,8 +304,10 @@ class ProviderDefinition(BaseModel):
     @classmethod
     def validate_default_language(cls, value: str) -> str:
         language = value.strip().casefold()
-        if not re.fullmatch(r"[a-z]{2}", language):
-            raise ValueError("default_language must be a two-letter ISO 639-1 code")
+        if not re.fullmatch(r"[a-z]{2,3}", language):
+            raise ValueError(
+                "default_language must be a two- or three-letter BCP 47 primary subtag"
+            )
         return language
 
     @field_validator("recommended_limit")

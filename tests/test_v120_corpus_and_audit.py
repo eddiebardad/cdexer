@@ -23,6 +23,7 @@ from core.extractor import (
 )
 from core.manifest import ProviderDefinition
 from core.parser import CoursehoodGate, Parser
+from core.quality import BatchQualityGate
 from core.strategy import StrategyRunner
 from schemas.models import Course, resolve_language
 
@@ -932,6 +933,153 @@ def test_html_catalog_prioritizes_details_before_twenty_page_pagination(
     assert [course.name for course in courses] == [
         f"Public Course {course_id}" for course_id in range(1, 26)
     ]
+    assert adapter.enumeration_complete is False
+
+
+def test_quality_gate_accepts_tetum_iso6393_language_code() -> None:
+    provider = ProviderDefinition.model_validate(
+        {
+            "id": "test_catalog",
+            "name": "Test Catalog",
+            "base_url": "https://catalog.example.test/course/index.php",
+            "allowed_hosts": ["catalog.example.test"],
+            "default_language": "en",
+            "recommended_limit": 0,
+            "requires_browser": False,
+            "datacenter_waf_sensitive": False,
+            "strategies": [{"driver": "html_catalog"}],
+        }
+    )
+    course = Course(
+        name="Kursu E-Learning ASEAN nian kona-ba Protesaun Labarik sira",
+        url="https://catalog.example.test/course/info.php?id=75085",
+        description=(
+            "Kursu auto-didátiku kona-ba protesaun labarik sira iha kontestu "
+            "migrasaun iha rejiaun ASEAN."
+        ),
+        provider=provider.name,
+        in_language="tet",
+    )
+
+    assert BatchQualityGate.validate([course], provider) == [course]
+
+
+def test_html_catalog_limit_continues_after_quality_rejection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = "https://catalog.example.test"
+    seed_url = f"{root}/course/index.php"
+    course_specs = [
+        ("1000", "404 Not Found", "en"),
+        (
+            "75085",
+            "Kursu E-Learning ASEAN nian kona-ba Protesaun Labarik sira iha Kontestu Migrasaun",
+            "tet",
+        ),
+        ("1001", "Valid Course 1", "en"),
+        ("1002", "Valid Course 2", "en"),
+        ("1003", "Valid Course 3", "en"),
+        ("1004", "Valid Course 4", "en"),
+    ]
+    descriptions = {
+        "75085": (
+            "Kursu auto-didátiku kona-ba protesaun labarik sira iha kontestu "
+            "migrasaun iha rejiaun ASEAN."
+        ),
+    }
+    links = "".join(
+        f'<a href="/course/info.php?id={course_id}">{title}</a>'
+        for course_id, title, _ in course_specs
+    )
+    pages = {seed_url: f"<main>{links}</main>"}
+    for course_id, title, language in course_specs:
+        detail_url = f"{root}/course/info.php?id={course_id}"
+        description = descriptions.get(
+            course_id,
+            "A practical curriculum introduces useful concepts, guided lessons, "
+            "and applied learning activities for course participants.",
+        )
+        structured_course = {
+            "@context": "https://schema.org",
+            "@type": "Course",
+            "name": title,
+            "description": description,
+            "url": detail_url,
+            "isAccessibleForFree": True,
+            "inLanguage": language,
+        }
+        language_field = (
+            "<div><span>Language:</span><span>Tetum</span></div>"
+            if course_id == "75085"
+            else ""
+        )
+        pages[detail_url] = (
+            '<html lang="en"><head><script type="application/ld+json">'
+            + json.dumps(structured_course)
+            + f"</script></head><body><main>{language_field}</main></body></html>"
+        )
+
+    fetched: list[str] = []
+
+    class MemoryCrawler:
+        def __init__(self, **kwargs: Any) -> None:
+            del kwargs
+
+        def __enter__(self) -> MemoryCrawler:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            del args
+
+        def _validate_safe_url(self, url: str, *args: Any, **kwargs: Any) -> None:
+            del args, kwargs
+            assert urlsplit(url).hostname == "catalog.example.test"
+
+        def get(self, url: str, **kwargs: Any) -> str:
+            del kwargs
+            fetched.append(url)
+            return pages[url]
+
+    monkeypatch.setattr(drivers, "Crawler", MemoryCrawler)
+    provider = ProviderDefinition.model_validate(
+        {
+            "id": "test_catalog",
+            "name": "Test Catalog",
+            "base_url": seed_url,
+            "allowed_hosts": ["catalog.example.test"],
+            "default_language": "en",
+            "recommended_limit": 0,
+            "requires_browser": True,
+            "datacenter_waf_sensitive": False,
+            "strategies": [
+                {
+                    "driver": "html_catalog",
+                    "transport": "browser",
+                    "params": {
+                        "seed_urls": [seed_url],
+                        "url_include": [r"/course/info\.php[\?&]id="],
+                        "course_info_fallback_hosts": ["catalog.example.test"],
+                    },
+                }
+            ],
+        }
+    )
+    adapter = SimpleNamespace(url_error_count=0, enumeration_complete=True)
+
+    courses = list(
+        StrategyRunner({provider.id: provider}).run_streaming(
+            provider.id,
+            adapter,
+            seed_url,
+            limit=5,
+        )
+    )
+
+    assert len(courses) == 5
+    assert courses[0].in_language == "tet"
+    assert "404 Not Found" not in {course.name for course in courses}
+    assert "Valid Course 4" in {course.name for course in courses}
+    assert fetched[-1] == f"{root}/course/info.php?id=1004"
     assert adapter.enumeration_complete is False
 
 

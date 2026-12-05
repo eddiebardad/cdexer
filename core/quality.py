@@ -33,7 +33,7 @@ _BLOCKED_TITLES = {
     "attention required! | cloudflare",
 }
 _LOGIN_SEGMENTS = {"login", "signin", "auth"}
-_LANGUAGE_CODE = re.compile(r"^[a-z]{2}$", re.IGNORECASE)
+_LANGUAGE_CODE = re.compile(r"^[a-z]{2,3}$", re.IGNORECASE)
 _PLACEHOLDER_WORD = re.compile(r"d*dummy(?:s*)|placeholder", re.IGNORECASE)
 _TITLE_TOKEN = re.compile(r"[a-z]+|[0-9.]+", re.IGNORECASE)
 _PLACEHOLDER_TITLE_PATTERNS = (
@@ -158,6 +158,8 @@ class BatchQualityGate:
                     provider.id,
                     reason,
                 )
+        if total == 0:
+            return []
         if not valid or rejected_count / total > 0.5:
             raise QualityGateError(
                 f"Quality gate rejected provider={provider.id}: "
@@ -178,6 +180,45 @@ class BatchQualityGate:
         return valid
 
     @staticmethod
+    def normalize_course_for_provider(
+        course: Course,
+        provider: ProviderDefinition,
+    ) -> Course:
+        return Course.model_validate(
+            {
+                **course.model_dump(),
+                "provider": provider.name,
+                "in_language": course.in_language or provider.default_language,
+                "access_type": (
+                    provider.default_access_type
+                    if provider.access_type_mode == "fixed"
+                    else course.access_type
+                ),
+            }
+        )
+
+    @classmethod
+    def count_valid_courses(
+        cls,
+        courses: Iterable[Course],
+        provider: ProviderDefinition,
+    ) -> int:
+        seen_urls: set[str] = set()
+        valid = 0
+        for course in courses:
+            try:
+                normalized = cls.normalize_course_for_provider(course, provider)
+            except (ValidationError, ValueError, TypeError):
+                continue
+            if (
+                cls._invalid_reason(normalized, provider) is None
+                and normalized.canonical_url not in seen_urls
+            ):
+                seen_urls.add(normalized.canonical_url)
+                valid += 1
+        return valid
+
+    @staticmethod
     def validate_to_stream(
         raw_courses: Iterable[Course | dict[str, Any]],
         provider: ProviderDefinition,
@@ -194,7 +235,6 @@ class BatchQualityGate:
         rejection_samples: list[str] = []
         all_descriptions_missing = True
         all_categories_pending = True
-
         for index, raw_course in enumerate(raw_courses):
             try:
                 course = (
