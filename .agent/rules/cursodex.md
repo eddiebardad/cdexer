@@ -138,9 +138,9 @@ Cursos de pago o pruebas temporales ("7 días gratis") deben **rechazarse con `V
 
 ## Proveedores activos v1
 
-Los Pasos 1–4C están completados y `cdexer v1.2.7` es el CLI autónomo vigente; `cursodex` permanece como alias de compatibilidad. `mappings/providers.yml` es la fuente única de IDs, hosts, opciones, políticas de credencial y estrategias de los proveedores activos (`ms_learn`, `openlearn`, `aprende`, `netacad`). No duplicar esa configuración en el CLI ni reactivar proveedores retirados sin actualizar manifiesto, documentación y pruebas.
+Los Pasos 1–4C están completados y `cdexer v1.2.8` es el CLI autónomo vigente; `cursodex` permanece como alias de compatibilidad. `mappings/providers.yml` es la fuente única de IDs, hosts, opciones, políticas de credencial y estrategias de los proveedores activos (`ms_learn`, `openlearn`, `aprende`, `netacad`). No duplicar esa configuración en el CLI ni reactivar proveedores retirados sin actualizar manifiesto, documentación y pruebas.
 
-## Arquitectura modular v1.2.7
+## Arquitectura modular v1.2.8
 
 - Validar las entradas del manifiesto mediante Pydantic en `core/manifest.py`; registrar drivers reutilizables en `core/drivers.py`. Mantener disponible `sitemap_jsonld` para futuros proveedores que publiquen sitemaps XML/XML.GZ y Schema.org JSON-LD.
 - Ejecutar estrategias mediante `StrategyRunner`: continuar ante errores upstream, calidad fallida o listas limpias vacías. Tras un WAF por HTTP solo puede probarse una alternativa declarada con `fallback_on_waf` o `transport: browser`; si Chromium recibe un desafío, no volver a golpear ese host.
@@ -149,7 +149,7 @@ Los Pasos 1–4C están completados y `cdexer v1.2.7` es el CLI autónomo vigent
 - `ProviderDefinition` valida `default_access_type` y `access_type_mode` (`fixed`/`detect`). En `fixed`, todos los cursos gratuitos heredan el valor por defecto; en `detect`, se conserva la inferencia explícita y se usa el default solo sin señales. `BatchQualityGate` no filtra credenciales: todos los `AccessType` son válidos si `is_accessible_for_free is True`.
 - `is_placeholder_course_title()` detecta únicamente títulos internos de prueba/staging; los proveedores y drivers lo aplican antes de consumir `--limit`, y `BatchQualityGate` lo repite como red de seguridad. No filtrar títulos legítimos que mencionen testing o digital assets.
 - Aprende.org solo elimina muletillas de bienvenida al inicio y promocionales al final de `description`; el texto intermedio no se toca y el resultado vacío permanece como `None`, sin descartar el curso.
-- `cdexer --version` / `cdexer -V` y los flags equivalentes del alias `cursodex` imprimen la versión declarada del producto (actualmente `cdexer 1.2.7`) en `stdout`, salen con código `0` y no emiten `run_summary`.
+- `cdexer --version` / `cdexer -V` y los flags equivalentes del alias `cursodex` imprimen la versión declarada del producto (actualmente `cdexer 1.2.8`) en `stdout`, salen con código `0` y no emiten `run_summary`.
 - JSONL usa líneas UTF-8 con LF, un footer `_cursodex_batch_eof` con conteo/hash/completitud y verificación previa a publicación atómica; `.jsonl.gz` y `.jsonld.gz` son extensiones admitidas.
 - `--limit 0` solicita el catálogo completo; `--resume` conserva un staging plano validable, `--since` filtra sitemaps por `<lastmod>` y `--cache-dir` guarda detalles opcionales de Aprende.org.
 - El footer JSONL marca `full_catalog` solo para enumeraciones completas sin límites, `--since` ni omisión WAF de proveedores; lectores deben aceptar footers históricos sin esa clave.
@@ -159,6 +159,7 @@ Los Pasos 1–4C están completados y `cdexer v1.2.7` es el CLI autónomo vigent
 - OpenLearn puede declarar rutas alternativas HTTP mediante `fallback_on_waf` y estrategias Chromium mediante `transport: browser`. Después de un desafío WAF en Chromium no se prueban más estrategias del host. El contexto y la página del navegador se reutilizan durante toda la cosecha.
 - La categoría prioriza el título frente a keywords y pistas estructuradas no canónicas; las etiquetas paraguas multitemáticas son solo fallback. Conserva los sectores de Aprende.org como keywords y aplica una inferencia contextual conservadora desde slug y descripción, sin solicitudes HTTP; menciones adjetivales genéricas y los empates ambiguos no fuerzan categoría.
 - `BatchQualityGate` acepta subetiquetas primarias ISO 639-1/639-3 de dos o tres letras. En `html_catalog`, `--limit N` cuenta los cursos que pasan la validación final de calidad; los candidatos rechazados no consumen el cupo mientras queden URLs por procesar.
+- `html_catalog` descarta créditos de imagen y sinopsis con marcadores de truncamiento; una sinopsis limpia de detalle reemplaza una versión truncada o prefijo corto del listado. Las keywords descartan CMS, títulos de portal, breadcrumbs, etiquetas de interfaz y prosa extensa/de objetivos. Los valores `Topic`/`Subject` se separan por comas o punto y coma solo fuera de paréntesis.
 
 La referencia normativa, el inventario de sinónimos y los límites de las 17 categorías se documentan en [docs/TAXONOMY.md](../../docs/TAXONOMY.md). Al modificar `mappings/vocab_map.yml`, actualizar también ese manual y su prueba de consistencia.
 
@@ -167,7 +168,7 @@ La referencia normativa, el inventario de sinónimos y los límites de las 17 ca
 - Cuatro proveedores activos: `ms_learn`, `openlearn`, `aprende` y `netacad`.
 - Taxonomía controlada de 17 categorías, 3 niveles educativos y 3 valores `AccessType`.
 - Tres formatos de salida: JSONL streaming con footer `_cursodex_batch_eof`, JSON-LD y CSV.
-- La línea base v1.0.0 recogía 530 casos; la suite actual de v1.2.7 recoge 706 tests offline y usa respuestas simuladas.
+- La línea base v1.0.0 recogía 530 casos; la suite actual de v1.2.8 recoge 709 tests offline y usa respuestas simuladas.
 
 ## H6.9 · Vocabulario y normalización multilingües
 

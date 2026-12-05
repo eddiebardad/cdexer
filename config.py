@@ -1,7 +1,7 @@
 """
 config.py
 ==============================================================================
-Configuración centralizada de cdexer (v1.2.7).
+Configuración centralizada de cdexer (v1.2.8).
 Valores por defecto respetando los acuerdos arquitectónicos y sobreescribibles
 mediante variables de entorno.
 ==============================================================================
@@ -9,7 +9,7 @@ mediante variables de entorno.
 
 import os
 
-VERSION = "1.2.7"
+VERSION = "1.2.8"
 SCHEMA_VERSION = "1.0.0"
 
 

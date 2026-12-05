@@ -2,7 +2,7 @@
 
 [Documentación web en GitHub Pages](https://eddiebardad.github.io/cdexer/) · [Repositorio en GitHub](https://github.com/eddiebardad/cdexer) · [Releases](https://github.com/eddiebardad/cdexer/releases)
 
-**cdexer 1.2.7** es un programa CLI independiente en Python para extraer, normalizar y clasificar metadatos de cursos abiertos. Emite JSONL, JSON-LD o CSV y enlaza a los proveedores originales; no aloja sus contenidos.
+**cdexer 1.2.8** es un programa CLI independiente en Python para extraer, normalizar y clasificar metadatos de cursos abiertos. Emite JSONL, JSON-LD o CSV y enlaza a los proveedores originales; no aloja sus contenidos.
 
 La instalación y el uso del CLI no requieren servidor, base de datos externa, n8n, Omeka S ni DexGrid. Sí se necesita acceso de red a las fuentes seleccionadas para obtener sus metadatos.
 
@@ -35,7 +35,7 @@ OpenLearn prueba primero HTTPX para sitemaps y páginas. Si Cloudflare devuelve 
 
 El manifiesto semilla [`mappings/providers.yml`](mappings/providers.yml) contiene los cuatro perfiles iniciales, sus credenciales y estrategias, y se valida con Pydantic. `access_type_mode: fixed` hace heredar `default_access_type` a todos los cursos gratuitos; `detect` conserva la credencial inferida de metadatos/HTML y usa el default solo si no hay señal explícita. Los cursos de pago se siguen omitiendo antes de consumir `--limit`. `BatchQualityGate` no rechaza por credencial y solo exige `is_accessible_for_free is true`.
 
-El comando principal es `cdexer`; el binario `cursodex` se mantiene como alias de compatibilidad hacia `cdexer`. Ambos aceptan `--version` y `-V`, que informan `cdexer 1.2.7`. Los conectores omiten títulos de prueba conocidos antes de aplicar `--limit`; Aprende.org elimina únicamente los saludos de plantilla iniciales y cierres promocionales finales, sin recortar texto intermedio ni invalidar descripciones vacías.
+El comando principal es `cdexer`; el binario `cursodex` se mantiene como alias de compatibilidad hacia `cdexer`. Ambos aceptan `--version` y `-V`, que informan `cdexer 1.2.8`. Los conectores omiten títulos de prueba conocidos antes de aplicar `--limit`; Aprende.org elimina únicamente los saludos de plantilla iniciales y cierres promocionales finales, sin recortar texto intermedio ni invalidar descripciones vacías.
 
 Cada ejecución carga **un único manifiesto activo**, sin overlays ni fusiones ocultas, con esta precedencia: `--providers-file <ruta>` > `CDEXER_PROVIDERS_FILE` > `mappings/providers.yml`. Si se configura un archivo externo (por ejemplo, `/etc/cdexer/providers.yml`), el manifiesto semilla queda completamente ignorado: el archivo externo decide por sí solo qué proveedores existen. Puede editar, deshabilitar con `enabled: false` o eliminar cualquiera de los perfiles semilla; no se reintroducen automáticamente desde el archivo del repositorio. `enabled: false` excluye el perfil de `--provider all`; para ejecutarlo por ID se requiere `--allow-disabled`.
 
@@ -75,7 +75,7 @@ Ayuda verificada con `uv run cdexer run --help`:
 
 | Opción | Descripción | Valor por defecto |
 |---|---|---|
-| `--version`, `-V` | Muestra `cdexer 1.2.7` y sale con código `0` | — |
+| `--version`, `-V` | Muestra `cdexer 1.2.8` y sale con código `0` | — |
 | `--url`, `-u` | URL de catálogo o curso; el dominio detecta el proveedor | — |
 | `--provider`, `-p` | Identificador del manifiesto o `all` | — |
 | `--output`, `-o` | Archivo CSV/JSON-LD/JSONL o `-` para `stdout` (JSON-LD por defecto) | `results.csv` |
@@ -156,7 +156,7 @@ uv run cdexer run -p openlearn --limit 0 --format jsonl --output openlearn.jsonl
 
 ## Taxonomía Cursodex
 
-El vocabulario de [mappings/vocab_map.yml](mappings/vocab_map.yml) contiene **17 etiquetas canónicas** basadas en UNESCO CINE-F 2013 y complementadas por DigComp 2.2, DigCompEdu, EntreComp, LifeComp y GreenComp. La versión 1.2.7 conserva las categorías, `schema_version = "1.0.0"` y los contratos de exportación; incorpora términos de entrada `es`/`en`/`pt`/`fr` conforme a ISO 25964. Normaliza nombres y códigos de idioma a subetiquetas primarias BCP 47, incluidos códigos ISO 639-3 de tres letras; trata valores explícitos `Other`/`Unknown` como `und` y contrasta el idioma de la carcasa con el texto propio de la ficha antes de usarlo. Las duraciones se normalizan como ISO 8601; para un rango temporal explícito usa el límite superior. En `html_catalog`, `max_pages` limita páginas de navegación y no las fichas individuales; las fichas pendientes se procesan antes de abrir otra página. El límite positivo cuenta cursos que pasan `BatchQualityGate`, por lo que candidatos rechazados no impiden continuar la cola hasta llenar el lote. Si un listado secundario solo expone paginación en HTML estático, el primer listado de ese path se renderiza y sus páginas hermanas se solicitan directamente por browser. Con `--limit` positivo se publica un lote no vacío aunque el recorrido termine antes del límite y quede incompleto. Sin límite, un fallo de enumeración impide publicar el archivo.
+La versión 1.2.8 conserva las 17 categorías, `schema_version = "1.0.0"` y los contratos de exportación; incorpora términos de entrada `es`/`en`/`pt`/`fr` conforme a ISO 25964. Normaliza nombres y códigos de idioma a subetiquetas primarias BCP 47, incluidos códigos ISO 639-3 de tres letras; trata valores explícitos `Other`/`Unknown` como `und` y contrasta el idioma de la carcasa con el texto propio de la ficha antes de usarlo. Las duraciones se normalizan como ISO 8601; para un rango temporal explícito usa el límite superior. En `html_catalog`, `max_pages` limita páginas de navegación y no las fichas individuales; las fichas pendientes se procesan antes de abrir otra página. El límite positivo cuenta cursos que pasan `BatchQualityGate`, por lo que candidatos rechazados no impiden continuar la cola hasta llenar el lote. Si un listado secundario solo expone paginación en HTML estático, el primer listado de ese path se renderiza y sus páginas hermanas se solicitan directamente por browser. Las descripciones genéricas ignoran créditos de imagen y reemplazan recortes de tarjeta con texto limpio de detalle; las keywords descartan etiquetas de CMS/interfaz, breadcrumbs y prosa larga/de objetivos, y los temas separados se dividen sin cortar comas dentro de paréntesis. El límite de descripción del modelo continúa en 350 caracteres. Con `--limit` positivo se publica un lote no vacío aunque el recorrido termine antes del límite y quede incompleto. Sin límite, un fallo de enumeración impide publicar el archivo.
 
 La extracción genérica cubre catálogos Moodle/Totara con hidratación JS acotada, URLs de fichas observadas en JSON XHR same-origin y fallback de `course/view.php?id=...` a `course/info.php?id=...`. Los resúmenes públicos de matrícula siguen siendo elegibles aunque la página incluya un formulario lateral de acceso.
 
@@ -225,7 +225,7 @@ legacy/
 
 ## Desarrollo y verificación
 
-La suite actual contiene **706 tests** y usa respuestas simuladas; la verificación de release no debe hacer solicitudes reales a proveedores.
+La suite actual contiene **709 tests** y usa respuestas simuladas; la verificación de release no debe hacer solicitudes reales a proveedores.
 
 ```bash
 uv run pytest -v

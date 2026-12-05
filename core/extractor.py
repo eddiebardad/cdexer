@@ -116,6 +116,33 @@ _TOPIC_LABEL = re.compile(
     r"sujet|th[eè]me|mati[eè]re)\b",
     re.IGNORECASE,
 )
+_IMAGE_CREDIT_PREFIX = re.compile(
+    r"^(?:cover\s+image|image|photo(?:\s+credit)?|imagen(?:\s+de\s+portada)?|"
+    r"imajen\s+kapa|foto|cr[eé]dito)\s*[:：]",
+    re.IGNORECASE,
+)
+_CMS_KEYWORDS = {"canvas", "drupal", "joomla", "moodle", "open edx", "wordpress"}
+_UI_KEYWORDS = {
+    "accueil",
+    "activity info",
+    "course info",
+    "courses",
+    "home",
+    "informacion del curso",
+    "inicio",
+    "learning objectives",
+    "pagina inicial",
+    "pagina principal",
+    "resume",
+    "resumen",
+    "resumo",
+    "summary",
+    "objetivos de aprendizaje",
+    "objetivos de aprendizagem",
+    "objetivu aprendizajen",
+    "objectifs d apprentissage",
+    "cursos",
+}
 _INLINE_DURATION = re.compile(
     r"\b(?:duraci[oó]n(?:\s+del\s+curso)?|dura[cç][aã]o(?:\s+do\s+curso)?|"
     r"duration(?:\s+of\s+the\s+course)?|dur[eé]e|length|longueur|"
@@ -591,13 +618,194 @@ def _inline_labeled_values(soup: BeautifulSoup) -> list[tuple[str, str]]:
     return values
 
 
+def _normalize_keyword_text(value: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", value.casefold())
+    without_marks = "".join(
+        character for character in decomposed if not unicodedata.combining(character)
+    )
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", without_marks).split())
+
+
+def _split_delimited_values(value: str) -> list[str]:
+    parts: list[str] = []
+    start = 0
+    depth = 0
+    for index, character in enumerate(value):
+        if character == "(":
+            depth += 1
+        elif character == ")" and depth:
+            depth -= 1
+        elif character in ",;" and depth == 0:
+            part = clean_text_field(value[start:index])
+            if part:
+                parts.append(part)
+            start = index + 1
+    part = clean_text_field(value[start:])
+    if part:
+        parts.append(part)
+    return parts
+
+
+def _is_image_credit_caption(value: str) -> bool:
+    text = value.strip()
+    return bool(
+        text.startswith("©")
+        or re.match(r"^copyright\b", text, re.IGNORECASE)
+        or _IMAGE_CREDIT_PREFIX.match(text)
+    )
+
+
+def _is_truncated_description(value: str) -> bool:
+    return "..." in value or "…" in value
+
+
+def is_usable_description_text(value: Any) -> bool:
+    text = clean_text_field(value)
+    return bool(
+        text
+        and not _is_image_credit_caption(text)
+        and not _is_truncated_description(text)
+    )
+
+
+def _is_learning_objectives_marker(value: str) -> bool:
+    text = _normalize_keyword_text(value)
+    if text in {
+        "objective",
+        "objectives",
+        "learning objective",
+        "learning objectives",
+        "objetivo",
+        "objetivos",
+        "objectivo",
+        "objectivos",
+        "objetivu",
+        "objectifs",
+        "objectives of learning",
+        "objetivos de aprendizaje",
+        "objetivos de aprendizagem",
+        "objectivos de aprendizagem",
+        "objetivu aprendizajen",
+    }:
+        return True
+    return text.startswith(
+        (
+            "learning objective",
+            "objectives ",
+            "objetivos ",
+            "objectivos ",
+            "objetivu ",
+            "objectifs ",
+            "what you will learn",
+            "what youll learn",
+            "through this course you will",
+            "through this online course you will",
+            "at the end of this course",
+            "at the end of this online course",
+            "at the end of the course",
+            "by the end of this course",
+            "by the end of this online course",
+            "in this course you will be able",
+            "after completing this course",
+            "upon completion of this course",
+            "al final de este curso",
+            "al final del curso",
+            "al finalizar este curso",
+            "apos a conclusao",
+            "ao final deste curso",
+            "ao concluir este curso",
+            "ao final do curso",
+            "no final do curso",
+        )
+    )
+
+
+def _detail_summary_paragraphs(
+    main: Tag,
+    course_name: Any,
+) -> list[str]:
+    course_name_key = _normalize_keyword_text(
+        course_name if isinstance(course_name, str) else ""
+    )
+    paragraphs: list[str] = []
+    seen: set[str] = set()
+    for element in main.find_all(["h1", "h2", "h3", "h4", "p"]):
+        if element.name != "p":
+            if paragraphs:
+                break
+            continue
+        text = clean_text_field(element.get_text(" ", strip=True))
+        if not text:
+            continue
+        text_key = _normalize_keyword_text(text)
+        if _is_learning_objectives_marker(text):
+            break
+        if (
+            len(text) < 30
+            or _is_image_credit_caption(text)
+            or (course_name_key and text_key == course_name_key)
+            or text_key in seen
+        ):
+            continue
+        seen.add(text_key)
+        paragraphs.append(text)
+
+    if not paragraphs:
+        for element in main.select(".summary, [class*='description'], [class*='excerpt']"):
+            if element.find_parent("form"):
+                continue
+            text = clean_text_field(element.get_text(" ", strip=True))
+            if not text:
+                continue
+            text_key = _normalize_keyword_text(text)
+            if (
+                len(text) >= 30
+                and not _is_image_credit_caption(text)
+                and not _is_learning_objectives_marker(text)
+                and (not course_name_key or text_key != course_name_key)
+                and text_key not in seen
+            ):
+                seen.add(text_key)
+                paragraphs.append(text)
+    return paragraphs
+
+
+def _keyword_is_noise(
+    value: str,
+    course_title: str | None,
+    page_title: str | None,
+) -> bool:
+    text = value.strip()
+    normalized = _normalize_keyword_text(text)
+    if not normalized:
+        return True
+    if normalized in _CMS_KEYWORDS or normalized in _UI_KEYWORDS:
+        return True
+    if (
+        (course_title and normalized == _normalize_keyword_text(course_title))
+        or (page_title and normalized == _normalize_keyword_text(page_title))
+        or "|" in text
+        or text.endswith((":", "："))
+        or len(text) > 80
+        or _is_learning_objectives_marker(text)
+        or len(re.findall(r"[.!?](?=\s|$)", text)) > 1
+    ):
+        return True
+    return False
+
+
 def _page_keywords_and_category(
     soup: BeautifulSoup,
     title: str | None,
     existing_keywords: list[str] | None,
     existing_category: str | None,
 ) -> tuple[list[str] | None, str | None]:
-    keywords = list(existing_keywords or [])
+    keywords = _normalize_keywords(existing_keywords) or []
+    page_title = (
+        clean_text_field(soup.title.get_text(" ", strip=True))
+        if soup.title is not None
+        else None
+    )
     for meta in soup.find_all("meta"):
         key = str(meta.get("name") or meta.get("property") or "").casefold()
         raw_content = meta.attrs.get("content")
@@ -605,41 +813,28 @@ def _page_keywords_and_category(
         if not value:
             continue
         if key in {"keywords", "article:section"}:
-            keywords.extend(part.strip() for part in re.split(r"[,;]", value) if part.strip())
-
-    breadcrumb_text: list[str] = []
-    for tag in soup.find_all(True):
-        classes: list[str] | str = tag.attrs.get("class", [])
-        class_text = (
-            " ".join(str(class_name) for class_name in classes).casefold()
-            if isinstance(classes, list)
-            else str(classes).casefold()
-        )
-        aria = str(tag.attrs.get("aria-label", "")).casefold()
-        if "breadcrumb" in class_text or "breadcrumb" in aria:
-            breadcrumb_text.extend(
-                clean_text_field(item.get_text(" ", strip=True)) or ""
-                for item in tag.find_all(["a", "li", "span"])
-            )
-            break
-    subtitle = None
-    main = soup.find(["main", "article"]) or soup.find(
-        id=re.compile("region-main", re.I)
+            keywords.extend(_split_delimited_values(value))
+    pairs = _labeled_values(soup)
+    keywords.extend(
+        part
+        for label, value in pairs
+        if _TOPIC_LABEL.search(label)
+        for part in _split_delimited_values(value)
     )
-    if main is not None:
-        heading = main.find("h2")
-        if heading is not None:
-            subtitle = clean_text_field(heading.get_text(" ", strip=True))
-
-    keywords.extend(value for value in breadcrumb_text if value)
-    if subtitle:
-        keywords.append(subtitle)
-    deduped = list(dict.fromkeys(value for value in keywords if value))
+    deduped: list[str] = []
+    seen_keywords: set[str] = set()
+    for value in keywords:
+        if _keyword_is_noise(value, title, page_title):
+            continue
+        key = _normalize_keyword_text(value)
+        if key not in seen_keywords:
+            deduped.append(value)
+            seen_keywords.add(key)
     category = existing_category
     if not category:
         resolved = resolve_category(
             keywords=deduped or None,
-            title=" ".join(value for value in (title, subtitle) if value),
+            title=title,
         )
         if resolved != "Pendiente_Categoria":
             category = resolved
@@ -651,7 +846,7 @@ def enrich_course_candidate_from_html(
     html: str,
     base_url: str,
 ) -> dict[str, Any]:
-    """Fill absent course fields only from explicit page metadata or labeled values."""
+    """Enrich candidates with clean detail summaries and explicit labeled values."""
     enriched = dict(candidate)
     soup = BeautifulSoup(html, "html.parser")
     explicit_language = _explicit_labeled_language(soup)
@@ -678,63 +873,50 @@ def enrich_course_candidate_from_html(
                     enriched["educational_level"] = level
                     break
     contextual_keywords = [
-        value
+        part
         for label, value in pairs
-        if (
-            _TOPIC_LABEL.search(label)
-            or re.search(
-                r"\b(?:audience|public cible|learning objectives|objectives|"
-                r"objetivos|objectifs|category|categor[ií]a|cat[eé]gorie)\b",
-                label,
-                re.IGNORECASE,
-            )
-        )
-        and value
+        if _TOPIC_LABEL.search(label) and value
+        for part in _split_delimited_values(value)
     ]
     if contextual_keywords:
-        enriched["keywords"] = [
-            *(enriched.get("keywords") or []),
-            *contextual_keywords,
-        ]
+        enriched["keywords"] = [*(enriched.get("keywords") or []), *contextual_keywords]
 
     description = clean_text_field(enriched.get("description"))
-    if not description or len(description) < 60:
-        main = (
-            soup.find(["main", "article"])
-            or soup.find(id=re.compile("region-main", re.I))
-            or soup.body
-            or soup
+    invalid_description = bool(
+        description
+        and (
+            _is_image_credit_caption(description)
+            or _is_truncated_description(description)
         )
-        paragraphs: list[str] = []
-        for paragraph_element in main.find_all("p"):
-            paragraph_text = clean_text_field(paragraph_element.get_text(" ", strip=True))
-            if paragraph_text and len(paragraph_text) >= 20 and paragraph_text.casefold() not in {
-                item.casefold() for item in paragraphs
-            }:
-                paragraphs.append(paragraph_text)
-        for summary_element in main.select(".summary, [class*='description']"):
-            if summary_element.find_parent("form"):
-                continue
-            summary_text = clean_text_field(summary_element.get_text(" ", strip=True))
-            if (
-                summary_text
-                and len(summary_text) >= 60
-                and summary_text.casefold() not in {item.casefold() for item in paragraphs}
-            ):
-                paragraphs.append(summary_text)
-        components = [description] if description else []
-        for paragraph_text in paragraphs:
-            if not any(
-                paragraph_text.casefold() in component.casefold()
-                or component.casefold() in paragraph_text.casefold()
-                for component in components
-            ):
-                components.append(paragraph_text)
-            if sum(len(component) for component in components) >= 60:
-                break
-        merged = clean_text_field(" ".join(components))
-        if merged and len(merged) >= 60:
-            enriched["description"] = merged
+    )
+    if invalid_description:
+        description = None
+    main = (
+        soup.find(["main", "article"])
+        or soup.find(id=re.compile("region-main", re.I))
+        or soup.body
+        or soup
+    )
+    paragraphs = _detail_summary_paragraphs(main, enriched.get("name"))
+    summary = clean_text_field(" ".join(paragraphs))
+    summary_is_prefix = bool(
+        description
+        and summary
+        and len(_normalize_keyword_text(summary))
+        > len(_normalize_keyword_text(description)) + 20
+        and _normalize_keyword_text(summary).startswith(
+            _normalize_keyword_text(description)
+        )
+    )
+    should_replace_description = bool(
+        not description
+        or len(description) < 60
+        or summary_is_prefix
+    )
+    if summary and len(summary) >= 60 and should_replace_description:
+        enriched["description"] = summary
+    elif invalid_description:
+        enriched["description"] = None
 
     keywords, category = _page_keywords_and_category(
         soup,
@@ -744,6 +926,8 @@ def enrich_course_candidate_from_html(
     )
     if keywords:
         enriched["keywords"] = keywords
+    else:
+        enriched.pop("keywords", None)
     if category:
         enriched["category"] = category
     return enriched
@@ -786,9 +970,10 @@ def _normalize_keywords(value: Any) -> list[str] | None:
     items: list[str] = []
     for item in _as_list(value):
         if isinstance(item, str):
-            items.extend(part.strip() for part in re.split(r"[,;]", item) if part.strip())
+            items.extend(_split_delimited_values(item))
         else:
-            items.extend(_text_values(item))
+            for text in _text_values(item):
+                items.extend(_split_delimited_values(text))
     return items or None
 
 

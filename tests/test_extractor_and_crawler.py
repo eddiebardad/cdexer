@@ -10,7 +10,7 @@ from playwright.sync_api import Error as PlaywrightError
 from core.crawler import Crawler, crawl_site
 from core.exceptions import ScraperException
 from core.extractor import enrich_course_candidate_from_html, extract_course_candidates
-from core.parser import Parser, parse_course_page
+from core.parser import CatalogCardHint, CoursehoodGate, Parser, parse_course_page
 
 
 def test_jsonld_graph_candidate_flattens_course_instance_fields() -> None:
@@ -78,6 +78,163 @@ def test_explicit_topic_and_subject_labels_enrich_course_keywords() -> None:
     )
 
     assert enriched["keywords"] == ["Humanitarian action", "Child protection"]
+
+
+def test_detail_description_discards_image_credit_and_keeps_real_summary() -> None:
+    url = "https://academy.example/courses/migration"
+    first_summary = (
+        "A self-paced course about child protection in migration contexts, "
+        "covering policy, skills, and case management."
+    )
+    second_summary = (
+        "The course introduces key concepts and practical approaches for "
+        "protecting children affected by migration through guided modules."
+    )
+    html = f"""
+    <html>
+      <head><title>Activity info | Migration course | Learning portal</title></head>
+      <body><main>
+        <h1>Activity info</h1>
+        <h3>About this course</h3>
+        <p>Imajen kapa: © Example Organization/PHOTO-123</p>
+        <p>Migration course</p>
+        <p>{first_summary}</p>
+        <p>{second_summary}</p>
+        <p>Through this online course you will:</p>
+        <h2>Learning objectives</h2>
+        <p>At the end of this course, learners will be able to protect children.</p>
+      </main></body>
+    </html>
+    """
+
+    enriched = enrich_course_candidate_from_html(
+        {
+            "name": "Migration course",
+            "url": url,
+            "description": "Photo credit: © Example Organization/PHOTO-123",
+        },
+        html,
+        url,
+    )
+
+    assert enriched["description"] == f"{first_summary} {second_summary}"
+    assert "©" not in enriched["description"]
+    hint: CatalogCardHint = {
+        "url": url,
+        "title": "Migration course",
+        "summary": "A truncated card synopsis...",
+        "duration_hint": None,
+        "level_hint": None,
+        "category_hint": None,
+        "cluster_verified": True,
+        "summary_unique": True,
+    }
+    assert (
+        CoursehoodGate._apply_card_hint({"name": "Migration course"}, hint)
+        .get("description")
+        is None
+    )
+
+
+def test_detail_description_replaces_truncated_catalog_summary() -> None:
+    url = "https://academy.example/courses/fleet-management"
+    full_summary = (
+        "Fleet management is essential to program delivery. This course "
+        "explains the benefits and improvements professional fleet management "
+        "can provide, including cost savings, employee safety, and reduced "
+        "operational liability."
+    )
+    html = f"""
+    <html><body><main>
+      <h1>Importance of Fleet Management</h1>
+      <h3>About this course</h3>
+      <p>{full_summary}</p>
+      <h2>Learning objectives</h2>
+      <p>At the end of this course, learners will be able to manage a fleet.</p>
+    </main></body></html>
+    """
+    truncated_summary = (
+        "Fleet management is essential to program delivery. This course "
+        "explains the benefits and improvements professional fleet management "
+        "can provide, including cost savings..."
+    )
+
+    enriched = enrich_course_candidate_from_html(
+        {
+            "name": "Importance of Fleet Management",
+            "url": url,
+            "description": truncated_summary,
+        },
+        html,
+        url,
+    )
+
+    assert enriched["description"] == full_summary
+
+
+def test_keywords_filter_cms_and_ui_noise_and_split_explicit_topics() -> None:
+    url = "https://academy.example/courses/partnerships"
+    page_title = "Activity info | Partnerships course | Learning portal"
+    html = f"""
+    <html>
+      <head>
+        <title>{page_title}</title>
+        <meta name="keywords" content="moodle, wordpress, drupal, joomla, canvas, open edx, {page_title}, Home, Summary, Activity info, Python, Al final de este curso, usted podrá:, Project planning. Skills development., At the end of this course learners will understand and apply many important principles across several different practical situations">
+      </head>
+      <body>
+        <nav class="breadcrumb"><a>Home</a><span>Summary</span></nav>
+        <main>
+          <h1>Partnerships course</h1>
+          <h2>Objetivos de aprendizaje</h2>
+          <p>Al final de este curso, usted podrá:</p>
+          <div class="customfield">
+            <span class="customfieldname">Topic</span>
+            <span class="customfieldseparator">: </span>
+            <span class="customfieldvalue">Partnerships , Supply Management; Programs (Global, Regional)</span>
+          </div>
+        </main>
+      </body>
+    </html>
+    """
+
+    enriched = enrich_course_candidate_from_html(
+        {
+            "name": "Partnerships course",
+            "url": url,
+            "description": "A complete course about partnerships and supply management.",
+        },
+        html,
+        url,
+    )
+
+    assert enriched["keywords"] == [
+        "Partnerships",
+        "Supply Management",
+        "Programs (Global, Regional)",
+        "Python",
+    ]
+
+    noise_only = enrich_course_candidate_from_html(
+        {
+            "name": "Partnerships course",
+            "url": url,
+            "description": "A complete course about partnerships and supply management.",
+            "keywords": [
+                "You can access the course resources via the below links:"
+            ],
+        },
+        """
+        <html>
+          <head>
+            <title>Activity info | Partnerships course | Learning portal</title>
+            <meta name="keywords" content="moodle, Activity info | Partnerships course | Learning portal">
+          </head>
+          <body><main><h1>Partnerships course</h1></main></body>
+        </html>
+        """,
+        url,
+    )
+    assert "keywords" not in noise_only
 
 
 def test_jsonld_traverses_main_entity_and_item_list_elements() -> None:

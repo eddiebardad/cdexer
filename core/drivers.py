@@ -28,6 +28,7 @@ from core.extractor import (
     extract_course_candidates,
     extract_itemlist_entries,
     extract_json_catalog_urls,
+    is_usable_description_text,
     resolve_fallback_language,
 )
 from core.manifest import (
@@ -1395,6 +1396,9 @@ def _html_catalog(
                             page_url,
                             allowed_hosts=provider.allowed_hosts,
                         ):
+                            if not is_usable_description_text(hint["summary"]):
+                                hint["summary"] = ""
+                                hint["summary_unique"] = False
                             card_hints_by_url[hint["url"]] = hint
                         catalog_links = Parser.extract_catalog_links(
                             soup,

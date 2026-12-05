@@ -22,6 +22,7 @@ from core.extractor import (
     extract_course_candidates,
     extract_ssr_json_candidates,
     has_catalog_primary_type,
+    is_usable_description_text,
     resolve_fallback_language,
 )
 from core.manifest import _compile_safe_pattern
@@ -1173,12 +1174,19 @@ class CoursehoodGate:
         if hint is None or not hint["cluster_verified"]:
             return candidate
         enriched = dict(candidate)
+        description = clean_text_field(enriched.get("description"))
+        hint_summary = clean_text_field(hint["summary"])
         if (
-            not enriched.get("description")
+            (
+                not description
+                or len(description) < 60
+                or not is_usable_description_text(description)
+            )
+            and is_usable_description_text(hint_summary)
             and hint["summary_unique"]
-            and len(hint["summary"]) >= 60
+            and len(hint_summary or "") >= 60
         ):
-            enriched["description"] = hint["summary"]
+            enriched["description"] = hint_summary
         if not enriched.get("time_required") and hint["duration_hint"]:
             enriched["time_required"] = hint["duration_hint"]
         if not enriched.get("educational_level") and hint["level_hint"]:
@@ -1260,6 +1268,7 @@ class CoursehoodGate:
             or not hint["cluster_verified"]
             or not hint["summary_unique"]
             or len(hint["summary"]) < 80
+            or not is_usable_description_text(hint["summary"])
             or _is_generic_course_title(hint["title"])
             or is_placeholder_course_title(hint["title"])
             or not cls._is_login_wall(html, url)
