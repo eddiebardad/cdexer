@@ -12,7 +12,7 @@ Cualquier agente de IA o desarrollador que trabaje en este proyecto en Visual St
 
 El repositorio completó los Pasos 1, 2, 3, 4A–4C, H6.1, H6.3 y H6.4.
 
-La release actual del CLI es `cdexer v1.2.2`, con `cursodex` como alias de compatibilidad: exporta JSONL con footer verificable, JSON-LD y CSV; conserva 17 categorías, 3 niveles educativos y 3 tipos de credencial/acceso. La suite contiene 616 tests offline.
+La release actual del CLI es `cdexer v1.2.3`, con `cursodex` como alias de compatibilidad: exporta JSONL con footer verificable, JSON-LD y CSV; conserva 17 categorías, 3 niveles educativos y 3 tipos de credencial/acceso. H6.9 añade términos de entrada `es`/`en`/`pt`/`fr` sin renombrar las categorías, normaliza idioma conforme a BCP 47 e interpreta duraciones ISO 8601. La suite contiene 651 tests offline.
 
 `mappings/providers.yml` contiene los cuatro perfiles semilla iniciales, no una lista fija para todas las ejecuciones. Cada ejecución carga un único manifiesto, sin overlays ni fusiones, por precedencia `--providers-file <ruta>` > `CDEXER_PROVIDERS_FILE` > `mappings/providers.yml`. Si se selecciona un archivo externo, la semilla queda ignorada y ese archivo gobierna por completo la existencia, edición, estado `enabled` y eliminación de proveedores.
 

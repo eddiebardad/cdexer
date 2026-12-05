@@ -156,7 +156,7 @@ uv run cdexer run -p openlearn --limit 0 --format jsonl --output openlearn.jsonl
 
 ## Taxonomía Cursodex
 
-El vocabulario de [mappings/vocab_map.yml](mappings/vocab_map.yml) contiene **17 etiquetas canónicas** basadas en UNESCO CINE-F 2013 y complementadas por DigComp 2.2, DigCompEdu, EntreComp, LifeComp y GreenComp. La versión 1.2.2 conserva las categorías, `schema_version = "1.0.0"` y los contratos de exportación. Si `--limit` positivo detiene el recorrido, publica el lote intencionalmente parcial con `enumeration_complete: false`; si el catálogo termina antes del límite, la enumeración puede ser completa, pero `full_catalog` sigue siendo false. Sin límite, un fallo de enumeración impide publicar el archivo.
+El vocabulario de [mappings/vocab_map.yml](mappings/vocab_map.yml) contiene **17 etiquetas canónicas** basadas en UNESCO CINE-F 2013 y complementadas por DigComp 2.2, DigCompEdu, EntreComp, LifeComp y GreenComp. La versión 1.2.3 conserva las categorías, `schema_version = "1.0.0"` y los contratos de exportación; incorpora términos de entrada `es`/`en`/`pt`/`fr` conforme a ISO 25964. Normaliza idiomas como subetiquetas primarias BCP 47 y duraciones como ISO 8601; para un rango temporal explícito usa el límite superior. Si `--limit` positivo detiene el recorrido, publica el lote intencionalmente parcial con `enumeration_complete: false`; si el catálogo termina antes del límite, la enumeración puede ser completa, pero `full_catalog` sigue siendo false. Sin límite, un fallo de enumeración impide publicar el archivo.
 
 La extracción genérica cubre catálogos Moodle/Totara con hidratación JS acotada, URLs de fichas observadas en JSON XHR same-origin y fallback de `course/view.php?id=...` a `course/info.php?id=...`. Los resúmenes públicos de matrícula siguen siendo elegibles aunque la página incluya un formulario lateral de acceso.
 
@@ -225,7 +225,7 @@ legacy/
 
 ## Desarrollo y verificación
 
-La suite actual contiene **616 tests** y usa respuestas simuladas; la verificación de release no debe hacer solicitudes reales a proveedores.
+La suite actual contiene **651 tests** y usa respuestas simuladas; la verificación de release no debe hacer solicitudes reales a proveedores.
 
 ```bash
 uv run pytest -v

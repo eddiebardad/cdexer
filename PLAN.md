@@ -2,13 +2,13 @@
 
 **Documento de Gobernanza y Plan Maestro de Implementación**  
 **Proyecto:** Cursodex — proyecto de máster para la extracción e interoperabilidad de metadatos de cursos abiertos
-**Versión:** 1.2.2 (H6.8 implementado; Pasos 4A–4C completados)
+**Versión:** 1.2.3 (H6.9 implementado; Pasos 4A–4C completados)
 **Fecha de corte:** Noviembre 2026 | **Hito Final:** 30 de abril de 2027  
 **Referencias normativas:** [ARCHITECTURE.md](./ARCHITECTURE.md), [.agent/rules/cursodex.md](./.agent/rules/cursodex.md)
 
 > **Alcance:** este plan conserva la arquitectura completa por fases. Este repositorio desarrolla y prueba exclusivamente el CLI autónomo de extracción en Python; no requiere servidor, base de datos externa, n8n, Omeka S ni DexGrid. Los hitos de integración, publicación y curación describen componentes externos del caso de uso en producción (`cursodex.com`), no dependencias para usar el CLI.
 >
-> **Release actual del CLI:** `cdexer v1.2.2`; `cursodex` se conserva como alias de compatibilidad. H6.7 amplía el descubrimiento genérico a catálogos Moodle/Totara y H6.8 precisa la publicación de lotes limitados y la finalización de drivers genéricos, sin eliminar, fusionar ni resumir fases o hitos del plan maestro ni modificar los contratos interoperables aguas abajo.
+> **Release actual del CLI:** `cdexer v1.2.3`; `cursodex` se conserva como alias de compatibilidad. H6.7 amplía el descubrimiento genérico a catálogos Moodle/Totara, H6.8 precisa la publicación de lotes limitados y H6.9 incorpora entradas multilingües y normalización ISO sin modificar las categorías canónicas ni los contratos interoperables aguas abajo.
 
 ---
 
@@ -58,7 +58,7 @@ Cursodex es un proyecto de máster sobre metadatos abiertos, semánticos e inter
 
 ---
 
-## 2. Estado Actual Exacto del Repositorio (Snapshot v1.2.2)
+## 2. Estado Actual Exacto del Repositorio (Snapshot v1.2.3)
 
 **[Alcance: este repositorio — Extractor CLI]**
 
@@ -67,7 +67,7 @@ Cursodex es un proyecto de máster sobre metadatos abiertos, semánticos e inter
 El repositorio ha superado los **Pasos 1, 2, 3, 4A–4C, H6.1 y H6.3**, con validación de pruebas offline, lint y tipado:
 
 * **Gestión de Entorno y Gobernanza (`pyproject.toml`, `uv.lock`):**
-  * Entorno totalmente gestionado por `uv` (`link-mode = "copy"`), con paquete instalable y versión de release `1.2.2`.
+  * Entorno totalmente gestionado por `uv` (`link-mode = "copy"`), con paquete instalable y versión de release `1.2.3`.
   * Dependencias fijadas y reproducibles para HTTP (`httpx`, `playwright`), extracción (`extruct`, `beautifulsoup4`, `lxml`, `lxml-html-clean`, `html5lib`), modelo (`pydantic`, `pyyaml`) y CLI (`typer`, `click`, `typing-extensions`).
   * Dependencias de desarrollo completas (`pytest`, `pytest-httpx`, `respx`, `ruff`, `mypy`).
 
@@ -76,7 +76,8 @@ El repositorio ha superado los **Pasos 1, 2, 3, 4A–4C, H6.1 y H6.3**, con vali
   * Canonización estricta de URLs (`canonicalize_url()`): forzado de esquema `https`, dominios en minúsculas, stripping de puertos por defecto (`:80` y `:443`), eliminación de parámetros de rastreo (`utm_*`, `fbclid`, etc.), preservación y ordenación de query params legítimos y trampa anti-redirección de portada (rechaza rutas raíz vacías).
   * Sanitización factual de textos y listas: `clean_text_field()` y `clean_and_dedup_list()` limpian entidades HTML (`html.unescape`), retiran etiquetas HTML y colapsan espacios en blanco en `name`, `provider`, `authors`, `keywords` y `course_prerequisites`.
   * Filtro anti-falsos gratis: rechaza inmediatamente cualquier curso con `is_accessible_for_free=False`.
-  * Normalización temporal: duraciones a ISO 8601 (`PT4H30M`), soporte explícito para días (`"3 días"` -> `"P3D"`) y rechazo de duraciones negativas. Fechas en `last_seen_at` forzadas a `datetime.UTC`.
+  * Normalización temporal: duraciones en español, inglés, portugués y francés a ISO 8601 (`PT4H30M`), soporte para días y rechazo de duraciones negativas; para rangos explícitos se usa el límite superior. Fechas en `last_seen_at` forzadas a `datetime.UTC`.
+  * Normalización de idioma a subetiqueta primaria BCP 47, prefiriendo ISO 639-1 y admitiendo ISO 639-3 cuando no existe código de dos letras.
   * Validación e higienización de imágenes: resolución de rutas relativas con `urljoin()` contra `canonical_url` y descarte a `None` de esquemas inseguros o inválidos.
   * Determinismo de cambio (`content_hash` SHA-256): cubre todos los campos descriptivos y pedagógicos (`name`, `provider`, `authors`, `category`, `keywords`, `access_type`, `educational_level`, `time_required`, `in_language`, `description`, `course_prerequisites`) ordenando listas de forma insensible a mayúsculas (`key=str.lower`). Excluye explícitamente `last_seen_at`, `needs_review` y notas.
   * Idempotencia comprobada: `Course.model_validate(c.model_dump())` produce un modelo idéntico con el mismo hash.
@@ -85,7 +86,7 @@ El repositorio ha superado los **Pasos 1, 2, 3, 4A–4C, H6.1 y H6.3**, con vali
   * Taxonomía de 17 categorías canónicas que cubre los bloques CINE-F 2013 `00`–`10`, incluida la separación de `0232` (Filología, Literatura y Lingüística) frente a `0231` (adquisición de idiomas).
   * Alineación complementaria con DigComp 2.2, DigCompEdu, EntreComp, LifeComp y GreenComp.
   * Resolución léxica por coincidencia más larga con límites de palabra (`match_synonym_boundary`); el orden del vocabulario desempata coincidencias igual de específicas.
-  * Cobertura de sinónimos bilingües con límites estrictos de palabra (`match_synonym_boundary`); se retiraron los términos aislados ambiguos `"it"`, `"r"`, `"c"` y `"go"` y se conservan sus formas explícitas.
+  * Términos de entrada por idioma (`es`/`en`/`pt`/`fr`) alineados con las 17 etiquetas canónicas mediante límites estrictos de palabra (`match_synonym_boundary`); la modalidad de entrega no clasifica por sí sola como educación.
   * Sinónimos específicos agregados para IoT, Cisco Packet Tracer, Power Platform, Power Apps, Ventas y Atención al Cliente.
 
 * **Contrato de Exportación JSONL, JSON-LD y CSV (`exporters/`):**
@@ -100,7 +101,7 @@ El repositorio ha superado los **Pasos 1, 2, 3, 4A–4C, H6.1 y H6.3**, con vali
   * Control de excepciones Click/Typer: captura `click.ClickException` para evitar la colisión nativa de código 2 de Click y anula el markup Rich (`rich_markup_mode=None`) para prevenir escapes ANSI en tuberías.
   * Invocación sin argumentos: emite mensaje a `stderr` con código 1 sin escribir en `stdout`.
 
-* **Calidad y Tests:** 616 tests offline, con mocks para proveedores y validación de Ruff/mypy incluyendo `tests/`.
+* **Calidad y Tests:** 651 tests offline, con mocks para proveedores y validación de Ruff/mypy incluyendo `tests/`.
 
 ---
 
@@ -114,7 +115,7 @@ El repositorio ha superado los **Pasos 1, 2, 3, 4A–4C, H6.1 y H6.3**, con vali
 
 El manifiesto semilla v1 contiene cuatro perfiles operativos: `ms_learn`, `openlearn`, `aprende` y `netacad`. El conjunto activo de cada ejecución, sin embargo, lo gobierna exclusivamente el manifiesto seleccionado por la precedencia documentada en H6.1; un archivo externo reemplaza por completo la semilla. HubSpot Academy se movió a `legacy/` y está excluido del tracking: su sitemap ya no publicaba rutas `/courses/` y la shell SPA española no ofrecía metadatos de curso utilizables en estático.
 
-### 2.3 Arquitectura modular y evolución hasta v1.2.2
+### 2.3 Arquitectura modular y evolución hasta v1.2.3
 
 `mappings/providers.yml` es el manifiesto semilla predeterminado: declara la identidad, los hosts válidos, el idioma y la política de credencial de sus perfiles, además de sus estrategias. En v1.1.0 se incorporó el manifiesto activo único por `--providers-file` > `CDEXER_PROVIDERS_FILE` > semilla predeterminada, sin overlays ni fusiones; esta regla permanece en v1.2.0. H6.3 amplía los drivers genéricos con descubrimiento de query IDs, tarjetas repetidas de slugs simples, dos saltos de navegación, priorización de sitemaps curriculares, SSR/Next Flight y diagnósticos separados para CDN pasivo y WAF. `core/manifest.py` valida el contrato con Pydantic y `core/drivers.py` registra los drivers específicos y declarativos.
 
@@ -503,7 +504,11 @@ H6.4 mantiene `VERSION = "1.2.0"` y los presupuestos de `probe`; añade ranking 
 
 H6.7 implementa soporte universal de catálogos Moodle/Totara: separa las navegaciones de documento de hasta 80 subrecursos por página; espera como máximo 3,5 segundos por hidratación y solo si el DOM inicial tiene menos de tres enlaces candidatos y señales JS; incorpora URLs same-origin recogidas en XHR JSON; prueba `course/info.php?id=...` si `course/view.php?id=...` no ofrece acceso público; reconoce resúmenes públicos con un formulario de acceso lateral; limpia títulos de interfaz LMS, extrae pares etiqueta/valor adyacentes y prioriza el idioma del contenido cuando contradice el de la plantilla. No se añadieron nombres de dominio al runtime y se preservaron los conectores semilla, el manifiesto y `SCHEMA_VERSION = "1.0.0"`.
 
-H6.8 permite publicar lotes no vacíos detenidos por un límite efectivo con `enumeration_complete: false`, sin confundir ese corte intencional con un fallo técnico; si el catálogo se agota antes del límite, puede marcarse completo. Sin límite, los drivers genéricos solo declaran completitud tras agotar el recorrido sin errores ni truncamiento. La suite offline contiene **616 tests**. Las pruebas de corpus y auditoría usan fixtures reducidos, dobles y transporte local simulado; no necesitan acceso a Internet ni copian el corpus externo al repositorio. La evaluación empírica completa se ejecuta en modo de solo lectura sobre el corpus externo y las capturas LMS. Se preservan `schema_version = "1.0.0"`, `_cursodex_meta`, `_cursodex_batch_eof`, `urn:cursodex:sha256:<content_hash>`, `property_id: "auto"` y el espejo `schema:*` ↔ `dcterms:*`. Los cuatro conectores originales y `mappings/providers.yml` permanecen sin cambios.
+H6.8 permite publicar lotes no vacíos detenidos por un límite efectivo con `enumeration_complete: false`, sin confundir ese corte intencional con un fallo técnico; si el catálogo se agota antes del límite, puede marcarse completo. Sin límite, los drivers genéricos solo declaran completitud tras agotar el recorrido sin errores ni truncamiento. La suite offline contiene **616 tests** en ese release. Las pruebas de corpus y auditoría usan fixtures reducidos, dobles y transporte local simulado; no necesitan acceso a Internet ni copian el corpus externo al repositorio. La evaluación empírica completa se ejecuta en modo de solo lectura sobre el corpus externo y las capturas LMS. Se preservan `schema_version = "1.0.0"`, `_cursodex_meta`, `_cursodex_batch_eof`, `urn:cursodex:sha256:<content_hash>`, `property_id: "auto"` y el espejo `schema:*` ↔ `dcterms:*`. Los cuatro conectores originales y `mappings/providers.yml` permanecen sin cambios.
+
+## 10. Cierre del release `cdexer v1.2.3` — H6.9
+
+Las 17 etiquetas canónicas españolas permanecen inmutables. `mappings/vocab_map.yml` añade términos de entrada `es`/`en`/`pt`/`fr` como nodos *spoke* hacia el término preferido español, bajo los criterios de ISO 25964-1:2011 y 25964-2:2013; los términos de modalidad no activan por sí solos `Educación y Pedagogía`. `resolve_language()` devuelve la subetiqueta primaria BCP 47, prioriza ISO 639-1 y admite códigos ISO 639-3 de tres letras cuando corresponda. La extracción de HTML etiqueta-valores y prosa temporal multilingüe normaliza a ISO 8601; para intervalos no representables como una duración única, usa el límite superior acordado. Se preservan `SCHEMA_VERSION = "1.0.0"` y todos los contratos downstream. Validación offline: **651 tests**, sin modificar conectores semilla ni `mappings/providers.yml`.
 
 **[Alcance: despliegue externo — cursodex.com]**
 

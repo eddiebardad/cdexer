@@ -692,6 +692,66 @@ def test_inline_duration_and_level_labels_are_normalized() -> None:
 
 
 @pytest.mark.parametrize(
+    ("label", "value", "expected"),
+    [
+        ("Duration", "about 45 minutes", "PT45M"),
+        ("Duración", "aproximadamente 30 minutos", "PT30M"),
+        ("Duração", "cerca de 2 horas", "PT2H"),
+        ("Durée", "environ 90 minutes", "PT1H30M"),
+    ],
+)
+def test_nested_labeled_duration_values_normalize_across_languages(
+    label: str,
+    value: str,
+    expected: str,
+) -> None:
+    html = (
+        "<main><section class='details'><div class='label-column'>"
+        f"<div><h3>{label}</h3></div></div><div class='value-column'>"
+        f"<div><p>{value}</p></div></div></section></main>"
+    )
+    enriched = probe.enrich_course_candidate_from_html(
+        {"name": "A sufficiently specific course title", "url": "/courses/example"},
+        html,
+        "https://catalog.example.test/courses/example",
+    )
+
+    assert enriched["time_required"] == expected
+
+
+def test_catalog_gate_enriches_structured_course_with_nested_duration() -> None:
+    html = """
+    <html><body>
+      <script type="application/ld+json">
+        {
+          "@context": "https://schema.org",
+          "@type": "Course",
+          "name": "Foundations of Applied Mathematics",
+          "description": "A structured course description with guided lessons and practical exercises for learners.",
+          "inLanguage": "en"
+        }
+      </script>
+      <main>
+        <section><div><h3>Duration</h3></div>
+          <div class="value"><p>approximately 2 hours</p></div>
+        </section>
+      </main>
+    </body></html>
+    """
+    parsed = CoursehoodGate.parse_page(
+        html,
+        "https://catalog.example.test/courses/mathematics",
+        {},
+        {"url_include": [r"/courses/"]},
+        allow_dom_fallback=True,
+    )
+
+    assert parsed is not None
+    assert parsed[0].name == "Foundations of Applied Mathematics"
+    assert parsed[0].time_required == "PT2H"
+
+
+@pytest.mark.parametrize(
     ("text", "expected"),
     [
         ("Temario y objetivos de aprendizaje. Inscríbete.", {"temario", "objetivos de aprendizaje", "inscribete"}),

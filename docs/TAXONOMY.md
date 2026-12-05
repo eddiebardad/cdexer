@@ -1,11 +1,11 @@
 # Taxonomía normativa y guía semántica de Cursodex
 
-**Versión de referencia:** cdexer `v1.2.0`
+**Versión de referencia:** cdexer `v1.2.3`
 
 **Fuentes de verdad del comportamiento:** [`mappings/vocab_map.yml`](../mappings/vocab_map.yml) y [`schemas/models.py`](../schemas/models.py).
 **Propósito:** catalogación consistente, auditoría de resultados y base de conocimiento para el futuro generador de rutas `schema:ItemList` (Hito 4).
 
-Este manual distingue el vocabulario que el software aplica hoy de la interpretación disciplinar que guía a curadores y a sistemas de recomendación. Los disparadores enumerados por categoría son los literales del YAML vigente; no se deben tratar como un clasificador semántico entrenado ni como una garantía de que cualquier frase coincidente pertenezca a la disciplina.
+Este manual distingue el vocabulario que el software aplica hoy de la interpretación disciplinar que guía a curadores y a sistemas de recomendación. Los disparadores enumerados por categoría son los literales de `synonyms` y `lead_in_terms` en el YAML vigente; no se deben tratar como un clasificador semántico entrenado ni como una garantía de que cualquier frase coincidente pertenezca a la disciplina.
 
 La extracción usa un único manifiesto activo de estrategias y hosts por ejecución, resuelto por `--providers-file` > `CDEXER_PROVIDERS_FILE` > `mappings/providers.yml`. No hay overlays ni fusiones; si se elige un archivo externo, la semilla queda completamente ignorada y ese archivo determina los proveedores disponibles. `StrategyRunner` ejecuta drivers en orden, mientras `BatchQualityGate` valida los metadatos nucleares sin convertir la ausencia de descripción, categoría, nivel o duración en motivo de descarte. Para pistas no canónicas, la resolución evalúa el título antes de keywords y usa una categoría estructurada como fallback; las etiquetas paraguas multitemáticas no clasifican por sí solas. La inferencia contextual evita que menciones genéricas como «condición física», «salud» o «medio ambiente» determinen una categoría. Si la evidencia explícita sigue siendo ambigua, conserva `Pendiente_Categoria`.
 
@@ -31,7 +31,7 @@ Los nombres `CustomVocab:1`, `CustomVocab:2` y `CustomVocab:3` se usan aquí com
 ### 1.3 Qué significa cada capa para catalogación
 
 - **Una categoría principal, varias keywords:** `category` resuelve un área controlada; `keywords` puede conservar, por ejemplo, `Python`, `Azure`, `Excel` o nombres de competencias. No se deben sustituir las etiquetas del proveedor por sinónimos inventados.
-- **Un idioma de curso no es el área Idiomas:** `schema:inLanguage` describe el idioma del material (ISO 639-1, como `es` o `en`). La categoría `Idiomas` se refiere al aprendizaje/adquisición de lenguas (`0231`), no al idioma en que se enseña un curso.
+- **Un idioma de curso no es el área Idiomas:** `schema:inLanguage` describe el idioma del material mediante la subetiqueta primaria BCP 47, preferentemente ISO 639-1 (`es`, `en`) o ISO 639-3 cuando no exista código de dos letras. La categoría `Idiomas` se refiere al aprendizaje/adquisición de lenguas (`0231`), no al idioma en que se enseña un curso.
 - **Nivel no equivale a prerrequisito:** `educationalLevel` es una etiqueta ordinal; `coursePrerequisites` expresa conocimientos o cursos previos. No deducir un nivel solo del título.
 - **Acceso gratuito no equivale a credencial gratuita:** `isAccessibleForFree` debe ser verdadero para todos los cursos admitidos; `AccessType` distingue la credencial y no permite aceptar un curso cuyo acceso obligatorio sea de pago.
 - **Datos ausentes se mantienen ausentes:** no completar duración, requisitos, nivel o idioma por inferencia no verificable. Para credenciales, se aplica únicamente el `default_access_type` explícitamente declarado según `access_type_mode`.
@@ -119,6 +119,12 @@ Los códigos y etiquetas se transcriben de `mappings/vocab_map.yml`. Las corresp
 | `16` | Desarrollo Personal y Habilidades Transversales | `0031` | LifeComp |
 | `17` | Hostelería, Turismo y Servicios | `101`–`104` | — |
 
+### 2.4 Vocabularios multilingües, idiomas y duración
+
+- **ISO 25964-1:2011 y 25964-2:2013:** las 17 etiquetas canónicas españolas son los *Preferred Terms* únicos y forman el nodo pivote (*hub*) hacia `customvocab:1`. Los términos de entrada (*Lead-in / Entry Terms*) en `es`, `en`, `pt` y `fr` apuntan a esos destinos; `lead_in_terms` los agrupa por idioma y `synonyms` conserva entradas históricas sin etiqueta lingüística. Se usa *exact mapping* para equivalentes y *broad mapping* solo para conceptos más específicos que caben en una categoría existente. Los falsos amigos y homógrafos se controlan con descriptores completos y límites de palabra; las modalidades y formatos (`e-learning`, `online course`, `training`, `formation`, `curso`, entre otros) no son materias y no activan por sí solos `Educación y Pedagogía`. `Pendiente_Categoria` es un centinela operativo de revisión, no un término del vocabulario ni un destino de `customvocab:1`.
+- **ISO 639-1 / ISO 639-3 y IETF BCP 47:** `in_language` se serializa como `schema:inLanguage` y su espejo `dcterms:language`. Se prefiere la subetiqueta primaria ISO 639-1 de dos letras cuando existe; para idiomas sin código de dos letras se admite la subetiqueta primaria ISO 639-3 de tres letras. Las subetiquetas de región/script no reemplazan el idioma primario.
+- **ISO 8601:** `time_required` se normaliza a una duración, por ejemplo `PT45M`, `PT2H30M` o `P3D`, para `schema:timeRequired`. Si la fuente expresa un rango no representable como duración única, se conserva su límite superior; texto temporal no interpretable sigue sin valor.
+
 ## 3. Motor Determinista de Clasificación y Reglas de Desambiguación
 
 La implementación está en [`schemas/models.py`](../schemas/models.py), en `normalize_text_for_matching()`, `match_synonym_boundary()` y `resolve_category()`.
@@ -142,7 +148,29 @@ La implementación está en [`schemas/models.py`](../schemas/models.py), en `nor
 
 ## 4. Desglose Detallado de las 17 Categorías Canónicas
 
-Cada ficha usa la misma estructura para facilitar su lectura, extracción y mantenimiento. Los ejemplos pedagógicos de rutas son orientación curatorial; no constituyen prerrequisitos codificados salvo que aparezcan en `schema:coursePrerequisites`.
+Cada ficha usa la misma estructura para facilitar su lectura, extracción y mantenimiento. La tabla siguiente es el inventario completo de los nuevos términos de entrada lingüísticamente etiquetados; cada término apunta a la categoría canónica de su fila. Los ejemplos pedagógicos de rutas son orientación curatorial; no constituyen prerrequisitos codificados salvo que aparezcan en `schema:coursePrerequisites`.
+
+### Descriptores multilingües de entrada
+
+| Término preferido español | `es` | `en` | `pt` | `fr` |
+|---|---|---|---|---|
+| `Ciencia de Datos e Inteligencia Artificial` | `ciencia de datos aplicada`; `modelos de inteligencia artificial`; `analítica avanzada` | `applied data science`; `artificial intelligence systems`; `advanced analytics` | `ciência de dados`; `aprendizado de máquina`; `análise de dados` | `science des données`; `apprentissage automatique`; `analyse de données` |
+| `Redes, Cloud y Ciberseguridad` | `seguridad de redes informáticas`; `servicios de computación en la nube`; `protección de infraestructura digital` | `secure cloud architecture`; `computer network administration`; `information assurance` | `cibersegurança`; `redes de computadores`; `computação em nuvem` | `cybersécurité`; `réseaux informatiques`; `informatique en nuage` |
+| `Programación y Desarrollo de Software` | `codificación informática`; `desarrollo de aplicaciones móviles`; `arquitectura de aplicaciones de software` | `application development`; `object-oriented programming`; `mobile application development` | `programação de computadores`; `desenvolvimento de software`; `desenvolvimento de aplicações` | `programmation informatique`; `développement logiciel`; `développement d'applications` |
+| `Marketing Digital y Comercio Electrónico` | `publicidad en línea`; `estrategia de marketing digital`; `comercio minorista electrónico` | `digital campaign management`; `online retail marketing`; `search engine marketing` | `marketing digital`; `comércio eletrônico`; `publicidade on-line` | `marketing numérique`; `commerce électronique`; `publicité en ligne` |
+| `Competencias Digitales y Ofimática` | `alfabetización mediática digital`; `productividad ofimática`; `herramientas digitales colaborativas` | `digital competence`; `office productivity software`; `collaborative digital tools` | `competências digitais`; `literacia digital`; `ferramentas de escritório` | `compétences numériques`; `bureautique`; `littératie numérique` |
+| `Tecnologías de la Información y la Comunicación (General)` | `soporte técnico informático`; `sistemas de información empresariales`; `operaciones de computación` | `technical computer support`; `enterprise information systems`; `computer operations` | `tecnologia da informação`; `suporte técnico`; `sistemas de informação` | `technologies de l'information`; `assistance informatique`; `systèmes d'information` |
+| `Administración de Empresas y Derecho` | `auditoría contable`; `informes financieros`; `gestión de flotas`; `compras y adquisiciones`; `inclusión laboral`; `gestión del talento`; `cadena de suministro`; `recursos humanos`; `estados financieros`; `entorno laboral inclusivo` | `accounting audit`; `financial reporting`; `fleet management`; `procurement`; `workplace inclusion`; `talent management`; `supply chain management`; `human resources`; `financial statements`; `inclusive workplace` | `contabilidade`; `auditoria financeira`; `gestão de frotas`; `compras corporativas`; `inclusão no ambiente de trabalho`; `gestão de talentos`; `cadeia de suprimentos`; `recursos humanos`; `relatórios financeiros`; `ambiente de trabalho inclusivo` | `comptabilité`; `audit financier`; `gestion de flotte`; `approvisionnement`; `inclusion professionnelle`; `gestion des talents`; `chaîne d'approvisionnement`; `ressources humaines`; `états financiers`; `environnement de travail inclusif` |
+| `Ingeniería, Industria y Construcción` | `construcción civil`; `fabricación industrial`; `mantenimiento de instalaciones` | `civil engineering`; `industrial manufacturing`; `construction engineering` | `engenharia industrial`; `construção civil`; `manufatura industrial` | `ingénierie industrielle`; `génie civil`; `fabrication industrielle` |
+| `Ciencias Naturales, Matemáticas y Estadística` | `física aplicada`; `estadística matemática`; `investigación en ciencias naturales` | `natural sciences`; `applied mathematics`; `statistical analysis` | `ciências naturais`; `matemática aplicada`; `estatística` | `sciences naturelles`; `mathématiques appliquées`; `statistiques` |
+| `Sostenibilidad, Medio Ambiente y Agroalimentación` | `gestión ambiental`; `producción agroecológica`; `adaptación al cambio climático` | `environmental management`; `climate adaptation`; `sustainable agriculture` | `sustentabilidade ambiental`; `mudanças climáticas`; `agricultura sustentável` | `gestion de l'environnement`; `changement climatique`; `agriculture durable` |
+| `Salud y Bienestar` | `nutrición clínica`; `atención de salud mental`; `epidemiología aplicada` | `clinical nutrition`; `mental health care`; `applied epidemiology` | `saúde pública`; `nutrição clínica`; `saúde mental` | `santé publique`; `nutrition clinique`; `santé mentale` |
+| `Educación y Pedagogía` | `diseño curricular`; `diseño instruccional`; `métodos de enseñanza` | `curriculum design`; `instructional design`; `teaching methods` | `pedagogia`; `didática`; `desenho instrucional` | `pédagogie`; `didactique`; `ingénierie pédagogique` |
+| `Artes, Diseño y Humanidades` | `historia del arte`; `diseño visual`; `estudios humanísticos` | `art history`; `visual design`; `humanities` | `artes visuais`; `história da arte`; `filosofia` | `arts visuels`; `histoire de l'art`; `philosophie` |
+| `Ciencias Sociales, Periodismo e Información` | `políticas públicas`; `protección infantil`; `acción humanitaria`; `derechos de privacidad` | `public policy`; `child protection`; `humanitarian action`; `privacy rights` | `políticas públicas`; `proteção infantil`; `ação humanitária`; `direitos de privacidade` | `politiques publiques`; `protection de l'enfance`; `action humanitaire`; `droits à la vie privée` |
+| `Idiomas` | `enseñanza de idiomas`; `adquisición de segundas lenguas`; `aprendizaje de lenguas extranjeras` | `foreign language learning`; `second language acquisition`; `language learning` | `aprendizagem de línguas`; `línguas estrangeiras`; `aquisição de segunda língua` | `apprentissage des langues`; `langues étrangères`; `acquisition d'une langue seconde` |
+| `Desarrollo Personal y Habilidades Transversales` | `habilidades socioemocionales`; `gestión del tiempo`; `pensamiento crítico` | `social emotional skills`; `time management`; `critical thinking` | `habilidades socioemocionais`; `gestão do tempo`; `pensamento crítico` | `compétences psychosociales`; `gestion du temps`; `pensée critique` |
+| `Hostelería, Turismo y Servicios` | `servicios de hostelería`; `servicios de restauración`; `seguridad laboral` | `hospitality services`; `food service`; `occupational safety` | `hotelaria`; `serviços de alimentação`; `segurança no trabalho` | `services hôteliers`; `restauration`; `sécurité au travail` |
 
 ### 01. Ciencia de Datos e Inteligencia Artificial
 
@@ -739,7 +767,7 @@ CINE-F `01` (educación y formación). DigCompEdu es referencia principal para c
 
 #### Qué incluye (Alcance disciplinar)
 
-Educación, pedagogía, didáctica, docencia, formación docente, e-learning, tecnología educativa, evaluación y orientación educativa, y niveles de educación infantil, primaria y secundaria.
+Educación, pedagogía, didáctica, docencia, formación docente, diseño curricular e instruccional, tecnología educativa, evaluación y orientación educativa, y niveles de educación infantil, primaria y secundaria. El formato de entrega (por ejemplo, e-learning o curso en línea) no es por sí mismo un indicador temático.
 
 #### Fronteras y exclusiones (Qué NO incluye y adónde va)
 
@@ -753,17 +781,16 @@ Educación, pedagogía, didáctica, docencia, formación docente, e-learning, te
 |---|---|---|---|
 | `educacion` | `education` | `pedagogia` | `pedagogy` |
 | `didactica` | `docencia` | `teaching` | `formacion docente` |
-| `elearning` | `e-learning` | `tecnologia educativa` | `edtech` |
-| `evaluacion educativa` | `orientacion educativa` | `educacion infantil` | `educacion primaria` |
-| `educacion secundaria` | `primera infancia` | `desarrollo infantil` | `desarrollo cerebral` |
-| `crecer juntos` | `docentes` | `educador` | `innovar en el aula` |
-| `contextos educativos` | `estrategias pedagogicas` | `psicopedagogico` | `aprendizaje basado en proyectos` |
-| `aprendizaje basado en problemas` | `aprendizajes fundamentales` | `facilitador de grupos` | `comprension lectora` |
-| `prueba pisa` | `ensena con stem` | `ciencia y los ninos` | `k-12 educator` |
-| `higher ed educator` | `school leader` | `teach access` | `lengua de senas` |
-| `docentes vintage` | `maestro innovador` | `que es aprender` | `learning how to learn` |
-| `study skills` | `atrevete a saber` | `centro escolar` | `cuidador de ninos` |
-| `jugar para crecer` |  |  |  |
+| `tecnologia educativa` | `edtech` | `evaluacion educativa` | `orientacion educativa` |
+| `educacion infantil` | `educacion primaria` | `educacion secundaria` | `primera infancia` |
+| `desarrollo infantil` | `desarrollo cerebral` | `crecer juntos` | `docentes` |
+| `educador` | `innovar en el aula` | `contextos educativos` | `estrategias pedagogicas` |
+| `psicopedagogico` | `aprendizaje basado en proyectos` | `aprendizaje basado en problemas` | `aprendizajes fundamentales` |
+| `facilitador de grupos` | `comprension lectora` | `prueba pisa` | `ensena con stem` |
+| `ciencia y los ninos` | `k-12 educator` | `higher ed educator` | `school leader` |
+| `teach access` | `lengua de senas` | `docentes vintage` | `maestro innovador` |
+| `que es aprender` | `learning how to learn` | `study skills` | `atrevete a saber` |
+| `centro escolar` | `cuidador de ninos` | `jugar para crecer` |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 

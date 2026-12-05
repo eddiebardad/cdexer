@@ -85,7 +85,6 @@ _MULTI_LABEL_PUBLIC_SUFFIXES = frozenset(
         "co.kr",
         "co.nz",
         "co.uk",
-        "coe.int",
         "com.ar",
         "com.br",
         "com.co",

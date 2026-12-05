@@ -906,7 +906,7 @@ def test_cli_subprocess_version_is_clean(version_flag: str) -> None:
         encoding="utf-8",
     )
     assert res.returncode == 0
-    assert res.stdout == "cdexer 1.2.2\n"
+    assert res.stdout == "cdexer 1.2.3\n"
     assert res.stderr == ""
     assert "run_summary" not in res.stderr
 
@@ -956,7 +956,7 @@ def test_installed_console_script_help_commands_and_no_arguments() -> None:
     assert top_level_help.stderr == ""
     for version in versions:
         assert version.returncode == 0
-        assert version.stdout == "cdexer 1.2.2\n"
+        assert version.stdout == "cdexer 1.2.3\n"
         assert version.stderr == ""
     assert run_help.returncode == 0
     assert "run" in run_help.stdout

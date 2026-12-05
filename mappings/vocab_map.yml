@@ -3,6 +3,15 @@
 # Vocabulario controlado Cursodex: CINE-F 2013, DigComp 2.2, DigCompEdu,
 # EntreComp, LifeComp y GreenComp.
 # ==============================================================================
+# ISO 25964-1:2011 / ISO 25964-2:2013, estructura hub-and-spoke: cada
+# `canonical` español es el único término preferido; `lead_in_terms` contiene
+# términos de entrada agrupados por idioma (ISO 639-1: es, en, pt, fr).
+# `synonyms` conserva entradas históricas sin etiqueta lingüística. Usar
+# equivalencia exacta o broad mapping solo para conceptos más específicos
+# contenidos en la categoría. Excluir modalidad/formato (e-learning, course,
+# training, formation) y controlar homógrafos; lo no asignado queda pendiente.
+# `languages` uses BCP 47 primary subtags (ISO 639-1 where available; ISO 639-3
+# three-letter subtags otherwise). Course durations serialize as ISO 8601.
 # REGLA ARQUITECTÓNICA CRÍTICA:
 # Las coincidencias léxicas más largas prevalecen; el orden del catálogo desempata.
 # Mantener las áreas TIC antes de las áreas generales de CINE-F 2013.
@@ -75,6 +84,23 @@ categories:
       - "data wrangler"
       - "plataforma de datos"
       - "data platform"
+    lead_in_terms:
+      es:
+        - "ciencia de datos aplicada"
+        - "modelos de inteligencia artificial"
+        - "analítica avanzada"
+      en:
+        - "applied data science"
+        - "artificial intelligence systems"
+        - "advanced analytics"
+      pt:
+        - "ciência de dados"
+        - "aprendizado de máquina"
+        - "análise de dados"
+      fr:
+        - "science des données"
+        - "apprentissage automatique"
+        - "analyse de données"
 
   - canonical: "Redes, Cloud y Ciberseguridad"
     cinef_code: "0612 / DigComp 2.2"
@@ -204,6 +230,23 @@ categories:
       - "linux essentials"
       - "linux unhatched"
       - "maquinas virtuales linux"
+    lead_in_terms:
+      es:
+        - "seguridad de redes informáticas"
+        - "servicios de computación en la nube"
+        - "protección de infraestructura digital"
+      en:
+        - "secure cloud architecture"
+        - "computer network administration"
+        - "information assurance"
+      pt:
+        - "cibersegurança"
+        - "redes de computadores"
+        - "computação em nuvem"
+      fr:
+        - "cybersécurité"
+        - "réseaux informatiques"
+        - "informatique en nuage"
 
   - canonical: "Programación y Desarrollo de Software"
     cinef_code: "0613 / DigComp 2.2"
@@ -325,6 +368,23 @@ categories:
       - "programador de microordenadores"
       - "microordenadores"
       - "tester"
+    lead_in_terms:
+      es:
+        - "codificación informática"
+        - "desarrollo de aplicaciones móviles"
+        - "arquitectura de aplicaciones de software"
+      en:
+        - "application development"
+        - "object-oriented programming"
+        - "mobile application development"
+      pt:
+        - "programação de computadores"
+        - "desenvolvimento de software"
+        - "desenvolvimento de aplicações"
+      fr:
+        - "programmation informatique"
+        - "développement logiciel"
+        - "développement d'applications"
 
   - canonical: "Marketing Digital y Comercio Electrónico"
     cinef_code: "0414 / DigComp 2.2"
@@ -365,6 +425,23 @@ categories:
       - "contenido digital"
       - "gestor de imagen web"
       - "agente de ventas digital"
+    lead_in_terms:
+      es:
+        - "publicidad en línea"
+        - "estrategia de marketing digital"
+        - "comercio minorista electrónico"
+      en:
+        - "digital campaign management"
+        - "online retail marketing"
+        - "search engine marketing"
+      pt:
+        - "marketing digital"
+        - "comércio eletrônico"
+        - "publicidade on-line"
+      fr:
+        - "marketing numérique"
+        - "commerce électronique"
+        - "publicité en ligne"
 
   - canonical: "Competencias Digitales y Ofimática"
     cinef_code: "0011 / DigComp 2.2"
@@ -431,6 +508,23 @@ categories:
       - "aplicaciones de emergencia"
       - "codigo qr"
       - "codigos qr"
+    lead_in_terms:
+      es:
+        - "alfabetización mediática digital"
+        - "productividad ofimática"
+        - "herramientas digitales colaborativas"
+      en:
+        - "digital competence"
+        - "office productivity software"
+        - "collaborative digital tools"
+      pt:
+        - "competências digitais"
+        - "literacia digital"
+        - "ferramentas de escritório"
+      fr:
+        - "compétences numériques"
+        - "bureautique"
+        - "littératie numérique"
 
   # 06. Categoría General TIC (CINE-F 061)
   - canonical: "Tecnologías de la Información y la Comunicación (General)"
@@ -499,6 +593,23 @@ categories:
       - "reparador de celulares"
       - "celulares y tablets"
       - "reparador de tv"
+    lead_in_terms:
+      es:
+        - "soporte técnico informático"
+        - "sistemas de información empresariales"
+        - "operaciones de computación"
+      en:
+        - "technical computer support"
+        - "enterprise information systems"
+        - "computer operations"
+      pt:
+        - "tecnologia da informação"
+        - "suporte técnico"
+        - "sistemas de informação"
+      fr:
+        - "technologies de l'information"
+        - "assistance informatique"
+        - "systèmes d'information"
 
   # 07-17. Áreas CINE-F 2013 y competencias transversales JRC
   - canonical: "Administración de Empresas y Derecho"
@@ -624,6 +735,51 @@ categories:
       - "empaquetado"
       - "empaquetador"
       - "suministro"
+    lead_in_terms:
+      es:
+        - "auditoría contable"
+        - "informes financieros"
+        - "gestión de flotas"
+        - "compras y adquisiciones"
+        - "inclusión laboral"
+        - "gestión del talento"
+        - "cadena de suministro"
+        - "recursos humanos"
+        - "estados financieros"
+        - "entorno laboral inclusivo"
+      en:
+        - "accounting audit"
+        - "financial reporting"
+        - "fleet management"
+        - "procurement"
+        - "workplace inclusion"
+        - "talent management"
+        - "supply chain management"
+        - "human resources"
+        - "financial statements"
+        - "inclusive workplace"
+      pt:
+        - "contabilidade"
+        - "auditoria financeira"
+        - "gestão de frotas"
+        - "compras corporativas"
+        - "inclusão no ambiente de trabalho"
+        - "gestão de talentos"
+        - "cadeia de suprimentos"
+        - "recursos humanos"
+        - "relatórios financeiros"
+        - "ambiente de trabalho inclusivo"
+      fr:
+        - "comptabilité"
+        - "audit financier"
+        - "gestion de flotte"
+        - "approvisionnement"
+        - "inclusion professionnelle"
+        - "gestion des talents"
+        - "chaîne d'approvisionnement"
+        - "ressources humaines"
+        - "états financiers"
+        - "environnement de travail inclusif"
 
   - canonical: "Ingeniería, Industria y Construcción"
     cinef_code: "07"
@@ -722,6 +878,23 @@ categories:
       - "detectores de gas"
       - "ingenieria petrolera"
       - "mc petroleo"
+    lead_in_terms:
+      es:
+        - "construcción civil"
+        - "fabricación industrial"
+        - "mantenimiento de instalaciones"
+      en:
+        - "civil engineering"
+        - "industrial manufacturing"
+        - "construction engineering"
+      pt:
+        - "engenharia industrial"
+        - "construção civil"
+        - "manufatura industrial"
+      fr:
+        - "ingénierie industrielle"
+        - "génie civil"
+        - "fabrication industrielle"
 
   - canonical: "Ciencias Naturales, Matemáticas y Estadística"
     cinef_code: "05"
@@ -755,6 +928,23 @@ categories:
       - "circulos matematicos"
       - "teoria de numeros"
       - "metagenomics"
+    lead_in_terms:
+      es:
+        - "física aplicada"
+        - "estadística matemática"
+        - "investigación en ciencias naturales"
+      en:
+        - "natural sciences"
+        - "applied mathematics"
+        - "statistical analysis"
+      pt:
+        - "ciências naturais"
+        - "matemática aplicada"
+        - "estatística"
+      fr:
+        - "sciences naturelles"
+        - "mathématiques appliquées"
+        - "statistiques"
 
   - canonical: "Sostenibilidad, Medio Ambiente y Agroalimentación"
     cinef_code: "08 + 052 / GreenComp"
@@ -855,6 +1045,23 @@ categories:
       - "embalajes sostenibles"
       - "florista"
       - "ecos de la naturaleza"
+    lead_in_terms:
+      es:
+        - "gestión ambiental"
+        - "producción agroecológica"
+        - "adaptación al cambio climático"
+      en:
+        - "environmental management"
+        - "climate adaptation"
+        - "sustainable agriculture"
+      pt:
+        - "sustentabilidade ambiental"
+        - "mudanças climáticas"
+        - "agricultura sustentável"
+      fr:
+        - "gestion de l'environnement"
+        - "changement climatique"
+        - "agriculture durable"
 
   - canonical: "Salud y Bienestar"
     cinef_code: "09"
@@ -933,6 +1140,23 @@ categories:
       - "cuestiones de peso"
       - "porque me quiero me muevo"
       - "y si no me cuido"
+    lead_in_terms:
+      es:
+        - "nutrición clínica"
+        - "atención de salud mental"
+        - "epidemiología aplicada"
+      en:
+        - "clinical nutrition"
+        - "mental health care"
+        - "applied epidemiology"
+      pt:
+        - "saúde pública"
+        - "nutrição clínica"
+        - "saúde mental"
+      fr:
+        - "santé publique"
+        - "nutrition clinique"
+        - "santé mentale"
 
   - canonical: "Educación y Pedagogía"
     cinef_code: "01"
@@ -945,8 +1169,6 @@ categories:
       - "docencia"
       - "teaching"
       - "formacion docente"
-      - "elearning"
-      - "e-learning"
       - "tecnologia educativa"
       - "edtech"
       - "evaluacion educativa"
@@ -986,6 +1208,23 @@ categories:
       - "centro escolar"
       - "cuidador de ninos"
       - "jugar para crecer"
+    lead_in_terms:
+      es:
+        - "diseño curricular"
+        - "diseño instruccional"
+        - "métodos de enseñanza"
+      en:
+        - "curriculum design"
+        - "instructional design"
+        - "teaching methods"
+      pt:
+        - "pedagogia"
+        - "didática"
+        - "desenho instrucional"
+      fr:
+        - "pédagogie"
+        - "didactique"
+        - "ingénierie pédagogique"
 
   - canonical: "Artes, Diseño y Humanidades"
     cinef_code: "021 + 022 + 0232"
@@ -1060,6 +1299,23 @@ categories:
       - "mc creatividad"
       - "tratamiento de la imagen"
       - "vislumbraron el pacifico"
+    lead_in_terms:
+      es:
+        - "historia del arte"
+        - "diseño visual"
+        - "estudios humanísticos"
+      en:
+        - "art history"
+        - "visual design"
+        - "humanities"
+      pt:
+        - "artes visuais"
+        - "história da arte"
+        - "filosofia"
+      fr:
+        - "arts visuels"
+        - "histoire de l'art"
+        - "philosophie"
 
   - canonical: "Ciencias Sociales, Periodismo e Información"
     cinef_code: "03"
@@ -1104,6 +1360,27 @@ categories:
       - "political and social change"
       - "vida libre de violencia"
       - "ver para prever"
+    lead_in_terms:
+      es:
+        - "políticas públicas"
+        - "protección infantil"
+        - "acción humanitaria"
+        - "derechos de privacidad"
+      en:
+        - "public policy"
+        - "child protection"
+        - "humanitarian action"
+        - "privacy rights"
+      pt:
+        - "políticas públicas"
+        - "proteção infantil"
+        - "ação humanitária"
+        - "direitos de privacidade"
+      fr:
+        - "politiques publiques"
+        - "protection de l'enfance"
+        - "action humanitaire"
+        - "droits à la vie privée"
 
   - canonical: "Idiomas"
     cinef_code: "0231 / MCER"
@@ -1169,6 +1446,23 @@ categories:
       - "gramatica"
       - "vocabulario"
       - "pronunciacion"
+    lead_in_terms:
+      es:
+        - "enseñanza de idiomas"
+        - "adquisición de segundas lenguas"
+        - "aprendizaje de lenguas extranjeras"
+      en:
+        - "foreign language learning"
+        - "second language acquisition"
+        - "language learning"
+      pt:
+        - "aprendizagem de línguas"
+        - "línguas estrangeiras"
+        - "aquisição de segunda língua"
+      fr:
+        - "apprentissage des langues"
+        - "langues étrangères"
+        - "acquisition d'une langue seconde"
 
   - canonical: "Desarrollo Personal y Habilidades Transversales"
     cinef_code: "0031 / LifeComp"
@@ -1245,6 +1539,23 @@ categories:
       - "relaciones personales"
       - "solidaridad"
       - "versatilidad"
+    lead_in_terms:
+      es:
+        - "habilidades socioemocionales"
+        - "gestión del tiempo"
+        - "pensamiento crítico"
+      en:
+        - "social emotional skills"
+        - "time management"
+        - "critical thinking"
+      pt:
+        - "habilidades socioemocionais"
+        - "gestão do tempo"
+        - "pensamento crítico"
+      fr:
+        - "compétences psychosociales"
+        - "gestion du temps"
+        - "pensée critique"
 
   - canonical: "Hostelería, Turismo y Servicios"
     cinef_code: "101-104"
@@ -1325,6 +1636,23 @@ categories:
       - "flotas eficientes"
       - "viajes 2.0"
       - "herramientas y recursos en linea"
+    lead_in_terms:
+      es:
+        - "servicios de hostelería"
+        - "servicios de restauración"
+        - "seguridad laboral"
+      en:
+        - "hospitality services"
+        - "food service"
+        - "occupational safety"
+      pt:
+        - "hotelaria"
+        - "serviços de alimentação"
+        - "segurança no trabalho"
+      fr:
+        - "services hôteliers"
+        - "restauration"
+        - "sécurité au travail"
 
 # Sector labels retained as source keywords but not classified on their own.
 non_classifying_sectors:
@@ -1380,7 +1708,7 @@ educational_levels:
     - "3"
 
 # ------------------------------------------------------------------------------
-# Mapeo de Idiomas a ISO 639-1
+# Alias de idioma normalizados a subetiqueta primaria BCP 47
 # ------------------------------------------------------------------------------
 languages:
   es:

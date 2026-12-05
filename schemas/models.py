@@ -151,7 +151,19 @@ def _category_match_index(
         canonical = category.get("canonical")
         if not isinstance(canonical, str) or not canonical:
             continue
-        for synonym in category.get("synonyms", []):
+        synonyms = category.get("synonyms", [])
+        lead_in_terms = category.get("lead_in_terms", {})
+        if isinstance(lead_in_terms, dict):
+            synonyms = [
+                *synonyms,
+                *(
+                    term
+                    for terms in lead_in_terms.values()
+                    if isinstance(terms, list)
+                    for term in terms
+                ),
+            ]
+        for synonym in synonyms:
             if not isinstance(synonym, str):
                 continue
             normalized = normalize_text_for_matching(synonym)
@@ -518,30 +530,52 @@ def resolve_educational_level(level_raw: str | None) -> str | None:
     return None
 
 
+_ISO_639_3_TO_1 = {
+    "cat": "ca",
+    "zho": "zh",
+    "ara": "ar",
+    "jpn": "ja",
+    "kor": "ko",
+    "rus": "ru",
+    "nld": "nl",
+    "ell": "el",
+    "heb": "he",
+    "hin": "hi",
+    "swe": "sv",
+    "nor": "no",
+    "pol": "pl",
+    "dan": "da",
+    "fin": "fi",
+    "tur": "tr",
+    "ukr": "uk",
+}
+
+
 def resolve_language(lang_raw: str | None) -> str | None:
-    """Normaliza el idioma al código ISO 639-1 de 2 letras en minúsculas."""
+    """Normaliza a la subetiqueta primaria BCP 47, prefiriendo ISO 639-1."""
     if not lang_raw or not str(lang_raw).strip():
         return None
 
-    raw = str(lang_raw).strip().lower()
+    raw = str(lang_raw).strip().replace("_", "-").casefold()
+    primary = raw.split("-", maxsplit=1)[0]
     vocab = get_vocab_map()
     languages_map = vocab.get("languages", {})
 
     for iso_code, syns in languages_map.items():
-        if raw == iso_code or raw in [s.lower() for s in syns]:
+        normalized_synonyms = [str(synonym).casefold() for synonym in syns]
+        if raw == iso_code or raw in normalized_synonyms:
             return iso_code
 
     for iso_code, syns in languages_map.items():
         for syn in syns:
-            if match_synonym_boundary(syn, raw):
+            if match_synonym_boundary(str(syn), primary):
                 return iso_code
 
-    if len(raw) >= 2 and raw[:2].isalpha():
-        candidate = raw[:2]
-        if candidate in languages_map:
-            return candidate
-
-    return None
+    if primary in _ISO_639_3_TO_1:
+        return _ISO_639_3_TO_1[primary]
+    if re.fullmatch(r"[a-z]{2}", primary):
+        return primary
+    return primary if re.fullmatch(r"[a-z]{3}", primary) else None
 
 
 # ==============================================================================
@@ -639,7 +673,9 @@ def format_iso_duration_minutes(total_minutes: int) -> str:
 def parse_and_normalize_duration(val: Any) -> tuple[str | None, bool]:
     """
     Interpreta duraciones en ISO 8601, enteros/flotantes en minutos o texto
-    en español/inglés. Devuelve (duracion_iso, es_valido).
+    en español, inglés, portugués y francés. En rangos explícitos conserva
+    el límite superior porque ISO 8601 representa una duración única.
+    Devuelve (duracion_iso, es_valido).
     """
     if val is None:
         return None, True
@@ -656,34 +692,87 @@ def parse_and_normalize_duration(val: Any) -> tuple[str | None, bool]:
     if ISO_DURATION_REGEX.match(val_str):
         return val_str, True
 
-    clean = val_str.lower().replace(",", ".")
-
-    if "-" in clean:
+    clean = val_str.casefold().replace(",", ".")
+    if re.match(r"^\s*-\s*(?:\d|p)", clean):
         return None, False
+    clean = re.sub(
+        r"^\s*(?:(?:about|approximately|approx\.?|around|roughly|"
+        r"aproximadamente|aprox\.?|cerca de|environ|environ|environ|"
+        r"cerca de|por volta de)\s*)",
+        "",
+        clean,
+    )
+    clean = re.sub(r"^\s*self[- ]paced\s*", "", clean)
+    clean = clean.strip(" \t\r\n:()[]")
 
-    m_weeks = re.search(r"(\d+)\s*(?:semanas?|weeks?|sem|w)\b", clean)
-    m_days = re.search(r"(\d+(?:\.\d+)?)\s*(?:d[ií]as?|days?|d)\b", clean)
-    m_hours = re.search(r"(\d+(?:\.\d+)?)\s*(?:horas?|hours?|hrs?|h)\b", clean)
-    m_mins = re.search(r"(\d+)\s*(?:minutos?|minutes?|mins?|m)\b", clean)
+    unit_pattern = (
+        r"(?:hours?|hrs?|horas?|heures?|h|minutes?|mins?|minutos?|"
+        r"min|dias?|days?|jours?|d[ií]as?|weeks?|semanas?|semaines?|sem|w|d|m)"
+    )
+    range_match = re.search(
+        rf"(?<!\d)(?P<first>\d+(?:\.\d+)?)\s*(?P<first_unit>{unit_pattern})?"
+        rf"\s*(?:to|through|and|y|e|et|a|hasta|à|[-–—])\s*"
+        rf"(?P<last>\d+(?:\.\d+)?)\s*(?P<last_unit>{unit_pattern})\b",
+        clean,
+    )
+
+    def as_minutes(amount: str, unit: str) -> int | None:
+        value = float(amount)
+        normalized_unit = unit.casefold()
+        if re.fullmatch(r"(?:weeks?|semanas?|semaines?|sem|w)", normalized_unit):
+            return int(round(value * 7 * 24 * 60))
+        if re.fullmatch(r"(?:days?|dias?|d[ií]as?|jours?|d)", normalized_unit):
+            return int(round(value * 24 * 60))
+        if re.fullmatch(r"(?:hours?|hrs?|horas?|heures?|h)", normalized_unit):
+            return int(round(value * 60))
+        if re.fullmatch(r"(?:minutes?|mins?|minutos?|min|m)", normalized_unit):
+            return int(round(value))
+        return None
+
+    if range_match:
+        separator = range_match.group(0)
+        first_unit = range_match.group("first_unit")
+        last_unit = range_match.group("last_unit")
+        is_mixed_duration = (
+            first_unit is not None
+            and last_unit is not None
+            and re.search(r"\b(?:and|y|e|et)\b", separator)
+            and as_minutes("1", first_unit) != as_minutes("1", last_unit)
+        )
+        upper_unit = last_unit or first_unit
+        if upper_unit and not is_mixed_duration:
+            upper_minutes = as_minutes(range_match.group("last"), upper_unit)
+            if upper_minutes is not None:
+                return format_iso_duration_minutes(upper_minutes), True
+
+    m_weeks = re.search(r"(\d+(?:\.\d+)?)\s*(?:weeks?|semanas?|semaines?|sem|w)\b", clean)
+    m_days = re.search(r"(\d+(?:\.\d+)?)\s*(?:d[ií]as?|dias?|days?|jours?|d)\b", clean)
+    m_hours = re.search(r"(\d+(?:\.\d+)?)\s*(?:horas?|hours?|hrs?|heures?|h)\b", clean)
+    m_mins = re.search(r"(\d+(?:\.\d+)?)\s*(?:minutos?|minutes?|mins?|min|m)\b", clean)
 
     if m_days and not (m_hours or m_mins or m_weeks):
-        return f"P{int(float(m_days.group(1)))}D", True
+        day_minutes = as_minutes(m_days.group(1), m_days.group(0)[len(m_days.group(1)):].strip())
+        if day_minutes is not None:
+            return f"P{day_minutes // (24 * 60)}D", True
 
     if m_weeks and not (m_days or m_hours or m_mins):
-        return f"P{int(m_weeks.group(1))}W", True
+        week_minutes = as_minutes(m_weeks.group(1), m_weeks.group(0)[len(m_weeks.group(1)):].strip())
+        if week_minutes is not None:
+            return f"P{week_minutes // (7 * 24 * 60)}W", True
 
     if m_hours and m_mins:
-        hours = float(m_hours.group(1))
-        minutes = int(m_mins.group(1))
-        total = int(hours * 60) + minutes
+        total = (as_minutes(m_hours.group(1), m_hours.group(0)[len(m_hours.group(1)):].strip()) or 0) + (
+            as_minutes(m_mins.group(1), m_mins.group(0)[len(m_mins.group(1)):].strip()) or 0
+        )
         return format_iso_duration_minutes(total), True
     elif m_hours:
-        hours = float(m_hours.group(1))
-        total = int(round(hours * 60))
-        return format_iso_duration_minutes(total), True
+        hour_total = as_minutes(m_hours.group(1), m_hours.group(0)[len(m_hours.group(1)):].strip())
+        if hour_total is not None:
+            return format_iso_duration_minutes(hour_total), True
     elif m_mins:
-        total = int(m_mins.group(1))
-        return format_iso_duration_minutes(total), True
+        minute_total = as_minutes(m_mins.group(1), m_mins.group(0)[len(m_mins.group(1)):].strip())
+        if minute_total is not None:
+            return format_iso_duration_minutes(minute_total), True
 
     m_num = re.match(r"^\d+$", clean)
     if m_num:
@@ -800,7 +889,10 @@ class Course(BaseModel):
         description="Nivel educativo normalizado (Principiante, Intermedio, Avanzado)",
     )
     time_required: str | None = Field(default=None, description="Duración normalizada a ISO 8601 (ej. PT2H)")
-    in_language: str | None = Field(default=None, description="Código ISO 639-1 del idioma (ej. 'es', 'en')")
+    in_language: str | None = Field(
+        default=None,
+        description="Subetiqueta primaria BCP 47 (ISO 639-1 o ISO 639-3)",
+    )
     course_prerequisites: list[str] | None = Field(default=None, description="Requisitos previos de conocimiento")
     is_accessible_for_free: bool = Field(default=True, description="Debe ser siempre True; cursos de pago se descartan")
 

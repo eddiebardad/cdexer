@@ -79,8 +79,10 @@ _LANGUAGE_MARKERS = {
     },
 }
 _DURATION_LABEL = re.compile(
-    r"\b(?:duraci[oó]n|duration|dur[eé]e|length|tiempo estimado|"
-    r"carga hor[aá]ria|workload|estimated time|horas|hours|weeks|semanas)\b",
+    r"\b(?:duraci[oó]n|dura[cç][aã]o|duration|dur[eé]e|length|longueur|"
+    r"tiempo estimado|temps estim[eé]|carga hor[aá]ria|workload|"
+    r"estimated time|estimated duration|duraci[oó]n estimada|"
+    r"dura[cç][aã]o estimada|horas|hours|heures|semanas|weeks)\b",
     re.IGNORECASE,
 )
 _LEVEL_LABEL = re.compile(
@@ -88,10 +90,21 @@ _LEVEL_LABEL = re.compile(
     re.IGNORECASE,
 )
 _INLINE_DURATION = re.compile(
-    r"\b(?:duraci[oó]n(?:\s+del\s+curso)?|duration|dur[eé]e|length|"
-    r"estimated time|tiempo estimado|carga hor[aá]ria|time required)\s*[:\-]?\s*"
-    r"(\d+(?:[.,]\d+)?\s*(?:hours?|hrs?|h|minutes?|mins?|min|m|"
-    r"days?|d[ií]as?|d|weeks?|semanas?|w|months?|meses?))",
+    r"\b(?:duraci[oó]n(?:\s+del\s+curso)?|dura[cç][aã]o(?:\s+do\s+curso)?|"
+    r"duration(?:\s+of\s+the\s+course)?|dur[eé]e|length|longueur|"
+    r"estimated time|estimated duration|temps estim[eé]|tiempo estimado|"
+    r"carga hor[aá]ria|time required)\s*[:\-]?\s*([^\n.;]{1,100})",
+    re.IGNORECASE,
+)
+_PROSE_DURATION = re.compile(
+    r"\b(?:about|approximately|approx\.?|around|roughly|"
+    r"aproximadamente|aprox\.?|cerca de|por volta de|environ|"
+    r"self[- ]paced\s*\(?|a\s+son\s+rythme)\s*"
+    r"(?P<duration>\d+(?:[.,]\d+)?"
+    r"(?:\s*(?:to|through|and|y|e|et|a|hasta|à|[-–—])\s*"
+    r"\d+(?:[.,]\d+)?)?\s*"
+    r"(?:hours?|hrs?|horas?|heures?|minutes?|mins?|minutos?|"
+    r"jours?|days?|dias?|d[ií]as?|weeks?|semanas?|semaines?|w|d)\b)",
     re.IGNORECASE,
 )
 _INLINE_LEVEL = re.compile(
@@ -230,7 +243,9 @@ def _normalize_language(value: Any) -> str | None:
         return None
     language = language.strip()
     language = re.split(r"[-_]", language, maxsplit=1)[0].lower()
-    return resolve_language(language) or (language if re.fullmatch(r"[a-z]{2}", language) else None)
+    return resolve_language(language) or (
+        language if re.fullmatch(r"[a-z]{2,3}", language) else None
+    )
 
 
 def _infer_language_from_text(text: str) -> str | None:
@@ -332,6 +347,29 @@ def extract_page_language(html: str, url: str) -> str | None:
 
 def _labeled_values(soup: BeautifulSoup) -> list[tuple[str, str]]:
     pairs: list[tuple[str, str]] = []
+
+    def adjacent_value(label: Tag) -> Tag | None:
+        current: Tag | None = label
+        for _ in range(3):
+            if current is None:
+                break
+            for sibling in current.find_next_siblings():
+                if sibling.name in {"h1", "h2", "h3", "h4", "h5", "h6"}:
+                    continue
+                sibling_text = sibling.get_text(" ", strip=True)
+                sibling_classes: Any = sibling.attrs.get("class", [])
+                if (
+                    not sibling_text.strip(" :-\u2013—")
+                    or (
+                        isinstance(sibling_classes, list)
+                        and any("separator" in str(name).casefold() for name in sibling_classes)
+                    )
+                ):
+                    continue
+                return sibling
+            current = current.parent if isinstance(current.parent, Tag) else None
+        return None
+
     for definition in soup.find_all("dt"):
         value_element = definition.find_next_sibling("dd")
         if value_element is not None:
@@ -359,24 +397,30 @@ def _labeled_values(soup: BeautifulSoup) -> list[tuple[str, str]]:
             if separator:
                 pairs.append((label_text, raw_value.strip()))
     for label in soup.find_all(["h2", "h3", "h4"]):
-        value_element = label.find_next_sibling()
-        if (
-            isinstance(value_element, Tag)
-            and value_element.name not in {"h2", "h3", "h4"}
-        ):
+        value_element = adjacent_value(label)
+        if value_element is not None:
             pairs.append(
                 (
                     label.get_text(" ", strip=True),
                     value_element.get_text(" ", strip=True),
                 )
             )
+    for label in soup.find_all(["strong", "span"]):
+        label_text = label.get_text(" ", strip=True)
+        if not (_DURATION_LABEL.search(label_text) or _LEVEL_LABEL.search(label_text)):
+            continue
+        value_element = adjacent_value(label)
+        if value_element is not None:
+            pairs.append(
+                (label_text, value_element.get_text(" ", strip=True))
+            )
     for label in soup.find_all(True):
         classes: list[str] | str = label.attrs.get("class", [])
         class_names = classes if isinstance(classes, list) else [classes]
         if not any("label" in str(name).casefold() for name in class_names):
             continue
-        value_element = label.find_next_sibling()
-        if isinstance(value_element, Tag):
+        value_element = adjacent_value(label)
+        if value_element is not None:
             pairs.append(
                 (
                     label.get_text(" ", strip=True),
@@ -398,6 +442,10 @@ def _inline_labeled_values(soup: BeautifulSoup) -> list[tuple[str, str]]:
         ("duration", match.group(1).strip())
         for match in _INLINE_DURATION.finditer(text)
     ]
+    values.extend(
+        ("duration", match.group("duration").strip())
+        for match in _PROSE_DURATION.finditer(text)
+    )
     values.extend(
         ("level", match.group(1).strip())
         for match in _INLINE_LEVEL.finditer(text)

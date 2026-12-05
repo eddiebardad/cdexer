@@ -33,6 +33,8 @@ from schemas.models import (
     match_synonym_boundary,
     normalize_text_for_matching,
     parse_and_normalize_duration,
+    resolve_category,
+    resolve_language,
 )
 
 
@@ -204,6 +206,30 @@ def test_duration_normalization_formats():
     assert parse_and_normalize_duration("PT45M") == ("PT45M", True)
     assert parse_and_normalize_duration("PT2H") == ("PT2H", True)
     assert parse_and_normalize_duration("4 semanas") == ("P4W", True)
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("about 45 minutes", "PT45M"),
+        ("approximately 2 hours", "PT2H"),
+        ("1.5 hours", "PT1H30M"),
+        ("2 to 3 hours", "PT3H"),
+        ("2 hours to 3 hours", "PT3H"),
+        ("aproximadamente 30 minutos", "PT30M"),
+        ("cerca de 2 horas", "PT2H"),
+        ("environ 90 minutes", "PT1H30M"),
+        ("self-paced (3 hours)", "PT3H"),
+        ("duração 2 horas e 30 minutos", "PT2H30M"),
+        ("durée environ 45 minutes", "PT45M"),
+        ("2 à 3 heures", "PT3H"),
+    ],
+)
+def test_multilingual_duration_prose_and_ranges_use_iso_8601(
+    raw: str,
+    expected: str,
+) -> None:
+    assert parse_and_normalize_duration(raw) == (expected, True)
 
 
 def test_duration_ambiguous_text_triggers_review():
@@ -863,6 +889,54 @@ def test_unmatched_category_sentinel_remains_unchanged() -> None:
     assert course.category == "Pendiente_Categoria"
 
 
+def test_multilingual_lead_in_terms_resolve_to_their_canonical_category() -> None:
+    for entry in get_vocab_map()["categories"]:
+        lead_in_terms = entry["lead_in_terms"]
+        assert set(lead_in_terms) == {"es", "en", "pt", "fr"}
+        for terms in lead_in_terms.values():
+            assert terms
+            for term in terms:
+                assert resolve_category(title=term) == entry["canonical"]
+
+
+@pytest.mark.parametrize(
+    "term",
+    [
+        "E-Learning",
+        "Formation",
+        "Capacitação",
+        "online learning",
+        "online course",
+        "training",
+        "workshop",
+        "atelier",
+        "curso",
+        "course",
+        "cours",
+    ],
+)
+def test_delivery_formats_do_not_classify_as_education(term: str) -> None:
+    assert resolve_category(title=term) == "Pendiente_Categoria"
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("en-US", "en"),
+        ("eng", "en"),
+        ("spa", "es"),
+        ("pt-BR", "pt"),
+        ("cat-ES", "ca"),
+        ("ast-ES", "ast"),
+    ],
+)
+def test_language_normalization_uses_bcp47_primary_subtag(
+    raw: str,
+    expected: str,
+) -> None:
+    assert resolve_language(raw) == expected
+
+
 def test_taxonomy_document_matches_controlled_vocabulary() -> None:
     taxonomy_path = Path(__file__).resolve().parents[1] / "docs" / "TAXONOMY.md"
     assert taxonomy_path.is_file()
@@ -890,6 +964,22 @@ def test_taxonomy_document_matches_controlled_vocabulary() -> None:
                 f"Taxonomy section for {entry['canonical']!r} omits "
                 f"configured synonym {synonym!r}"
             )
+
+    lead_in_table = taxonomy.split(
+        "### Descriptores multilingües de entrada", maxsplit=1
+    )[1].split("\n### 01.", maxsplit=1)[0]
+    for entry in get_vocab_map()["categories"]:
+        row = next(
+            line
+            for line in lead_in_table.splitlines()
+            if line.startswith(f"| `{entry['canonical']}` |")
+        )
+        for terms in entry["lead_in_terms"].values():
+            for term in terms:
+                assert f"`{term}`" in row, (
+                    f"Taxonomy lead-in table for {entry['canonical']!r} "
+                    f"omits configured term {term!r}"
+                )
 
 
 # ==============================================================================

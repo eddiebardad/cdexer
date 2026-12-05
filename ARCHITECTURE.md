@@ -108,7 +108,7 @@ cdexer/
 └── legacy/                  # Scripts obsoletos (en .gitignore — no se publican en Git)
 ```
 
-`core/extractor.py` extrae JSON-LD, Microdata, OpenGraph, JSON SSR y enlaces same-origin hallados en respuestas JSON XHR; `core/parser.py` aporta el fallback DOM y `CoursehoodGate` evita aceptar páginas sin señales suficientes de curso. Las rutas Moodle `course/info.php?id=...` y `enrol/index.php?id=...` se reconocen como fichas públicas; `course/view.php?id=...` puede usar `info.php` cuando el detalle exige autenticación. Si `probe` confirma ese patrón, limita el atajo `view.php` → `info.php` al host observado y lo conserva en el perfil `html_catalog` sugerido. Las fases HTTPX y Playwright comparten el deadline absoluto del sondeo; la exploración estática visita como máximo tres hubs. La espera de hidratación solo se activa ante señales dinámicas y menos de tres enlaces de ficha. Las rutas Open edX `/courses/<id>/about` no se tratan como rutas institucionales `/about`; las páginas institucionales localizadas como `/es/about-us` siguen excluidas. H6.8 publica lotes no vacíos cuando el recorrido se detiene al alcanzar un límite efectivo y declara `enumeration_complete: false`; si se agota antes, la enumeración sigue siendo completa. Sin límite, los errores o el truncamiento impiden publicar. La suite contiene actualmente **616 tests offline** distribuidos en los módulos de prueba listados arriba.
+`core/extractor.py` extrae JSON-LD, Microdata, OpenGraph, JSON SSR y enlaces same-origin hallados en respuestas JSON XHR; `core/parser.py` aporta el fallback DOM y `CoursehoodGate` evita aceptar páginas sin señales suficientes de curso. Las rutas Moodle `course/info.php?id=...` y `enrol/index.php?id=...` se reconocen como fichas públicas; `course/view.php?id=...` puede usar `info.php` cuando el detalle exige autenticación. Si `probe` confirma ese patrón, limita el atajo `view.php` → `info.php` al host observado y lo conserva en el perfil `html_catalog` sugerido. Las fases HTTPX y Playwright comparten el deadline absoluto del sondeo; la exploración estática visita como máximo tres hubs. La espera de hidratación solo se activa ante señales dinámicas y menos de tres enlaces de ficha. Las rutas Open edX `/courses/<id>/about` no se tratan como rutas institucionales `/about`; las páginas institucionales localizadas como `/es/about-us` siguen excluidas. H6.8 publica lotes no vacíos cuando el recorrido se detiene al alcanzar un límite efectivo y declara `enumeration_complete: false`; si se agota antes, la enumeración sigue siendo completa. Sin límite, los errores o el truncamiento impiden publicar. H6.9 añade términos de entrada por idioma para las 17 categorías sin alterar sus etiquetas canónicas, admite subetiquetas primarias BCP 47 y normaliza prosa temporal multilingüe a ISO 8601. La suite contiene actualmente **651 tests offline** distribuidos en los módulos de prueba listados arriba.
 
 ---
 
@@ -165,8 +165,8 @@ cdexer/
 | `keywords` | `schema:keywords` | `list[str] \| None` | — | Etiquetas granulares originales del proveedor |
 | `access_type` | `_cursodex_meta` + `schema:educationalCredentialAwarded` | `AccessType` (Enum) | — | 3 valores válidos (ver §5.2) |
 | `educational_level` | `schema:educationalLevel` | `str \| None` | — | `Principiante`/`Intermedio`/`Avanzado` |
-| `time_required` | `schema:timeRequired` | `str \| None` | — | ISO 8601 duración (`PT2H30M`) |
-| `in_language` | `schema:inLanguage` / `dcterms:language` | `str \| None` | — | Código ISO 639-1 en minúsculas (`es`, `en`, `pt`) |
+| `time_required` | `schema:timeRequired` | `str \| None` | — | Duración ISO 8601 (`PT2H30M`); para rangos explícitos, límite superior |
+| `in_language` | `schema:inLanguage` / `dcterms:language` | `str \| None` | — | Subetiqueta primaria BCP 47; ISO 639-1 cuando exista, ISO 639-3 cuando no |
 | `course_prerequisites` | `schema:coursePrerequisites` | `list[str] \| None` | — | Requisitos previos para secuenciación |
 | `is_accessible_for_free` | `schema:isAccessibleForFree` | `bool` | ✅ | Siempre `True`. Si es `False`, se rechaza el registro |
 | `image` | `schema:image` | `str \| None` | — | URL de imagen/portada (exportada como URI) |
@@ -382,7 +382,7 @@ FOLLOW_REDIRECTS = True
 
 ---
 
-## 8. Proveedores y manifiesto (v1.2.2)
+## 8. Proveedores y manifiesto (v1.2.3)
 
 La tabla muestra los cuatro perfiles que vienen en el manifiesto semilla; no fija el catálogo de otras ejecuciones. La selección de un manifiesto externo reemplaza por completo esa semilla.
 
@@ -415,7 +415,7 @@ Los cuatro perfiles de la semilla declaran `default_access_type: Gratis con cert
 
 `is_placeholder_course_title()` descarta títulos internos exactos como `Dummy`, `Capacitate Assets` y placeholders de staging. Los adaptadores aplican el filtro antes de contar `--limit`, y `BatchQualityGate` lo conserva como red de seguridad. Las expresiones no coinciden con nombres legítimos como `Unit Testing en Python` o `Gestión de Digital Assets`. Aprende.org limpia solo saludos al inicio y frases promocionales al cierre de la descripción; si solo queda la muletilla, conserva `description=None`.
 
-El comando principal es `cdexer`; `cursodex` se conserva como alias de compatibilidad. Ambos aceptan `--version` y `-V`, que emiten `cdexer 1.2.2` en `stdout`, terminan con código `0` y no generan `run_summary`.
+El comando principal es `cdexer`; `cursodex` se conserva como alias de compatibilidad. Ambos aceptan `--version` y `-V`, que emiten `cdexer 1.2.3` en `stdout`, terminan con código `0` y no generan `run_summary`.
 
 El crawler acepta solo HTTPS, rechaza credenciales, destinos locales o direcciones IP no públicas, valida cada salto de redirección y limita respuestas a 64 MiB y 240 segundos por solicitud. Tras validar DNS, el transporte HTTPX conecta a una IP pública fijada y conserva el hostname solicitado para SNI y validación del certificado TLS. Playwright configura reglas de resolución DNS a IPs validadas, desactiva el proxy del sistema y bloquea solicitudes a hosts no fijados; las navegaciones de documento se presupuestan por separado de hasta 80 subrecursos por página. La espera de hidratación está limitada a 3,5 segundos y solo ocurre en páginas con señales dinámicas y menos de tres enlaces de detalle. El probe aplica el mismo principio de pinning por solicitud y redirección. Estas medidas cierran la brecha entre validar una respuesta DNS y conectarse a una resolución posterior.
 

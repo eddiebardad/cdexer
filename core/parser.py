@@ -63,6 +63,7 @@ _NON_COURSE_PATHS = {
 _GENERIC_COURSE_TITLES = {
     "about this course",
     "activity info",
+    "activity information",
     "all courses",
     "about us",
     "contact",
@@ -79,6 +80,8 @@ _GENERIC_COURSE_TITLES = {
     "course",
     "course catalog",
     "course info",
+    "course information",
+    "course overview",
     "course summary",
     "courses",
     "cursos",
@@ -114,15 +117,23 @@ _GENERIC_COURSE_TITLES = {
     "recommended curriculum",
     "enrolment options",
     "enrollment options",
+    "enrolment information",
+    "enrollment information",
     "opciones de matriculacion",
+    "opciones de inscripcion",
     "detalles del curso",
     "informacion de la actividad",
     "informacion del curso",
     "resumen del curso",
+    "informacao da atividade",
+    "informacao do curso",
     "detalhes da atividade",
+    "detalhes do curso",
     "informacoes da atividade",
     "informacoes do curso",
     "resumo do curso",
+    "opcoes de inscricao",
+    "opcoes de matricula",
     "objetivos de aprendizaje",
     "objetivos de aprendizagem",
     "objetivu aprendizajen",
@@ -137,7 +148,11 @@ _GENERIC_COURSE_TITLES = {
     "audiensia",
     "longueur",
     "details du cours",
+    "details de l activite",
+    "informations de l activite",
+    "informations du cours",
     "informations sur le cours",
+    "resume de l activite",
     "resume du cours",
 }
 
@@ -841,6 +856,7 @@ class Parser:
             for key, value in (defaults or {}).items():
                 if values.get(key) is None:
                     values[key] = value
+            values = enrich_course_candidate_from_html(values, html, url)
             try:
                 return Course(**values)
             except ValidationError as exc:
@@ -1204,8 +1220,9 @@ class CoursehoodGate:
                 continue
             if cls._is_catalog_page(html, url, candidate):
                 continue
+            enriched = enrich_course_candidate_from_html(candidate, html, url)
             course = cls.make_course(
-                cls._apply_card_hint(candidate, card_hint),
+                cls._apply_card_hint(enriched, card_hint),
                 url,
                 defaults,
             )
@@ -1223,9 +1240,9 @@ class CoursehoodGate:
             )
             if selected is not None and not cls._is_catalog_page(html, url, selected):
                 values = cls._apply_card_hint(selected.model_dump(), card_hint)
-                enriched = cls.make_course(values, url, defaults)
-                if enriched is not None:
-                    return enriched, "selectors"
+                parsed_course = cls.make_course(values, url, defaults)
+                if parsed_course is not None:
+                    return parsed_course, "selectors"
 
         if allow_dom_fallback:
             dom_course = cls._parse_heuristic_dom(
@@ -1237,9 +1254,9 @@ class CoursehoodGate:
             )
             if dom_course is not None:
                 values = cls._apply_card_hint(dom_course.model_dump(), card_hint)
-                enriched = cls.make_course(values, url, defaults)
-                if enriched is not None:
-                    return enriched, "dom"
+                parsed_course = cls.make_course(values, url, defaults)
+                if parsed_course is not None:
+                    return parsed_course, "dom"
         card_course = cls._course_from_card_hint(html, url, defaults, card_hint)
         return (card_course, "card_hint") if card_course is not None else None
 
