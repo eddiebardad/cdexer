@@ -8,7 +8,7 @@
 
 ## 1. Alcance y arquitectura interna del CLI
 
-Este repositorio desarrolla y prueba un programa CLI independiente en Python que extrae, normaliza y clasifica metadatos de cursos abiertos. Emite JSONL, JSON-LD o CSV y no requiere servidor, base de datos externa, n8n, Omeka S ni DexGrid para instalarse o ejecutarse. La extracción necesita acceso de red a las fuentes seleccionadas; las pruebas automatizadas se ejecutan sin tráfico real a proveedores.
+Este repositorio desarrolla y prueba un programa CLI independiente en Python que extrae, normaliza y clasifica metadatos de cursos abiertos. Emite JSONL, JSON-LD o CSV y no requiere servidor, base de datos externa, n8n, Omeka S ni los módulos administrativos opcionales [DexIngest](https://github.com/eddiebardad/dexingest) y [DexGrid](https://github.com/eddiebardad/dexgrid) para instalarse o ejecutarse. La extracción necesita acceso de red a las fuentes seleccionadas; las pruebas automatizadas se ejecutan sin tráfico real a proveedores.
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
@@ -533,7 +533,7 @@ Estos componentes no forman parte de este repositorio ni son necesarios para eje
 
 Un orquestador como n8n puede validar `_cursodex_batch_eof`, comparar `canonical_url` y `urn:cursodex:sha256:<content_hash>`, y consumir JSONL completo. Para Omeka S, el JSON-LD ofrece `property_id: "auto"`, `o:is_public: false` y el espejo `schema:*` ↔ `dcterms:*`; cuando la categoría es `Pendiente_Categoria`, omite `schema:about` y `dcterms:subject` públicos.
 
-En las actualizaciones de ese despliegue, Read-Merge-PUT preserva campos curatoriales: leer el recurso completo, fusionar metadatos sin sobrescribir ediciones manuales y enviar un `PUT` completo. CSV Import / Bulk Import y la curación posterior en DexGrid son opciones externas. Consulta la [arquitectura de este CLI](ARCHITECTURE.md) y el [plan global por fases](PLAN.md).
+En las actualizaciones de ese despliegue, Read-Merge-PUT preserva campos curatoriales: leer el recurso completo, fusionar metadatos sin sobrescribir ediciones manuales y enviar un `PUT` completo. CSV Import / Bulk Import y la curación posterior en DexGrid son opciones externas. [DexIngest](https://github.com/eddiebardad/dexingest) es un módulo administrativo de Omeka S para ingesta de lotes y gestión de proveedores; [DexGrid](https://github.com/eddiebardad/dexgrid) es un módulo administrativo para curación tabular masiva, simulación *dry-run* y reversión. Ambos son opcionales y no son dependencias del CLI. Consulta la [arquitectura de este CLI](ARCHITECTURE.md) y el [plan global por fases](PLAN.md).
 
 ---
 

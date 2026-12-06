@@ -4,7 +4,7 @@
 
 **cdexer 1.2.8** es un programa CLI independiente en Python para extraer, normalizar y clasificar metadatos de cursos abiertos. Emite JSONL, JSON-LD o CSV y enlaza a los proveedores originales; no aloja sus contenidos.
 
-La instalación y el uso del CLI no requieren servidor, base de datos externa, n8n, Omeka S ni DexGrid. Sí se necesita acceso de red a las fuentes seleccionadas para obtener sus metadatos.
+La instalación y el uso del CLI no requieren servidor, base de datos externa, n8n, Omeka S ni los módulos administrativos opcionales [DexIngest](https://github.com/eddiebardad/dexingest) y [DexGrid](https://github.com/eddiebardad/dexgrid). Sí se necesita acceso de red a las fuentes seleccionadas para obtener sus metadatos.
 
 ## Arquitectura interna
 
@@ -237,4 +237,4 @@ La metadata del paquete declara licencia MIT en [pyproject.toml](pyproject.toml)
 
 ## Caso de uso en producción (`cursodex.com`) — externo a este repositorio
 
-Estos componentes de producción no forman parte de este repositorio ni son necesarios para instalar o ejecutar el CLI. Un orquestador como n8n puede consumir JSONL y validar `_cursodex_batch_eof` antes de procesar el lote; `canonical_url` y `urn:cursodex:sha256:<content_hash>` permiten detectar identidad y cambios. Para enviar registros a Omeka S, el consumidor puede usar `property_id: "auto"`, `o:is_public: false`, el espejo `schema:*` ↔ `dcterms:*` y la omisión de `Pendiente_Categoria` en las propiedades públicas. Las actualizaciones deben preservar campos curatoriales mediante Read-Merge-PUT; CSV Import / Bulk Import y una tabla como DexGrid son opciones de ingesta y revisión externas. Consulta la [arquitectura global](ARCHITECTURE.md) y el [plan maestro por fases](PLAN.md).
+Estos componentes de producción no forman parte de este repositorio ni son necesarios para instalar o ejecutar el CLI. Un orquestador como n8n puede consumir JSONL y validar `_cursodex_batch_eof` antes de procesar el lote; `canonical_url` y `urn:cursodex:sha256:<content_hash>` permiten detectar identidad y cambios. Para enviar registros a Omeka S, el consumidor puede usar `property_id: "auto"`, `o:is_public: false`, el espejo `schema:*` ↔ `dcterms:*` y la omisión de `Pendiente_Categoria` en las propiedades públicas. Las actualizaciones deben preservar campos curatoriales mediante Read-Merge-PUT; CSV Import / Bulk Import son opciones externas. [DexIngest](https://github.com/eddiebardad/dexingest) es un módulo administrativo de Omeka S para la ingesta de lotes y gestión de proveedores; [DexGrid](https://github.com/eddiebardad/dexgrid) es otro módulo administrativo para curación tabular masiva, simulación *dry-run* y reversión. Ambos son opcionales y externos al CLI. Consulta la [arquitectura global](ARCHITECTURE.md) y el [plan maestro por fases](PLAN.md).

@@ -3,12 +3,14 @@
 **Documento de Gobernanza y Plan Maestro de Implementación**  
 **Proyecto:** Cursodex — proyecto de máster para la extracción e interoperabilidad de metadatos de cursos abiertos
 **Versión:** 1.2.8 (H6.16 implementado; Pasos 4A–4C completados)
-**Fecha de corte:** Noviembre 2026 | **Hito Final:** 30 de abril de 2027  
+**Fecha de corte:** Diciembre 2026 | **Hito Final:** 30 de abril de 2027<br>
 **Referencias normativas:** [ARCHITECTURE.md](./ARCHITECTURE.md), [.agent/rules/cursodex.md](./.agent/rules/cursodex.md)
 
 > **Alcance:** este plan conserva la arquitectura completa por fases. Este repositorio desarrolla y prueba exclusivamente el CLI autónomo de extracción en Python; no requiere servidor, base de datos externa, n8n, Omeka S ni DexGrid. Los hitos de integración, publicación y curación describen componentes externos del caso de uso en producción (`cursodex.com`), no dependencias para usar el CLI.
 >
 > **Release actual del CLI:** `cdexer v1.2.8`; `cursodex` se conserva como alias de compatibilidad. H6.7 amplía el descubrimiento genérico a catálogos Moodle/Totara, H6.8 precisa la publicación de lotes limitados, H6.9 incorpora entradas multilingües y normalización ISO, H6.10 desacopla el presupuesto de páginas de navegación del de fichas y habilita lotes limitados parciales no vacíos, H6.11 conserva la paginación genérica y repara la hidratación pública de NetAcad, H6.11b prioriza fichas pendientes, H6.12 valida el idioma de cada curso, H6.13 hace que el límite de `html_catalog` cuente cursos válidos y admite códigos ISO 639-3, y H6.16 limpia créditos y recortes de sinopsis y filtra ruido de CMS/interfaz en keywords.
+
+Los módulos administrativos opcionales de Omeka S [DexIngest](https://github.com/eddiebardad/dexingest), para ingesta de lotes y gestión de proveedores, y [DexGrid](https://github.com/eddiebardad/dexgrid), para curación tabular masiva, simulación *dry-run* y reversión, pertenecen al despliegue externo. El CLI es autónomo y no depende de ellos.
 
 ---
 

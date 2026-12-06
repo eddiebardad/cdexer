@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 # Incorporar un proveedor
 
-Antes de cambiar archivos, sigue [AGENTS.md](../../../AGENTS.md), [.agent/rules/cursodex.md](../../../.agent/rules/cursodex.md), [ARCHITECTURE.md](../../../ARCHITECTURE.md) y [docs/TAXONOMY.md](../../../docs/TAXONOMY.md). Mantén este repositorio como CLI autónomo; no añadas dependencias de n8n, Omeka S ni DexGrid.
+Antes de cambiar archivos, sigue [AGENTS.md](../../../AGENTS.md), [.agent/rules/cursodex.md](../../../.agent/rules/cursodex.md), [ARCHITECTURE.md](../../../ARCHITECTURE.md) y [docs/TAXONOMY.md](../../../docs/TAXONOMY.md). Mantén este repositorio como CLI autónomo; no añadas dependencias de n8n, Omeka S ni de los módulos administrativos opcionales [DexIngest](https://github.com/eddiebardad/dexingest) (ingesta de lotes y gestión de proveedores) y [DexGrid](https://github.com/eddiebardad/dexgrid) (curación tabular masiva, simulación *dry-run* y reversión).
 
 1. Identifica el ID solicitado y estudia `mappings/providers.yml`, `core/drivers.py`, `core/manifest.py` y `core/strategy.py`.
 2. Comprueba primero si basta una entrada declarativa en `mappings/providers.yml` con un driver genérico ya registrado (por ejemplo, `sitemap_jsonld`). Añade un adaptador en `providers/` solo si hacen falta llamadas a API específicas, paginación propia, transformación particular o lógica que no pueda expresarse con el manifiesto.

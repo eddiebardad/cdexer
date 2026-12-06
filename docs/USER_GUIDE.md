@@ -2,7 +2,7 @@
 
 Guía práctica para ejecutar cdexer 1.2.8 como programa CLI independiente en Python. Extrae, normaliza y clasifica metadatos de cursos abiertos; no descarga ni aloja el contenido del curso.
 
-El CLI no requiere servidor, base de datos externa, n8n, Omeka S ni DexGrid. Para extraer datos sí necesita acceso de red a los catálogos de los proveedores seleccionados.
+El CLI no requiere servidor, base de datos externa, n8n, Omeka S ni los módulos administrativos opcionales [DexIngest](https://github.com/eddiebardad/dexingest) y [DexGrid](https://github.com/eddiebardad/dexgrid). Para extraer datos sí necesita acceso de red a los catálogos de los proveedores seleccionados.
 
 El comando principal es `cdexer`; el ejecutable `cursodex` se mantiene como alias de compatibilidad hacia `cdexer` y ambos muestran `cdexer 1.2.8`.
 
@@ -376,4 +376,4 @@ Los marcos europeos JRC son complementarios a CINE-F: DigComp 2.2 (competencia d
 
 Estos componentes de producción no forman parte de este repositorio ni son necesarios para ejecutar el CLI. En una instalación externa, un orquestador como n8n puede validar `_cursodex_batch_eof` y comparar `canonical_url` con `urn:cursodex:sha256:<content_hash>` antes de consumir JSONL.
 
-Para Omeka S, el JSON-LD incluye `property_id: "auto"`, `o:is_public: false`, el espejo `schema:*` ↔ `dcterms:*` y omite `Pendiente_Categoria` de las propiedades públicas. Las actualizaciones deben preservar campos curatoriales mediante Read-Merge-PUT; CSV Import / Bulk Import y una tabla como DexGrid son opciones externas de carga y revisión. Consulta la [arquitectura global](../ARCHITECTURE.md) y el [plan maestro por fases](../PLAN.md).
+Para Omeka S, el JSON-LD incluye `property_id: "auto"`, `o:is_public: false`, el espejo `schema:*` ↔ `dcterms:*` y omite `Pendiente_Categoria` de las propiedades públicas. Las actualizaciones deben preservar campos curatoriales mediante Read-Merge-PUT; CSV Import / Bulk Import son opciones externas de carga. [DexIngest](https://github.com/eddiebardad/dexingest) es un módulo administrativo de Omeka S para ingesta de lotes y gestión de proveedores; [DexGrid](https://github.com/eddiebardad/dexgrid) es un módulo administrativo para curación tabular masiva, simulación *dry-run* y reversión. Ambos son opcionales y externos al CLI. Consulta la [arquitectura global](../ARCHITECTURE.md) y el [plan maestro por fases](../PLAN.md).

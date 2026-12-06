@@ -230,7 +230,9 @@
         <p class="lead">
           Programa CLI independiente en Python para extraer, normalizar con Pydantic v2
           y clasificar metadatos de cursos abiertos. Emite JSONL, JSON-LD o CSV; no requiere
-          servidor, base de datos externa, n8n, Omeka S ni DexGrid para instalarse o usarse.
+          servidor, base de datos externa, n8n, Omeka S ni los módulos administrativos opcionales
+          <a href="https://github.com/eddiebardad/dexingest">DexIngest</a> y
+          <a href="https://github.com/eddiebardad/dexgrid">DexGrid</a> para instalarse o usarse.
         </p>
         <p class="small">La extracción consulta las fuentes seleccionadas; el CLI no aloja los cursos ni el contenido educativo. El comando `cursodex` se mantiene como alias de compatibilidad.</p>
         <span class="pill">Python CLI</span>
@@ -617,9 +619,9 @@ uv run cdexer run --url "https://example.org/catalog" --enable-bfs --max-pages 2
 
       <section id="produccion">
         <h2>10. Caso de uso en producción (<code>cursodex.com</code>) — externo a este repositorio</h2>
-        <p>n8n, Omeka S y DexGrid no forman parte de este repositorio ni son necesarios para instalar o ejecutar el CLI. Esta sección describe un posible despliegue consumidor de sus salidas.</p>
+        <p>n8n, Omeka S y los módulos administrativos opcionales <a href="https://github.com/eddiebardad/dexingest">DexIngest</a> y <a href="https://github.com/eddiebardad/dexgrid">DexGrid</a> no forman parte de este repositorio ni son necesarios para instalar o ejecutar el CLI. Esta sección describe un posible despliegue consumidor de sus salidas.</p>
         <p>En ese despliegue, n8n puede validar el footer <code>_cursodex_batch_eof</code> y comparar <code>canonical_url</code> con <code>urn:cursodex:sha256:&lt;content_hash&gt;</code> para una ingesta incremental. El JSON-LD aporta <code>property_id: "auto"</code>, <code>o:is_public: false</code>, el espejo <code>schema:*</code> ↔ <code>dcterms:*</code> y omite <code>Pendiente_Categoria</code> de <code>schema:about</code> y <code>dcterms:subject</code> públicos.</p>
-        <p>Las actualizaciones en Omeka S pueden usar Read-Merge-PUT para preservar ediciones curatoriales. CSV Import / Bulk Import y la curación posterior en DexGrid son opciones externas. Para la arquitectura completa por fases, consulta <a href="https://github.com/eddiebardad/cdexer/blob/main/ARCHITECTURE.md">ARCHITECTURE.md</a> y <a href="https://github.com/eddiebardad/cdexer/blob/main/PLAN.md">PLAN.md</a>.</p>
+        <p>Las actualizaciones en Omeka S pueden usar Read-Merge-PUT para preservar ediciones curatoriales. CSV Import / Bulk Import son opciones externas. <a href="https://github.com/eddiebardad/dexingest">DexIngest</a> es un módulo administrativo de Omeka S para ingesta de lotes y gestión de proveedores; <a href="https://github.com/eddiebardad/dexgrid">DexGrid</a> es otro módulo administrativo para curación tabular masiva, simulación <em>dry-run</em> y reversión. Ambos son opcionales y externos al CLI. Para la arquitectura completa por fases, consulta <a href="https://github.com/eddiebardad/cdexer/blob/main/ARCHITECTURE.md">ARCHITECTURE.md</a> y <a href="https://github.com/eddiebardad/cdexer/blob/main/PLAN.md">PLAN.md</a>.</p>
       </section>
 
       <footer>
