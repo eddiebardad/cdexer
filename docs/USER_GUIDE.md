@@ -1,10 +1,10 @@
 # Guía de usuario y operación
 
-Guía práctica para ejecutar cdexer 1.2.8 como programa CLI independiente en Python. Extrae, normaliza y clasifica metadatos de cursos abiertos; no descarga ni aloja el contenido del curso.
+Guía práctica para ejecutar cdexer 1.2.9 como programa CLI independiente en Python. Extrae, normaliza y clasifica metadatos de cursos abiertos; no descarga ni aloja el contenido del curso.
 
 El CLI no requiere servidor, base de datos externa, n8n, Omeka S ni los módulos administrativos opcionales [DexIngest](https://github.com/eddiebardad/dexingest) y [DexGrid](https://github.com/eddiebardad/dexgrid). Para extraer datos sí necesita acceso de red a los catálogos de los proveedores seleccionados.
 
-El comando principal es `cdexer`; el ejecutable `cursodex` se mantiene como alias de compatibilidad hacia `cdexer` y ambos muestran `cdexer 1.2.8`.
+El comando principal es `cdexer`; el ejecutable `cursodex` se mantiene como alias de compatibilidad hacia `cdexer` y ambos muestran `cdexer 1.2.9`.
 
 ## 1. Instalación desde cero
 
@@ -205,7 +205,7 @@ uv run cdexer run -p openlearn --limit 0 --output openlearn.jsonl.gz --resume
 
 `--output -` selecciona JSON-LD si no se especifica otro formato. `stdout` se reserva para los datos; `stderr` lleva logs y el resumen estructurado.
 
-El comando raíz `uv run cdexer --version` o `uv run cdexer -V` imprime exactamente `cdexer 1.2.8` y termina con código `0`, sin logs ni `run_summary`. `uv run cdexer --help` también termina con código `0`.
+El comando raíz `uv run cdexer --version` o `uv run cdexer -V` imprime exactamente `cdexer 1.2.9` y termina con código `0`, sin logs ni `run_summary`. `uv run cdexer --help` también termina con código `0`.
 
 Los conectores descartan títulos exactos de registros de prueba o contenedores de staging antes de consumir `--limit`; no filtran cursos reales que mencionan pruebas de software o activos digitales. Aprende.org retira únicamente las frases de bienvenida al comienzo y las muletillas promocionales al final de las descripciones. El texto intermedio permanece intacto y, si el recorte deja una descripción vacía, el curso se conserva con `description=None`.
 

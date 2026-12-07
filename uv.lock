@@ -118,7 +118,7 @@ wheels = [
 
 [[package]]
 name = "cdexer"
-version = "1.2.8"
+version = "1.2.9"
 source = { editable = "." }
 dependencies = [
     { name = "beautifulsoup4" },
