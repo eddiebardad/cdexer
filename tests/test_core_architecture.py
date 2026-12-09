@@ -64,16 +64,33 @@ def _course(
 def test_provider_manifest_is_valid_and_drivers_are_registered() -> None:
     manifest = load_provider_manifest()
 
-    assert set(manifest) == {"ms_learn", "openlearn", "aprende", "netacad"}
+    assert set(manifest) == {
+        "ms_learn",
+        "openlearn",
+        "aprende",
+        "netacad",
+        "cognitiveclass",
+        "academiabid",
+        "santander_open_academy",
+    }
     assert manifest["openlearn"].datacenter_waf_sensitive is True
     assert manifest["openlearn"].requires_browser is True
     assert manifest["netacad"].requires_browser is True
     assert all(
         definition.default_access_type is AccessType.free_with_certificate
         and definition.access_type_mode == "fixed"
-        for definition in manifest.values()
+        for definition in (
+            manifest["ms_learn"],
+            manifest["openlearn"],
+            manifest["aprende"],
+            manifest["netacad"],
+        )
     )
+    assert manifest["academiabid"].enabled is False
+    assert manifest["santander_open_academy"].requires_browser is False
+    assert manifest["santander_open_academy"].recommended_limit == 100
     assert "sitemap_jsonld" in available_drivers()
+    assert "sitemap_json_detail" in available_drivers()
     assert {
         "ms_learn_api",
         "aprende_api",
@@ -252,7 +269,14 @@ def test_all_provider_runner_omits_waf_sensitive_manifest_entries(
 
     assert cli._scrape_all_providers(0, False, True) == []
     assert "openlearn" not in attempted
-    assert set(attempted) == {"ms_learn", "aprende", "netacad"}
+    assert "academiabid" not in attempted
+    assert set(attempted) == {
+        "ms_learn",
+        "aprende",
+        "netacad",
+        "cognitiveclass",
+        "santander_open_academy",
+    }
 
 
 @pytest.mark.parametrize("failure", [UpstreamFormatError("bad format"), QualityGateError("bad batch")])

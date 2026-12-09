@@ -1,10 +1,10 @@
 # Guía de usuario y operación
 
-Guía práctica para ejecutar cdexer 1.2.9 como programa CLI independiente en Python. Extrae, normaliza y clasifica metadatos de cursos abiertos; no descarga ni aloja el contenido del curso.
+Guía práctica para ejecutar cdexer 1.2.10 como programa CLI independiente en Python. Extrae, normaliza y clasifica metadatos de cursos abiertos; no descarga ni aloja el contenido del curso.
 
 El CLI no requiere servidor, base de datos externa, n8n, Omeka S ni los módulos administrativos opcionales [DexIngest](https://github.com/eddiebardad/dexingest) y [DexGrid](https://github.com/eddiebardad/dexgrid). Para extraer datos sí necesita acceso de red a los catálogos de los proveedores seleccionados.
 
-El comando principal es `cdexer`; el ejecutable `cursodex` se mantiene como alias de compatibilidad hacia `cdexer` y ambos muestran `cdexer 1.2.9`.
+El comando principal es `cdexer`; el ejecutable `cursodex` se mantiene como alias de compatibilidad hacia `cdexer` y ambos muestran `cdexer 1.2.10`.
 
 ## 1. Instalación desde cero
 
@@ -127,6 +127,7 @@ En Linux o macOS, sustituye `Copy-Item` por `cp`. Si el archivo destino ya exist
 |---|---|
 | `sitemap_jsonld` | Sitemap XML/XML.GZ (incluidos índices) y fichas con `schema:Course` JSON-LD. |
 | `sitemap_html` | URLs de sitemap o sitemaps anunciados por `robots.txt`; extrae fichas con parsers estructurados, SSR JSON y selectores/DOM configurados. |
+| `sitemap_json_detail` | Descubre URLs en sitemap y consulta un endpoint JSON por slug con `api_url_template`, `record_path`, cabeceras y `field_map`; conserva como canónica la URL del sitemap. |
 | `jsonld_itemlist` | Descubre entradas de `schema:ItemList` / `CollectionPage`; opcionalmente sigue enlaces a fichas. |
 | `html_catalog` | Descubre enlaces de una o más páginas HTML, con selector de paginación y tope `max_pages`. Marca completa la enumeración al agotar limpiamente la cola; si queda trabajo pendiente al alcanzar el tope o hay errores de URL, la marca como incompleta. |
 | `rss_catalog` | Descubre enlaces desde feeds RSS 2.0 o Atom y opcionalmente consulta las fichas. |
@@ -205,7 +206,7 @@ uv run cdexer run -p openlearn --limit 0 --output openlearn.jsonl.gz --resume
 
 `--output -` selecciona JSON-LD si no se especifica otro formato. `stdout` se reserva para los datos; `stderr` lleva logs y el resumen estructurado.
 
-El comando raíz `uv run cdexer --version` o `uv run cdexer -V` imprime exactamente `cdexer 1.2.9` y termina con código `0`, sin logs ni `run_summary`. `uv run cdexer --help` también termina con código `0`.
+El comando raíz `uv run cdexer --version` o `uv run cdexer -V` imprime exactamente `cdexer 1.2.10` y termina con código `0`, sin logs ni `run_summary`. `uv run cdexer --help` también termina con código `0`.
 
 Los conectores descartan títulos exactos de registros de prueba o contenedores de staging antes de consumir `--limit`; no filtran cursos reales que mencionan pruebas de software o activos digitales. Aprende.org retira únicamente las frases de bienvenida al comienzo y las muletillas promocionales al final de las descripciones. El texto intermedio permanece intacto y, si el recorte deja una descripción vacía, el curso se conserva con `description=None`.
 
@@ -249,7 +250,7 @@ uv run cdexer run -p ms_learn --enable-modules --limit 10 --output -
 
 `StrategyRunner` prueba estrategias declaradas en orden; tras un WAF por HTTP solo permite una alternativa configurada con `fallback_on_waf` o `transport: browser`. Si el navegador también recibe un desafío, se detiene para no insistir con el host. `ResponseGuard` distingue fallos de formato upstream y estados HTTP. `BatchQualityGate` requiere título, URL HTTPS de un host permitido, proveedor, acceso gratuito e idioma válido; descripción, categoría, nivel y duración pueden faltar sin invalidar la ficha.
 
-Los drivers reutilizables `sitemap_jsonld`, `sitemap_html`, `jsonld_itemlist`, `html_catalog` y `rss_catalog` cubren sitemaps, páginas `ItemList`, catálogos HTML paginados y feeds. `CoursehoodGate` valida las señales de curso antes de emitir candidatos DOM/selector; `sitemap_jsonld` extrae `schema:Course` desde JSON-LD, incluidos bloques `@graph`. Para Aprende, el detalle del curso se consulta solo si falta descripción o la categoría del listado queda pendiente; si el detalle no responde, se conserva el registro del catálogo.
+Los drivers reutilizables `sitemap_jsonld`, `sitemap_html`, `sitemap_json_detail`, `jsonld_itemlist`, `html_catalog` y `rss_catalog` cubren sitemaps, páginas `ItemList`, catálogos HTML paginados y feeds. `sitemap_json_detail` consulta JSON mediante un endpoint HTTPS declarado; su host debe estar en `allowed_hosts`, y los campos se asignan con `field_map` después de aplicar `record_path`. `CoursehoodGate` y la calidad estándar validan estos registros antes de exportarlos; `sitemap_jsonld` extrae `schema:Course` desde JSON-LD, incluidos bloques `@graph`. Para Aprende, el detalle del curso se consulta solo si falta descripción o la categoría del listado queda pendiente; si el detalle no responde, se conserva el registro del catálogo.
 
 OpenLearn usa HTTPX primero. Si una respuesta 403 con `cf-mitigated: challenge` afecta a `robots.txt`, el sitemap o el catálogo, puede activarse la ruta Chromium declarada en el manifiesto. El navegador consulta el sitemap anunciado en `robots.txt` y mantiene un contexto/página durante la extracción; si aparece otro desafío o CAPTCHA, el circuito se detiene.
 

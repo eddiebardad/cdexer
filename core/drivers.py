@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import gzip
 import io
+import json
 import re
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator
 from datetime import date, datetime
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from itertools import islice
 from typing import Any
-from urllib.parse import parse_qsl, urljoin, urlsplit
+from urllib.parse import parse_qsl, quote, unquote, urljoin, urlsplit
 
 from defusedxml import ElementTree as ET
 from defusedxml.common import DefusedXmlException
@@ -43,7 +45,13 @@ from core.parser import (
     course_info_fallback_url,
 )
 from core.quality import BatchQualityGate, is_placeholder_course_title
-from schemas.models import Course
+from schemas.models import (
+    Course,
+    clean_text_field,
+    parse_and_normalize_duration,
+    resolve_category,
+    resolve_educational_level,
+)
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -895,6 +903,238 @@ def _sitemap_locations(
     if truncated:
         state["complete"] = False
     return discovered[:max_pages]
+
+
+def _json_object_path(data: Any, path: str) -> Any:
+    value = data
+    for component in path.split(".") if path else ():
+        if not isinstance(value, dict):
+            return None
+        value = value.get(component)
+    return value
+
+
+def _detail_text(value: Any) -> str | None:
+    return clean_text_field(value) if isinstance(value, str) else None
+
+
+def _detail_text_list(value: Any) -> list[str]:
+    candidates = value if isinstance(value, list) else [value]
+    return [
+        text
+        for candidate in candidates
+        if (text := _detail_text(candidate)) is not None
+    ]
+
+
+def _detail_duration(value: Any) -> str | None:
+    numeric_value: Decimal | None = None
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        try:
+            numeric_value = Decimal(str(value))
+        except InvalidOperation:
+            return None
+    elif isinstance(value, str):
+        normalized = value.strip().replace(",", ".")
+        if re.fullmatch(r"\d+(?:\.\d+)?", normalized):
+            try:
+                numeric_value = Decimal(normalized)
+            except InvalidOperation:
+                return None
+
+    if numeric_value is not None:
+        if not numeric_value.is_finite() or numeric_value <= 0:
+            return None
+        total_minutes = int(
+            (numeric_value * 60).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+        )
+        if total_minutes <= 0:
+            return None
+        hours, minutes = divmod(total_minutes, 60)
+        duration_parts = ([f"{hours}H"] if hours else []) + (
+            [f"{minutes}M"] if minutes else []
+        )
+        return f"PT{''.join(duration_parts)}"
+
+    normalized_duration, is_valid = parse_and_normalize_duration(value)
+    return normalized_duration if is_valid else None
+
+
+def _detail_level(value: Any) -> str | None:
+    raw_level = _detail_text(value)
+    if not raw_level:
+        return None
+    normalized = re.sub(r"[\s_-]+", " ", raw_level.casefold()).strip()
+    if normalized in {"basic", "basics"}:
+        return "Principiante"
+    if normalized in {
+        "all",
+        "all levels",
+        "all levels of experience",
+        "any level",
+        "cualquier nivel",
+        "cualquier nivel de experiencia",
+        "todos",
+        "todos los niveles",
+        "todos los niveles de experiencia",
+        "todos los niveles educativos",
+    }:
+        return None
+    return resolve_educational_level(raw_level)
+
+
+@register_driver("sitemap_json_detail")
+def _sitemap_json_detail(
+    adapter: Any,
+    url: str,
+    provider: ProviderDefinition,
+    params: dict[str, Any],
+    limit: int,
+    enable_modules: bool,
+) -> Iterable[Course]:
+    del url, enable_modules
+
+    def iter_courses() -> Iterator[Course]:
+        state: dict[str, Any] = {"url_error_count": 0, "complete": True}
+        emitted = 0
+        skip_urls = params.get("_skip_urls")
+        skip_set = skip_urls if isinstance(skip_urls, set) else set()
+        field_map = params.get("field_map", {})
+        record_path = str(params.get("record_path", ""))
+        api_template = str(params["api_url_template"])
+        headers = params.get("headers", {})
+        slug_pattern = (
+            _compile_safe_pattern(params["slug_regex"])
+            if params.get("slug_regex") is not None
+            else None
+        )
+        defaults = _course_defaults(provider)
+
+        try:
+            with Crawler(render=False) as crawler:
+                course_urls = _sitemap_locations(crawler, provider, params, state)
+                for course_url in course_urls:
+                    if course_url in skip_set:
+                        continue
+
+                    raw_slug = next(
+                        (
+                            segment
+                            for segment in reversed(urlsplit(course_url).path.split("/"))
+                            if segment
+                        ),
+                        "",
+                    )
+                    slug = unquote(raw_slug)
+                    if (
+                        not slug
+                        or slug in {".", ".."}
+                        or "/" in slug
+                        or "\\" in slug
+                        or len(slug) > 256
+                        or (slug_pattern is not None and slug_pattern.fullmatch(slug) is None)
+                    ):
+                        state["url_error_count"] += 1
+                        state["complete"] = False
+                        logger.warning(
+                            "sitemap_json_detail skipped invalid slug for url=%s",
+                            course_url,
+                        )
+                        continue
+
+                    api_url = api_template.replace("{slug}", quote(slug, safe="-._~"))
+                    try:
+                        payload = crawler.get(
+                            api_url,
+                            headers=headers,
+                            expected_format="json",
+                            allowed_hosts=provider.allowed_hosts,
+                            max_bytes=MAX_RESPONSE_BYTES,
+                        )
+                        response_data = json.loads(payload)
+                    except (NetworkError, ParsingError, json.JSONDecodeError) as exc:
+                        state["url_error_count"] += 1
+                        state["complete"] = False
+                        logger.warning(
+                            "sitemap_json_detail API request failed url=%s error=%s",
+                            api_url,
+                            exc,
+                        )
+                        continue
+
+                    record = _json_object_path(response_data, record_path)
+                    if not isinstance(record, dict):
+                        state["url_error_count"] += 1
+                        state["complete"] = False
+                        logger.warning(
+                            "sitemap_json_detail response has no record at path=%r url=%s",
+                            record_path,
+                            api_url,
+                        )
+                        continue
+
+                    mapped = {
+                        target: _json_object_path(record, path)
+                        for target, path in field_map.items()
+                    }
+                    description = _detail_text(mapped.get("description"))
+                    if description is None:
+                        summary_path = field_map.get("summary", "summary")
+                        description = _detail_text(
+                            _json_object_path(record, summary_path)
+                        )
+                    keywords = _detail_text_list(mapped.get("keywords"))
+                    learning_goals = _detail_text_list(
+                        mapped.get("learning_goals")
+                    )
+                    name = _detail_text(mapped.get("name"))
+                    category_hint = _detail_text(mapped.get("category_hint"))
+                    category = resolve_category(
+                        category_hint=category_hint,
+                        keywords=[*keywords, *learning_goals],
+                        title=name,
+                    )
+                    course_values: dict[str, Any] = {
+                        "name": name,
+                        "description": description,
+                        "category": category,
+                        "keywords": keywords or None,
+                        "educational_level": _detail_level(
+                            mapped.get("educational_level")
+                        ),
+                        "time_required": _detail_duration(mapped.get("duration")),
+                        "in_language": _detail_text(mapped.get("in_language")),
+                        "url": course_url,
+                    }
+                    course = CoursehoodGate.make_course(
+                        course_values,
+                        course_url,
+                        defaults,
+                    )
+                    if course is None:
+                        state["url_error_count"] += 1
+                        state["complete"] = False
+                        logger.warning(
+                            "sitemap_json_detail skipped invalid course record url=%s",
+                            course_url,
+                        )
+                        continue
+
+                    for accepted in CoursehoodGate.filter_batch(
+                        ((course, "structured"),)
+                    ):
+                        yield accepted
+                        emitted += 1
+                        if limit > 0 and emitted >= limit:
+                            state["complete"] = False
+                            return
+        finally:
+            adapter.url_error_count = state["url_error_count"]
+            adapter.enumeration_complete = bool(
+                state["complete"] and state["url_error_count"] == 0
+            )
+
+    return iter_courses()
 
 
 def _prioritize_sitemap_locations(locations: list[str]) -> list[str]:

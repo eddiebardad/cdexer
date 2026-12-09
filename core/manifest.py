@@ -64,6 +64,90 @@ class _SitemapHtmlParams(_SafePatternParams):
     allow_dom_fallback: bool = True
 
 
+class _SitemapJsonDetailParams(_SafePatternParams):
+    sitemap_urls: list[str] = Field(default_factory=list, max_length=100)
+    robots_url: str | None = None
+    max_pages: int = Field(default=100, ge=1, le=500)
+    api_url_template: str = Field(min_length=1, max_length=2048)
+    headers: dict[str, str] = Field(default_factory=dict, max_length=30)
+    record_path: str = Field(default="", max_length=200)
+    field_map: dict[str, str] = Field(min_length=1, max_length=20)
+    slug_regex: str | None = None
+
+    @field_validator("api_url_template")
+    @classmethod
+    def validate_api_url_template(cls, value: str) -> str:
+        if value.count("{slug}") != 1 or "{" in value.replace("{slug}", "") or "}" in value.replace("{slug}", ""):
+            raise ValueError("api_url_template must contain exactly one {slug} placeholder")
+        sample_url = value.replace("{slug}", "sample-slug")
+        _validate_profile_url(sample_url, "api_url_template")
+        if "{slug}" not in urlsplit(value).path:
+            raise ValueError("api_url_template must place {slug} in the URL path")
+        return value
+
+    @field_validator("record_path")
+    @classmethod
+    def validate_record_path(cls, value: str) -> str:
+        if value and not re.fullmatch(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*", value):
+            raise ValueError("record_path must be a dotted JSON object path")
+        return value
+
+    @field_validator("field_map")
+    @classmethod
+    def validate_field_map(cls, value: dict[str, str]) -> dict[str, str]:
+        supported_fields = {
+            "name",
+            "description",
+            "summary",
+            "learning_goals",
+            "keywords",
+            "category_hint",
+            "duration",
+            "educational_level",
+            "in_language",
+        }
+        unknown = set(value) - supported_fields
+        if unknown:
+            raise ValueError(f"Unsupported field_map targets: {', '.join(sorted(unknown))}")
+        if "name" not in value:
+            raise ValueError("field_map must map the required name field")
+        for path in value.values():
+            if not re.fullmatch(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*", path):
+                raise ValueError("field_map values must be dotted JSON object paths")
+        return value
+
+    @field_validator("headers")
+    @classmethod
+    def validate_headers(cls, value: dict[str, str]) -> dict[str, str]:
+        header_name = re.compile(r"^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
+        forbidden = {
+            "authorization",
+            "connection",
+            "content-length",
+            "cookie",
+            "host",
+            "proxy-authorization",
+            "transfer-encoding",
+        }
+        for name, header_value in value.items():
+            if (
+                not header_name.fullmatch(name)
+                or name.casefold() in forbidden
+                or len(header_value) > 1000
+                or "\r" in header_value
+                or "\n" in header_value
+            ):
+                raise ValueError("headers contain an invalid or restricted HTTP header")
+        return value
+
+    @field_validator("slug_regex")
+    @classmethod
+    def validate_slug_regex(cls, value: str | None) -> str | None:
+        if value is not None:
+            _compile_safe_pattern(value)
+        return value
+
+
 class _JsonLdItemListParams(_SafePatternParams):
     seed_urls: list[str] = Field(default_factory=list, max_length=50)
     base_url: str | None = None
@@ -92,6 +176,7 @@ class _RssCatalogParams(_SafePatternParams):
 _DRIVER_PARAM_MODELS: dict[str, type[BaseModel]] = {
     "sitemap_jsonld": _SitemapJsonLdParams,
     "sitemap_html": _SitemapHtmlParams,
+    "sitemap_json_detail": _SitemapJsonDetailParams,
     "jsonld_itemlist": _JsonLdItemListParams,
     "html_catalog": _HtmlCatalogParams,
     "rss_catalog": _RssCatalogParams,
@@ -221,6 +306,13 @@ def _validate_strategy_params(
             host = (urlsplit(value).hostname or "").casefold().rstrip(".")
             if not _host_matches(host, allowed_hosts):
                 raise ValueError(f"{key} host must be included in allowed_hosts")
+    api_url_template = validated.get("api_url_template")
+    if isinstance(api_url_template, str):
+        sample_url = api_url_template.replace("{slug}", "sample-slug")
+        _validate_profile_url(sample_url, "api_url_template")
+        host = (urlsplit(sample_url).hostname or "").casefold().rstrip(".")
+        if not _host_matches(host, allowed_hosts):
+            raise ValueError("api_url_template host must be included in allowed_hosts")
     for key in ("selectors",):
         if key in validated:
             _validate_selectors(validated[key])

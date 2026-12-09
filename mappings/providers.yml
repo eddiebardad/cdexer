@@ -61,3 +61,87 @@ providers:
     datacenter_waf_sensitive: false
     strategies:
       - driver: netacad_playwright
+
+  - id: cognitiveclass
+    name: CognitiveClass.ai
+    base_url: https://cognitiveclass.ai/courses?type%5B%5D=course&sort%5B%5D=featured
+    allowed_hosts:
+      - cognitiveclass.ai
+    default_language: en
+    default_access_type: Gratis con certificado
+    access_type_mode: detect
+    recommended_limit: 162
+    requires_browser: false
+    datacenter_waf_sensitive: false
+    strategies:
+      - driver: html_catalog
+        params:
+          seed_urls:
+            - https://cognitiveclass.ai/courses?type%5B%5D=course&sort%5B%5D=featured
+          url_include:
+            - '^https://cognitiveclass\.ai/courses/course-v1:'
+          max_pages: 10
+          complete_when_exhausted: true
+
+  # Category pages do not declaratively filter Moodle enrollment status or
+  # closing dates; keep this profile disabled until that criterion is supported.
+  - id: academiabid
+    name: AcademiaBID
+    base_url: https://aulavirtual.iadb.org/course/index.php?categoryid=95&lang=es
+    allowed_hosts:
+      - aulavirtual.iadb.org
+    default_language: es
+    default_access_type: Gratis sin certificado
+    access_type_mode: detect
+    recommended_limit: 0
+    requires_browser: false
+    datacenter_waf_sensitive: false
+    enabled: false
+    strategies:
+      - driver: html_catalog
+        params:
+          seed_urls:
+            - https://aulavirtual.iadb.org/course/index.php?categoryid=95&lang=es
+            - https://aulavirtual.iadb.org/course/index.php?categoryid=95&lang=en
+            - https://aulavirtual.iadb.org/course/index.php?categoryid=96&lang=es
+            - https://aulavirtual.iadb.org/course/index.php?categoryid=96&lang=en
+            - https://aulavirtual.iadb.org/course/index.php?categoryid=103&lang=es
+            - https://aulavirtual.iadb.org/course/index.php?categoryid=103&lang=en
+          url_include:
+            - '^https://aulavirtual\.iadb\.org/course/view\.php\?id='
+          max_pages: 100
+          complete_when_exhausted: true
+
+  - id: santander_open_academy
+    name: Santander Open Academy
+    base_url: https://app.santanderopenacademy.com/es/course/digital-marketing
+    allowed_hosts:
+      - app.santanderopenacademy.com
+      - api-manager.universia.net
+    default_language: es
+    default_access_type: Gratis con certificado
+    access_type_mode: fixed
+    recommended_limit: 100
+    requires_browser: false
+    datacenter_waf_sensitive: false
+    strategies:
+      - driver: sitemap_json_detail
+        params:
+          sitemap_urls:
+            - https://app.santanderopenacademy.com/sitemaps/lms-courses-es.xml
+          url_include:
+            - '^https://app\.santanderopenacademy\.com/es/course/'
+          api_url_template: https://api-manager.universia.net/becas-lms/api/courses/{slug}
+          headers:
+            Accept: application/json
+            Accept-Language: es
+          record_path: data
+          field_map:
+            name: name
+            description: description
+            summary: summary
+            learning_goals: learningGoals
+            duration: duration
+            educational_level: educationalLevel
+            in_language: defaultLanguage
+          max_pages: 100
