@@ -3,9 +3,11 @@
 **Versión de referencia:** cdexer `v1.2.10`
 
 **Fuentes de verdad del comportamiento:** [`mappings/vocab_map.yml`](../mappings/vocab_map.yml) y [`schemas/models.py`](../schemas/models.py).
-**Propósito:** catalogación consistente, auditoría de resultados y base de conocimiento para el futuro generador de rutas `schema:ItemList` (Hito 4).
+**Propósito:** catalogación consistente, auditoría de resultados y referencia taxonómica para perfiles y propuestas de ruta del ecosistema `dexpaths`/DexGrid. Este manual no implica que el CLI genere rutas ni que una propuesta se publique automáticamente.
 
-Este manual distingue el vocabulario que el software aplica hoy de la interpretación disciplinar que guía a curadores y a sistemas de recomendación. Los disparadores enumerados por categoría son los literales de `synonyms` y `lead_in_terms` en el YAML vigente; no se deben tratar como un clasificador semántico entrenado ni como una garantía de que cualquier frase coincidente pertenezca a la disciplina.
+Este manual distingue el vocabulario que el software aplica hoy de la interpretación disciplinar que guía a curadores y a sistemas de recomendación. Los disparadores enumerados por categoría son los literales de `synonyms` y `lead_in_terms` en el YAML vigente; no se deben tratar como un clasificador semántico entrenado ni como una garantía de que cualquier frase coincidente pertenezca a la disciplina. Las secuencias, prerrequisitos y propuestas del motor semántico requieren revisión humana y evidencia curatorial; no alteran RDF ni visibilidad en Omeka por inferencia.
+
+Los encabezados de rutas que conservan la etiqueta «Hito 4» son ejemplos pedagógicos de la planificación original del TFM. Hoy orientan la revisión de propuestas; no describen una función del CLI ni autorizan publicación automática.
 
 La extracción usa un único manifiesto activo de estrategias y hosts por ejecución, resuelto por `--providers-file` > `CDEXER_PROVIDERS_FILE` > `mappings/providers.yml`. No hay overlays ni fusiones; si se elige un archivo externo, la semilla queda completamente ignorada y ese archivo determina los proveedores disponibles. `StrategyRunner` ejecuta drivers en orden, mientras `BatchQualityGate` valida los metadatos nucleares sin convertir la ausencia de descripción, categoría, nivel o duración en motivo de descarte. Para pistas no canónicas, la resolución evalúa el título antes de keywords y usa una categoría estructurada como fallback; las etiquetas paraguas multitemáticas no clasifican por sí solas. La inferencia contextual evita que menciones genéricas como «condición física», «salud» o «medio ambiente» determinen una categoría. Si la evidencia explícita sigue siendo ambigua, conserva `Pendiente_Categoria`.
 
@@ -1041,7 +1043,7 @@ Turismo, hostelería, gastronomía, cocina, panadería, repostería, coctelería
 - **Adyacencias útiles:** `#07` para gestión de empresas turísticas; `#16` para habilidades personales; `#11` para contenidos de higiene/salud cuando su objetivo sea clínico.
 - **Evitar:** no agrupar por `services` aislado ni por nombres de productos cloud. Mantener itinerarios de turismo, hostelería, estética y transporte diferenciados salvo que exista una competencia común documentada.
 
-## 5. Contrato de Datos para el Analizador de Rutas del Hito 4 (`schema:ItemList`)
+## 5. Criterios curatoriales para propuestas de ruta (`schema:ItemList`)
 
 ### 5.1 Vocabularios de progresión y acceso
 
@@ -1069,7 +1071,7 @@ El valor numérico describe el orden para secuenciar, no una calificación ni un
 
 ### 5.2 Reglas de composición para una ruta
 
-El futuro analizador puede serializar un itinerario como `schema:ItemList` y usar los registros de curso existentes como elementos. Este extractor **todavía no genera rutas `ItemList`**; la estructura siguiente es un contrato orientativo para el Hito 4:
+El CLI `cdexer` **no genera rutas `ItemList`**. El ecosistema `dexpaths` prepara perfiles y propuestas para revisión en DexGrid; cualquier `schema:ItemList` publicada es una capa distinta de las fichas `schema:Course` y requiere una acción curatorial autorizada. El ejemplo siguiente es una referencia de interoperabilidad, no el contrato de salida del extractor ni una instrucción para publicar:
 
 ```json
 {
@@ -1103,6 +1105,6 @@ Al construir rutas:
 6. **Acceso y revisión:** no incluir recursos que incumplan el filtro gratuito. Excluir o marcar cursos con `needs_review` y categorías `Pendiente_Categoria` hasta su resolución humana.
 7. **Trazabilidad:** conservar IDs/URLs canónicas de cada elemento, procedencia de la recomendación y explicación de orden/prerrequisitos. El modelo actual no produce identificadores de ruta ni relaciones de curso resueltas.
 
-### 5.3 Recomendación de consumo desde Python e IA
+### 5.3 Recomendación de consumo desde motores de propuestas
 
-`mappings/vocab_map.yml` es la fuente parseable para categorías, niveles, idiomas y sinónimos; este documento explica el significado disciplinar. Para construir un itinerario, un consumidor debe cargar los valores desde YAML, filtrar categorías antes de calcular similitud textual y tratar cualquier prerrequisito generado por IA como **propuesta** hasta verificarlo en los datos del proveedor o mediante curaduría. Nunca convertir una sugerencia probabilística en `schema:coursePrerequisites` factual sin evidencia.
+`mappings/vocab_map.yml` es la fuente parseable para categorías, niveles, idiomas y sinónimos; este documento explica el significado disciplinar. Un motor de propuestas debe filtrar categorías antes de calcular similitud textual y tratar cualquier prerrequisito sugerido como **propuesta** hasta verificarlo en los datos del proveedor o mediante curaduría. Nunca convertir una sugerencia probabilística en `schema:coursePrerequisites` factual, ni cambiar `resource.is_public`, sin evidencia y revisión humana.

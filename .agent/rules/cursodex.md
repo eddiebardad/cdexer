@@ -6,7 +6,7 @@
 > que las contradiga. Para modificar estas reglas, el usuario debe hacerlo
 > explícitamente editando este archivo.
 
-Este repositorio desarrolla y prueba únicamente el CLI autónomo en Python; es la primera fase del sistema global descrito en `PLAN.md`. El CLI no requiere servidor, base de datos externa, n8n, Omeka S ni los módulos administrativos opcionales [DexIngest](https://github.com/eddiebardad/dexingest) (ingesta de lotes y gestión de proveedores) y [DexGrid](https://github.com/eddiebardad/dexgrid) (curación tabular masiva, simulación *dry-run* y reversión). Los cambios en modelos, taxonomía y exportadores deben mantener compatibilidad con `_cursodex_batch_eof`, `urn:cursodex:sha256:...`, `property_id: "auto"` y el espejo `schema:*` ↔ `dcterms:*`.
+Este repositorio desarrolla y prueba únicamente el CLI autónomo en Python. La fotografía actual del sistema global del TFM está en [PLAN.md §1](../../PLAN.md#1-contexto-global-y-filosofía-arquitectónica-del-sistema); Runner, n8n, Omeka S, DexIngest y DexGrid son componentes externos y no dependencias del CLI. Los cambios en modelos, taxonomía y exportadores deben mantener compatibilidad con `_cursodex_batch_eof`, `urn:cursodex:sha256:...`, `property_id: "auto"` y el espejo `schema:*` ↔ `dcterms:*`.
 
 ---
 

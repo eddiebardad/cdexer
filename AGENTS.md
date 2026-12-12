@@ -1,6 +1,6 @@
 # Guía de Inicio y Directrices para Agentes de IA (AGENTS.md)
 
-Este repositorio (`cdexer`) desarrolla y prueba únicamente el **CLI autónomo de extracción, normalización y serialización semántica** del proyecto de máster Cursodex. El CLI es la primera fase del sistema global descrito en [PLAN.md](./PLAN.md); los cambios en modelos, taxonomía o exportadores deben preservar los contratos aguas abajo: `_cursodex_batch_eof`, `urn:cursodex:sha256:...`, `property_id: "auto"` y el espejo `schema:*` ↔ `dcterms:*`.
+Este repositorio (`cdexer`) desarrolla y prueba únicamente el **CLI autónomo de extracción, normalización y serialización semántica** del proyecto de máster Cursodex. La arquitectura vigente del sistema global está resumida en [PLAN.md §1](./PLAN.md#1-contexto-global-y-filosofía-arquitectónica-del-sistema); esos componentes externos no son dependencias ni forman parte del alcance del CLI. Los cambios en modelos, taxonomía o exportadores deben preservar los contratos aguas abajo: `_cursodex_batch_eof`, `urn:cursodex:sha256:...`, `property_id: "auto"` y el espejo `schema:*` ↔ `dcterms:*`.
 
 El CLI no requiere servidor, base de datos externa, n8n, Omeka S ni los módulos administrativos opcionales [DexIngest](https://github.com/eddiebardad/dexingest) (ingesta de lotes y gestión de proveedores) y [DexGrid](https://github.com/eddiebardad/dexgrid) (curación tabular masiva, simulación *dry-run* y reversión). Esos sistemas pertenecen a fases de despliegue externas y no deben incorporarse a este repositorio.
 
@@ -17,7 +17,7 @@ La versión vigente se declara en [pyproject.toml](./pyproject.toml); el estado 
 Antes de realizar cambios, diagnosticar errores o planificar tareas, consulta en este orden:
 
 1. [ARCHITECTURE.md](./ARCHITECTURE.md): modelo semántico `Course`, ontologías Schema.org y Dublin Core, contratos de exportación y Omeka S v4+.
-2. [PLAN.md](./PLAN.md): estado de los Pasos 1–4C, H6.1 e hitos de integración con `n8n` y Omeka S.
+2. [PLAN.md](./PLAN.md): fotografía externa del ecosistema/TFM en §1, y alcance e historial del extractor.
 3. [.agent/rules/cursodex.md](./.agent/rules/cursodex.md): guardrails permanentes del repositorio.
 4. [docs/TAXONOMY.md](./docs/TAXONOMY.md): fuentes CINE-F/JRC, límites de clasificación y sinónimos vigentes; mantenerlo sincronizado con `mappings/vocab_map.yml`.
 

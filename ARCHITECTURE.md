@@ -530,13 +530,34 @@ Las decisiones de diseño de Cursodex integran lecciones de los principales agre
 
 ---
 
-## 12. Caso de uso en producción (`cursodex.com`) — externo a este repositorio
+## 12. Ecosistema Cursodex y TFM — contexto externo
 
-Estos componentes no forman parte de este repositorio ni son necesarios para ejecutar el CLI. El siguiente flujo describe un posible consumidor externo de los formatos emitidos.
+La arquitectura siguiente describe el sistema desplegado a diciembre de 2026; no amplía las dependencias ni las responsabilidades de este CLI. El flujo tiene dos entradas operativas:
 
-Un orquestador como n8n puede validar `_cursodex_batch_eof`, comparar `canonical_url` y `urn:cursodex:sha256:<content_hash>`, y consumir JSONL completo. Para Omeka S, el JSON-LD ofrece `property_id: "auto"`, `o:is_public: false` y el espejo `schema:*` ↔ `dcterms:*`; cuando la categoría es `Pendiente_Categoria`, omite `schema:about` y `dcterms:subject` públicos.
+```text
+Captura programada: n8n -> Runner -> cdexer -> validación y Read-Merge-PUT -> Omeka S
+Carga administrativa: DexIngest -> dexgrid.sock -> Runner -> validación y Read-Merge-PUT -> Omeka S
+```
 
-En las actualizaciones de ese despliegue, Read-Merge-PUT preserva campos curatoriales: leer el recurso completo, fusionar metadatos sin sobrescribir ediciones manuales y enviar un `PUT` completo. CSV Import / Bulk Import y la curación posterior en DexGrid son opciones externas. [DexIngest](https://github.com/eddiebardad/dexingest) es un módulo administrativo de Omeka S para ingesta de lotes y gestión de proveedores; [DexGrid](https://github.com/eddiebardad/dexgrid) es un módulo administrativo para curación tabular masiva, simulación *dry-run* y reversión. Ambos son opcionales y no son dependencias del CLI. Consulta la [arquitectura de este CLI](ARCHITECTURE.md) y el [plan global por fases](PLAN.md).
+### Captura e ingesta
+
+n8n orquesta la captura semanal. Runner mantiene la cola serializada y el estado operacional en `state.sqlite`, invoca `cdexer` 1.2.10 para extracción determinista/estructurada y valida lotes y su completitud. En Omeka, las actualizaciones son Read-Merge-PUT; no se usa `PATCH`, y los cursos nuevos nacen privados. DexIngest 1.1.0 proporciona la UI de carga administrativa, sondas de proveedores y gestión auditada de tombstones a través de `dexgrid.sock`. Esas funciones administrativas no forman parte de `cdexer`.
+
+### Autoridad catalográfica y curación
+
+- **L0 — Omeka S 4.2.0, PHP 8.4 y MariaDB:** catálogo RDF `schema:Course`; los vocabularios se resuelven por término canónico único y `resource.is_public` es la autoridad exclusiva de visibilidad.
+- **L1 — DexProfiles 1.0.0:** `dexprofiles_items` conserva un overlay HITL editable de 21 campos según `deep_profile.schema.json`. `human_locked`, `regen_requested` y `regen_note` gobiernan revisión/regeneración. `ProposalSyncBridge` mantiene la auditoría humana `dexprofiles_human_audit`. Delta Sync usa `GET /admin/dex-profiles-api/profiles?summary=1`, `sync_digest`, `embedding_dim` y el resultado idempotente `unchanged`. El lanzador manual admite `0..1000` y telemetría `Paso 1/6`–`6/6`. El panel de proveedores/keys es exclusivo de `global_admin`; las keys son write-only. El contrato de rotación existe, pero el corte operativo no encontró un `ai_config.json` provisionado: no se afirma que haya keys o proveedor multiproveedor configurados.
+- **L1.5 — DexGrid 1.1.0:** `dexgrid_ai_proposals` guarda propuestas `ProposalBatch v1` con estados `pending`, `applied` y `dismissed`. `ProposalStore::importBatch` y `pruneUnseenPending` protegen las propuestas humanas de `dexprofiles_human_audit`. `LifecyclePolicy` y el carrito de curación separan revisión, Dry-run, Apply y Rollback mediante `dexgrid.sock`; importar una propuesta no la aplica.
+
+### Perfiles, rutas y proveedores de IA
+
+`dexpaths` corre con Python 3.12 y `uv`; `dexpaths.sqlite` conserva `items`, `path_item_refs` y `retired_cohorts`. Los embeddings permanecen fijados a `gemini-embedding-001` y 3.072 dimensiones, separados del proveedor LLM de generación estructurada. El runtime admite Gemini y proveedores compatibles con OpenAI; su configuración, cuando se provisiona, usa un keyring write-only `ai_config.json` con modo `0600`. Los endpoints compatibles deben ser HTTPS y validarse contra SSRF. `PinnedOmekaTransport` conserva SNI y TLS estricto con origin pinning frente al WAF. El daemon `cursodex-dexpaths.service` usa `dexpaths.sock` con modo `0600`; el timer diario `cursodex-dexpaths-cycle.timer` ejecuta `--limit 500` a las 10:05 Europe/Berlin. `dexpaths` prepara perfiles y propuestas para revisión humana: no publica cursos por inferencia.
+
+### Presentación y operación
+
+El tema público es `cursodex-foundation`; `web-cache` es regenerable. El respaldo diario de las 02:15 Europe/Berlin incluye MariaDB, una copia caliente `.backup()` validada de `state.sqlite` y `dexpaths.sqlite`, y excluye `.env*` y `ai_config.json`. La poda diaria está programada para las 04:15. Los servicios operan sin privilegios como `cursodex:cursodex`, con aislamiento de `systemd`; ningún componente requiere `root:root`.
+
+Esta sección es contexto del ecosistema/TFM, no un procedimiento de operación ni una dependencia del paquete. Los contratos operativos detallados y los datos específicos de la instancia se mantienen fuera de este repositorio público.
 
 ---
 

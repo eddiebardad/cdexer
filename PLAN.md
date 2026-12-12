@@ -3,10 +3,10 @@
 **Documento de Gobernanza y Plan Maestro de Implementación**  
 **Proyecto:** Cursodex — proyecto de máster para la extracción e interoperabilidad de metadatos de cursos abiertos
 **Versión:** 1.2.10 (H6.17 implementado; Pasos 4A–4C completados)
-**Fecha de corte:** Diciembre 2026 | **Hito Final:** 30 de abril de 2027<br>
+**Fecha de corte:** 12 de diciembre de 2026 | **Hito Final:** 30 de abril de 2027<br>
 **Referencias normativas:** [ARCHITECTURE.md](./ARCHITECTURE.md), [.agent/rules/cursodex.md](./.agent/rules/cursodex.md)
 
-> **Alcance:** este plan conserva la arquitectura completa por fases. Este repositorio desarrolla y prueba exclusivamente el CLI autónomo de extracción en Python; no requiere servidor, base de datos externa, n8n, Omeka S ni DexGrid. Los hitos de integración, publicación y curación describen componentes externos del caso de uso en producción (`cursodex.com`), no dependencias para usar el CLI.
+> **Alcance:** este plan distingue el CLI autónomo de la arquitectura desplegada del TFM. `cdexer` no requiere servidor, base de datos externa, n8n, Omeka S ni módulos administrativos. La sección 1 fija el estado real del ecosistema según las referencias operativas consolidadas el 12-12-2026; las secciones posteriores de hitos conservan contexto de planificación y no sustituyen esa fotografía vigente.
 >
 > **Release preparado del CLI:** `cdexer v1.2.10`; `cursodex` se conserva como alias de compatibilidad. H6.7 amplía el descubrimiento genérico a catálogos Moodle/Totara, H6.8 precisa la publicación de lotes limitados, H6.9 incorpora entradas multilingües y normalización ISO, H6.10 desacopla el presupuesto de páginas de navegación del de fichas y habilita lotes limitados parciales no vacíos, H6.11 conserva la paginación genérica y repara la hidratación pública de NetAcad, H6.11b prioriza fichas pendientes, H6.12 valida el idioma de cada curso, H6.13 hace que el límite de `html_catalog` cuente cursos válidos y admite códigos ISO 639-3, H6.16 limpia créditos y recortes de sinopsis y filtra ruido de CMS/interfaz en keywords, y H6.17 añade consulta declarativa de detalles JSON por slug desde sitemaps.
 
@@ -16,47 +16,40 @@ Los módulos administrativos opcionales de Omeka S [DexIngest](https://github.co
 
 ## 1. Contexto Global y Filosofía Arquitectónica del Sistema
 
-Cursodex es un proyecto de máster sobre metadatos abiertos, semánticos e interoperables de cursos gratuitos en línea. El CLI de este repositorio agrega, normaliza y clasifica metadatos sin alojar contenido educativo; el resto del ecosistema descrito a continuación corresponde a despliegues externos:
+Cursodex es el TFM de un catálogo abierto e interoperable de cursos gratuitos. `cdexer` 1.2.10 es únicamente el motor/CLI autónomo de extracción; la instalación y ejecución del paquete no dependen de la infraestructura externa.
 
-**[Alcance: este repositorio — Extractor CLI]**
-1. **Extractor CLI Stateless (`cursos` — este repositorio):** Motor ligero en Python sin base de datos local ni servidor web, gestionado con `uv`. Se invoca vía cron o webhook, procesa fuentes externas y emite registros limpios y validados hacia `stdout` (o archivo) en JSONL streaming (`.jsonl.gz`), JSON-LD o CSV.
+### 1.1 Captura e ingesta
 
-**[Alcance: despliegue externo — cursodex.com]**
-2. **Orquestador de Integración (`n8n` Community Edition):** Recibe o desencadena las ejecuciones del CLI, consulta el índice existente de Omeka S mediante su API REST v4+, detecta cambios basándose en `canonical_url` y `content_hash`, inyecta altas (`POST`) y actualizaciones seguras (**Read-Merge-PUT**) hacia la bandeja de curaduría de Omeka S.
-3. **Repositorio Semántico y Bandeja de Curaduría (`Omeka S` en `cursodex.com/omekas/`):** Única fuente de la verdad en producción. Aloja los datos mapeados bajo estándares internacionales (`Schema.org` + `Dublin Core`), expone navegación por facetas (`Faceted Browse`), recolección mediante `OAI-PMH` (`oai_dc`) y gestiona la moderación humana antes de publicar (`o:is_public: true`).
+Hay dos entradas operativas distintas:
 
+```text
+Captura semanal: n8n -> Runner -> cdexer -> validación -> Omeka
+Carga administrativa: DexIngest -> dexgrid.sock -> Runner -> validación -> Omeka
 ```
-+---------------------------------------------------------------------------------------+
-| FUENTES EXTERNAS (Microsoft Learn, OpenLearn, Aprende.org, Cisco Networking Academy)  |
-+---------------------------------------------------------------------------------------+
-                                           |
-                                           v
-+---------------------------------------------------------------------------------------+
-| 1. EXTRACTOR CLI STATELESS (Este Repositorio: cursos)                                 |
-|    - httpx / Playwright + extruct + BeautifulSoup4                                    |
-|    - Normalizador Pydantic v2 (schemas/models.py) + Vocabulario (vocab_map.yml)       |
-|    - Exporters: JSONL / JSON-LD / CSV (contratos interoperables)                   |
-|    - Salida limpia a stdout / logs y métricas estructuradas a stderr (exit codes 0/1/2) |
-+---------------------------------------------------------------------------------------+
-                                           |
-                                           v  (JSONL / JSON-LD / CSV / status)
-+---------------------------------------------------------------------------------------+
-| 2. ORQUESTADOR n8n (despliegue externo o worker de CI)                                |
-|    - Change Detection: canonical_url + urn:cursodex:sha256:<content_hash>             |
-|    - Altas con POST (o:is_public: false -> Bandeja de Curaduría)                      |
-|    - Actualizaciones seguras: Read-Merge-PUT (GET full -> Merge -> PUT full)          |
-|    - Control de tasa: Lotes de 5 ítems + pausa 300 ms                                 |
-+---------------------------------------------------------------------------------------+
-                                           |
-                                           v  (REST API v4+ con Custom Auth)
-+---------------------------------------------------------------------------------------+
-| 3. REPOSITORIO SEMÁNTICO (Omeka S en cursodex.com/omekas/)                            |
-|    - Ontologías nativas: Schema.org (schema:Course) + Dublin Core (espejo)            |
-|    - Bandeja de Curaduría: Moderación y publicación masiva con Bulk Edit              |
-|    - Portal Público: Faceted Browse + JSON-LD embebido + OAI-PMH (oai_dc)             |
-|    - Generador de Rutas con IA (Hito 4): Agrupaciones temáticas (schema:ItemList)    |
-+---------------------------------------------------------------------------------------+
-```
+
+n8n orquesta la captura semanal. Runner mantiene la cola serializada y `state.sqlite`, invoca `cdexer` 1.2.10, valida los lotes y aplica Read-Merge-PUT a recursos existentes; no usa `PATCH`. Los cursos nuevos se crean privados. DexIngest 1.1.0 brinda la UI de ingesta, sondas de proveedores y gestión auditada de tombstones a través de `dexgrid.sock`. El CLI produce extracción determinista/estructurada y no escribe en Omeka.
+
+### 1.2 L0 — Catálogo canónico
+
+Omeka S 4.2.0 sobre PHP 8.4 y MariaDB conserva el catálogo RDF `schema:Course`. Los términos de vocabulario se resuelven de manera canónica; la autoridad exclusiva de visibilidad es `resource.is_public`. Los siete pares Schema.org/Dublin Core mantienen su valor y tipo contractual. Las relaciones de sitio/conjunto, thumbnail, slug y datos curatoriales se preservan durante los merges.
+
+### 1.3 L1 — DexProfiles y ficha profunda HITL
+
+DexProfiles 1.0.0 mantiene el overlay de 21 campos `dexprofiles_items`, conforme a `deep_profile.schema.json`, separado del RDF de Omeka. `human_locked`, `regen_requested` y `regen_note` gobiernan la revisión y la regeneración acotada. `ProposalSyncBridge` conserva la auditoría humana `dexprofiles_human_audit`. Delta Sync usa `GET /admin/dex-profiles-api/profiles?summary=1`, `sync_digest`, `embedding_dim` y la respuesta idempotente `unchanged`. El lanzador manual acepta `0..1000` y expone progreso `Paso 1/6`–`6/6`. El panel de proveedores y keys está limitado a `global_admin`; las keys son write-only. La referencia operativa no encontró un `ai_config.json` provisionado en este corte, así que no se afirma que haya keys guardadas ni un proveedor LLM activo.
+
+### 1.4 L1.5 — DexGrid y propuestas curatoriales
+
+DexGrid 1.1.0 conserva en `dexgrid_ai_proposals` propuestas `ProposalBatch v1` con estados `pending`, `applied` y `dismissed`. `ProposalStore::importBatch` y `pruneUnseenPending` protegen las propuestas humanas identificadas por `dexprofiles_human_audit`. `LifecyclePolicy` y el carrito revisado separan revisión, Dry-run, Apply y Rollback mediante `dexgrid.sock`; importar una propuesta no la aplica.
+
+### 1.5 Motor semántico y perfiles/rutas
+
+`dexpaths` usa Python 3.12, `uv` y SQLite (`items`, `path_item_refs`, `retired_cohorts`). Los embeddings permanecen fijados a `gemini-embedding-001`, dimensión 3.072, separados del proveedor LLM de generación estructurada. El runtime admite Gemini y proveedores compatibles con OpenAI, incluido OpenRouter, OpenAI, DeepSeek y Groq; la configuración multiproveedor, cuando se provisiona, usa el keyring write-only `ai_config.json` con modo `0600`. Los endpoints compatibles deben usar HTTPS y validación SSRF. `PinnedOmekaTransport` conserva SNI y TLS estricto con origin pinning. El daemon `cursodex-dexpaths.service` expone `dexpaths.sock` en modo `0600`; el timer diario `cursodex-dexpaths-cycle.timer` ejecuta `--limit 500` a las 10:05 Europe/Berlin. Los perfiles y rutas alimentan propuestas sujetas a revisión; no se publican cursos por inferencia.
+
+### 1.6 Presentación, respaldos y seguridad operativa
+
+El tema activo es `cursodex-foundation`; `web-cache` es regenerable. El backup diario de las 02:15 Europe/Berlin incluye MariaDB y copias calientes `.backup()` verificadas de `state.sqlite` y `dexpaths.sqlite`; excluye `.env*` y `ai_config.json`. La poda está programada a las 04:15. Los servicios operan como `cursodex:cursodex`, sin procesos `root:root`, y usan sandboxes de `systemd`.
+
+Los contratos operativos detallados, evidencia de despliegue y datos específicos de la instancia se mantienen fuera de este repositorio público. Esta sección documenta el estado externo del TFM y no convierte el CLI en una herramienta de administración de infraestructura.
 
 ---
 
@@ -228,9 +221,9 @@ La versión `0.9.5` alinea la documentación y las instrucciones de agentes con 
 
 ---
 
-## 4. Hoja de Ruta de Integración del Ecosistema Completo (Hitos 1 al Final)
+## 4. Hoja de Ruta Original del TFM (referencia histórica, no estado vigente)
 
-Los hitos siguientes preservan la hoja de ruta end-to-end. Cada bloque indica si pertenece al CLI de este repositorio o a componentes externos.
+Los hitos siguientes preservan el plan de trabajo original y su cronología. Fueron redactados antes de consolidarse el despliegue descrito en la sección 1; sus propuestas, fechas, instrucciones de infraestructura y diagramas no son evidencia del estado actual ni procedimientos operativos. Usa la sección 1 y las referencias operativas enlazadas allí para describir el sistema vigente. El CLI y sus contratos siguen siendo el único alcance ejecutable de este repositorio.
 
 ```
 Ene 2027              Feb 2027              Mar 2027              Abr 2027
