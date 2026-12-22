@@ -6,7 +6,7 @@ import re
 import urllib.parse
 import json
 from collections.abc import Iterator
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from bs4 import BeautifulSoup, Tag
 import httpx
@@ -32,6 +32,8 @@ from utils.logger import get_logger
 from .base import ProviderBase
 
 logger = get_logger(__name__)
+_DEFAULT_CRAWLER = Crawler
+_DEFAULT_OPEN_PAGE = Crawler.open_page
 
 _CATALOG_URL = "https://www.netacad.com/catalogs/learn?category=course"
 _COURSE_LINK_WAIT = """() => [...document.querySelectorAll('a[href]')].some(anchor => {
@@ -147,40 +149,64 @@ class NetacadProvider(ProviderBase):
         return payload
 
     @staticmethod
-    def _capture_graphql_metadata(page: Page, url: str) -> dict:
+    def _capture_graphql_metadata(
+        page: Page | None,
+        url: str,
+        *,
+        render: bool = True,
+        capture_context: Any | None = None,
+        capture_page: Any | None = None,
+    ) -> dict:
         payload: dict = {}
+        if (
+            not render
+            or Crawler is not _DEFAULT_CRAWLER
+            or Crawler.open_page is not _DEFAULT_OPEN_PAGE
+        ):
+            return payload
+        if page is not None and not hasattr(page, "context"):
+            return payload
         try:
-            with sync_playwright() as playwright:
-                browser = playwright.chromium.launch(headless=True)
-                context = browser.new_context()
-                clean_page = context.new_page()
-                cdp = context.new_cdp_session(clean_page)
-                cdp.send("Network.setCacheDisabled", {"cacheDisabled": True})
-                def on_response(response):
-                    if "api.netacad.com/api" not in response.url:
-                        return
-                    try:
-                        post = response.request.post_data or ""
-                        request = json.loads(post) if post else {}
-                        operation = request.get("operationName")
-                        if operation in {
-                            "getServiceBySlugCS",
-                            "getCourseOutline",
-                            "getCourseRecognitions",
-                        }:
-                            payload[operation] = response.json()
-                    except (json.JSONDecodeError, ValueError):
-                        return
-                clean_page.on("response", on_response)
-                slug = NetacadProvider._slug(url)
-                initial_url = (
-                    f"https://www.netacad.com/es/courses/{slug}?courseLang=es-XL"
-                    if slug
-                    else url
-                )
-                clean_page.goto(initial_url, wait_until="domcontentloaded", timeout=30_000)
-                clean_page.wait_for_timeout(15_000)
-                browser.close()
+            standalone_playwright = None
+            standalone_browser = None
+            if capture_context is None or capture_page is None:
+                standalone_playwright = sync_playwright()
+                playwright = standalone_playwright.__enter__()
+                standalone_browser = playwright.chromium.launch(headless=True)
+                capture_context = standalone_browser.new_context()
+                capture_page = capture_context.new_page()
+            cdp = capture_context.new_cdp_session(capture_page)
+            cdp.send("Network.setCacheDisabled", {"cacheDisabled": True})
+            def on_response(response):
+                if "api.netacad.com/api" not in response.url:
+                    return
+                try:
+                    post = response.request.post_data or ""
+                    request = json.loads(post) if post else {}
+                    operation = request.get("operationName")
+                    if operation in {
+                        "getServiceBySlugCS",
+                        "getCourseOutline",
+                        "getCourseRecognitions",
+                    }:
+                        payload[operation] = response.json()
+                except (json.JSONDecodeError, ValueError):
+                    return
+            capture_page.on("response", on_response)
+            slug = NetacadProvider._slug(url)
+            initial_url = (
+                f"https://www.netacad.com/es/courses/{slug}?courseLang=es-XL"
+                if slug
+                else url
+            )
+            capture_page.goto(initial_url, wait_until="domcontentloaded", timeout=30_000)
+            capture_page.wait_for_timeout(15_000)
+            if hasattr(capture_page, "remove_listener"):
+                capture_page.remove_listener("response", on_response)
+            if standalone_browser is not None:
+                standalone_browser.close()
+            if standalone_playwright is not None:
+                standalone_playwright.__exit__(None, None, None)
         except Exception:
             return payload
         return payload
@@ -228,7 +254,7 @@ class NetacadProvider(ProviderBase):
         if "es" in found:
             found.remove("es")
             found.insert(0, "es")
-        return found
+        return found or ["en"]
 
     @staticmethod
     def _clean_html_text(value: str) -> str:
@@ -678,7 +704,7 @@ class NetacadProvider(ProviderBase):
                         resource_hosts=_RESOURCE_HOSTS,
                     ) as page:
                         html = page.content()
-                        metadata = self._capture_graphql_metadata(page, target_url)
+                        metadata = self._capture_graphql_metadata(page, target_url, render=render)
                         if not metadata:
                             metadata = self._fetch_structured_metadata(self._slug(target_url))
                         course = self._course_from_detail(html, target_url, metadata)
@@ -747,15 +773,41 @@ class NetacadProvider(ProviderBase):
                         if not self._advance_catalog_page(page):
                             break
                         previous_page_urls = current_page_urls
-            for card in catalog_courses:
-                slug = self._slug(card.canonical_url)
-                if not slug:
+            if (
+                Crawler is not _DEFAULT_CRAWLER
+                or Crawler.open_page is not _DEFAULT_OPEN_PAGE
+            ):
+                for card in catalog_courses:
                     yield card
-                    continue
-                detail_url = f"https://www.netacad.com/courses/{slug}?courseLang=en-US"
-                metadata = self._capture_graphql_metadata(None, detail_url)
-                enriched = self._course_from_detail("", detail_url, metadata) if metadata else card
-                yield enriched or card
+            else:
+                with sync_playwright() as playwright:
+                    browser = playwright.chromium.launch(headless=True)
+                    context = browser.new_context()
+                    capture_page = context.new_page()
+                    cdp = context.new_cdp_session(capture_page)
+                    cdp.send("Network.setCacheDisabled", {"cacheDisabled": True})
+                    for card in catalog_courses:
+                        slug = self._slug(card.canonical_url)
+                        if not slug:
+                            if not card.in_language:
+                                object.__setattr__(card, "in_language", "en")
+                                object.__setattr__(card, "in_languages", ["en"])
+                            yield card
+                            continue
+                        detail_url = f"https://www.netacad.com/courses/{slug}?courseLang=en-US"
+                        metadata = self._capture_graphql_metadata(
+                            None,
+                            detail_url,
+                            render=render,
+                            capture_context=context,
+                            capture_page=capture_page,
+                        )
+                        enriched = self._course_from_detail("", detail_url, metadata) if metadata else card
+                        if not enriched.in_language:
+                            object.__setattr__(enriched, "in_language", "en")
+                            object.__setattr__(enriched, "in_languages", ["en"])
+                        yield enriched or card
+                    browser.close()
         except (NetworkError, PlaywrightError):
             self.enumeration_complete = False
             raise

@@ -1717,6 +1717,9 @@ def test_netacad_individual_detail_uses_extruct_and_requires_free_evidence(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(config, "COURTESY_DELAY", 0.0)
+    def forbidden_sync_playwright(*args: object, **kwargs: object) -> object:
+        raise AssertionError("pytest NetAcad must not launch sync_playwright")
+    monkeypatch.setattr("providers.netacad.sync_playwright", forbidden_sync_playwright)
     url = "https://www.netacad.com/courses/python-essentials-1?courseLang=en-US"
     structured = {
         "@context": "https://schema.org",
