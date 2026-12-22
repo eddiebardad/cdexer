@@ -1733,3 +1733,130 @@ def test_netacad_individual_detail_uses_extruct_and_requires_free_evidence(
     assert courses[0].in_language == "en"
     assert courses[0].provider == "Cisco Networking Academy"
     assert opened_urls == [url]
+
+
+def test_netacad_real_graphql_supported_languages_and_localized_marketing() -> None:
+    metadata = {
+        "getServiceBySlugCS": {
+            "data": {
+                "getServiceBySlugCS": {
+                    "supportedLanguages": [
+                        {"name": "ar-SA"},
+                        {"name": "en-US"},
+                        {"name": "es-XL"},
+                        {"name": "fr-FR"},
+                        {"name": "pt-BR"},
+                    ],
+                    "marketingContents": [{
+                        "language": "es-XL",
+                        "displayName": "Hacker ético",
+                        "blocks": [{"name": "description", "value": "<div>Aprende técnicas de evaluación de vulnerabilidades.</div>"}],
+                    }],
+                }
+            }
+        }
+    }
+    assert NetacadProvider._metadata_languages(metadata) == ["es", "ar", "en", "fr", "pt"]
+    title, description = NetacadProvider._localized_text(metadata, "es")
+    assert title == "Hacker ético"
+    assert "vulnerabilidades" in (description or "")
+
+
+def test_netacad_real_graphql_supported_languages_and_localized_marketing() -> None:
+    metadata = {
+        "getServiceBySlugCS": {
+            "data": {
+                "getServiceBySlugCS": {
+                    "supportedLanguages": [
+                        {"name": "ar-SA"},
+                        {"name": "en-US"},
+                        {"name": "es-XL"},
+                        {"name": "fr-FR"},
+                        {"name": "pt-BR"},
+                    ],
+                    "marketingContents": [
+                        {
+                            "language": "es-XL",
+                            "displayName": "Hacker ético",
+                            "blocks": [{
+                                "name": "description",
+                                "value": "<div><span>Aprende técnicas de evaluación de vulnerabilidades y pruebas de penetración en entornos autorizados.</span></div>",
+                            }],
+                        }
+                    ],
+                    "bundledTagTerms": [
+                        {"displayName": "Vulnerability Assessment"},
+                        {"displayName": "Pentesting Tools"},
+                    ],
+                }
+            }
+        },
+    }
+    assert NetacadProvider._metadata_languages(metadata) == ["es", "ar", "en", "fr", "pt"]
+    title, description = NetacadProvider._localized_text(metadata, "es")
+    assert title == "Hacker ético"
+    assert "vulnerabilidades" in (description or "")
+    assert NetacadProvider._is_course_detail_url(
+        "https://www.netacad.com/es/courses/ethical-hacker?courseLang=es-XL"
+    )
+
+
+def test_netacad_real_graphql_supported_languages_and_localized_marketing() -> None:
+    metadata = {
+        "getServiceBySlugCS": {
+            "data": {
+                "getServiceBySlugCS": {
+                    "supportedLanguages": [
+                        {"name": "ar-SA"},
+                        {"name": "en-US"},
+                        {"name": "es-XL"},
+                        {"name": "fr-FR"},
+                        {"name": "pt-BR"},
+                    ],
+                    "marketingContents": [
+                        {
+                            "language": "es-XL",
+                            "displayName": "Hacker ético",
+                            "shortDescription": "Resumen corto",
+                            "blocks": [
+                                {
+                                    "name": "description",
+                                    "value": "<div><span>Aprende técnicas de evaluación de vulnerabilidades y pruebas de penetración en entornos autorizados.</span></div>",
+                                }
+                            ],
+                        }
+                    ],
+                    "bundledTagTerms": [
+                        {"displayName": "Vulnerability Assessment"},
+                        {"displayName": "Pentesting Tools"},
+                        {"displayName": "Reporting"},
+                    ],
+                }
+            }
+        },
+        "getCourseOutline": {
+            "data": {
+                "getCourseOutline": {
+                    "components": {
+                        "module@1": {"displayName": "Evaluación de vulnerabilidades"},
+                        "module@2": {"displayName": "Explotación de redes"},
+                        "module@3": {"displayName": "Informes de seguridad"},
+                    }
+                }
+            }
+        },
+    }
+
+    assert NetacadProvider._metadata_languages(metadata) == [
+        "es",
+        "ar",
+        "en",
+        "fr",
+        "pt",
+    ]
+    title, description = NetacadProvider._localized_text(metadata, "es")
+    assert title == "Hacker ético"
+    assert "vulnerabilidades" in (description or "")
+    assert NetacadProvider._is_course_detail_url(
+        "https://www.netacad.com/es/courses/ethical-hacker?courseLang=es-XL"
+    )
