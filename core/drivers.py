@@ -134,12 +134,16 @@ def _adapter_scrape(
     params: dict[str, Any],
     limit: int,
     enable_modules: bool,
+    *,
+    render: bool | None = None,
 ) -> Iterable[Course]:
     del provider
     scrape_options: dict[str, Any] = {
         "limit": limit,
         "enable_modules": enable_modules,
     }
+    if render is not None:
+        scrape_options["render"] = render
     for option in ("_since", "_skip_urls", "_cache_dir"):
         value = params.get(option)
         if value is not None:
@@ -180,7 +184,15 @@ def _netacad_playwright(
     limit: int,
     enable_modules: bool,
 ) -> Iterable[Course]:
-    return _adapter_scrape(adapter, url, provider, params, limit, enable_modules)
+    return _adapter_scrape(
+        adapter,
+        url,
+        provider,
+        params,
+        limit,
+        enable_modules,
+        render=True,
+    )
 
 
 def _openlearn_strategy(

@@ -15,6 +15,7 @@ from config import config
 from core.crawler import Crawler
 from core.drivers import (
     SitemapJsonLdDriver,
+    _netacad_playwright,
     available_drivers,
 )
 from core.exceptions import (
@@ -114,6 +115,39 @@ def test_provider_manifest_is_valid_and_drivers_are_registered() -> None:
                 "access_type_mode": "infer",
             }
         )
+
+
+def test_netacad_playwright_driver_passes_render_to_adapter() -> None:
+    captured: dict[str, Any] = {}
+
+    class Adapter:
+        def scrape(self, url: str, **kwargs: Any) -> Iterator[Course]:
+            captured["url"] = url
+            captured.update(kwargs)
+            yield _course(
+                title="Hacker ético",
+                url="https://www.netacad.com/es/courses/ethical-hacker?courseLang=es-XL",
+                provider="Cisco Networking Academy",
+                language="es",
+            )
+
+    manifest = load_provider_manifest()
+    provider = manifest["netacad"]
+    courses = list(
+        _netacad_playwright(
+            Adapter(),
+            provider.base_url,
+            provider,
+            {},
+            2,
+            False,
+        )
+    )
+
+    assert captured["render"] is True
+    assert captured["limit"] == 2
+    assert courses[0].name == "Hacker ético"
+    assert courses[0].in_language == "es"
 
 
 @pytest.mark.parametrize("output_format", ["json", "table"])
