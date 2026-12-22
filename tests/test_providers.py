@@ -1617,7 +1617,10 @@ def test_netacad_uses_rendered_catalog_filters_paid_items_and_honors_limit(
     assert courses[1].access_type is AccessType.free_with_certificate
     assert opened_urls == [NetacadProvider.default_url]
     assert wait_timeouts == [15_000]
-    assert resource_hosts_seen == [("api.netacad.com", "auth.netacad.com")]
+    assert resource_hosts_seen == [(
+        "api.netacad.com", "auth.netacad.com", "cdn.netacad.com",
+        "static.netacad.com", "skillsforall.com", "www.skillsforall.com",
+    )]
 
 
 @pytest.mark.parametrize(
@@ -1683,7 +1686,10 @@ def test_netacad_follows_multiple_catalog_pages(
     assert [course.name for course in courses] == ["Page One Course", "Page Two Course"]
     assert page.index == 1
     assert opened_urls == [NetacadProvider.default_url]
-    assert resource_hosts_seen == [("api.netacad.com", "auth.netacad.com")]
+    assert resource_hosts_seen == [(
+        "api.netacad.com", "auth.netacad.com", "cdn.netacad.com",
+        "static.netacad.com", "skillsforall.com", "www.skillsforall.com",
+    )]
 
 
 def test_netacad_skips_placeholder_before_applying_limit(
