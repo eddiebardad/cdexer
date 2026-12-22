@@ -1145,6 +1145,20 @@ def test_external_review_notes_are_cleaned_and_preserved():
     assert course.needs_review is True
 
 
+def test_course_preserves_real_language_editions_with_spanish_first():
+    course = Course(
+        name="Hacker ético",
+        url="https://www.netacad.com/es/courses/ethical-hacker?courseLang=es-XL",
+        description="Descripción completa del curso de seguridad con prácticas de laboratorio.",
+        provider="Cisco Networking Academy",
+        in_language="es",
+        in_languages=["en", "pt", "es", "fr"],
+    )
+
+    assert course.in_language == "es"
+    assert course.in_languages == ["es", "en", "pt", "fr"]
+
+
 def test_external_review_notes_are_idempotent_with_automatic_notes():
     course = Course(
         name="Curso sin categoría identificada",

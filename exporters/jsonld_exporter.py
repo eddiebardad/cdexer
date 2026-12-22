@@ -88,8 +88,9 @@ def course_to_omeka_jsonld(course: Course) -> dict[str, Any]:
     if course.educational_level:
         add_literal("schema:educationalLevel", course.educational_level)
 
-    if course.in_language:
-        add_literal("schema:inLanguage", course.in_language)
+    languages = course.in_languages or ([course.in_language] if course.in_language else [])
+    for language in languages:
+        add_literal("schema:inLanguage", language)
 
     add_literal("schema:isAccessibleForFree", "true")
     add_literal(
@@ -130,8 +131,8 @@ def course_to_omeka_jsonld(course: Course) -> dict[str, Any]:
         for author in course.authors:
             add_literal("dcterms:creator", author)
 
-    if course.in_language:
-        add_literal("dcterms:language", course.in_language)
+    for language in languages:
+        add_literal("dcterms:language", language)
 
     if course.category and course.category != "Pendiente_Categoria":
         add_literal("dcterms:subject", course.category)
@@ -145,6 +146,7 @@ def course_to_omeka_jsonld(course: Course) -> dict[str, Any]:
         "last_seen_at": course.last_seen_at.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "needs_review": course.needs_review,
         "review_notes": list(course.review_notes),
+        "in_languages": list(languages),
     }
 
     return item

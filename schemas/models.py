@@ -832,6 +832,7 @@ def compute_course_content_hash(
     in_language: str | None,
     description: str | None,
     course_prerequisites: list[str] | None,
+    in_languages: list[str] | None = None,
 ) -> str:
     """
     Genera un hash SHA-256 determinista a partir de los campos descriptivos y
@@ -845,6 +846,7 @@ def compute_course_content_hash(
         "description": description or "",
         "educational_level": educational_level or "",
         "in_language": in_language or "",
+        "in_languages": sorted(set(in_languages or ([] if not in_language else [in_language]))),
         "keywords": sorted(keywords, key=str.lower) if keywords else [],
         "name": name.strip() if name else "",
         "provider": provider.strip() if provider else "",
@@ -892,6 +894,10 @@ class Course(BaseModel):
     in_language: str | None = Field(
         default=None,
         description="Subetiqueta primaria BCP 47 (ISO 639-1 o ISO 639-3)",
+    )
+    in_languages: list[str] | None = Field(
+        default=None,
+        description="Ediciones reales disponibles; idioma primario en primera posición",
     )
     course_prerequisites: list[str] | None = Field(default=None, description="Requisitos previos de conocimiento")
     is_accessible_for_free: bool = Field(default=True, description="Debe ser siempre True; cursos de pago se descartan")
@@ -982,6 +988,15 @@ class Course(BaseModel):
         clean_lang = self.in_language
         if clean_lang:
             clean_lang = resolve_language(clean_lang)
+        clean_languages: list[str] = []
+        for raw_language in self.in_languages or ([clean_lang] if clean_lang else []):
+            normalized_language = resolve_language(raw_language)
+            if normalized_language and normalized_language not in clean_languages:
+                clean_languages.append(normalized_language)
+        if "es" in clean_languages:
+            clean_languages.remove("es")
+            clean_languages.insert(0, "es")
+        clean_lang = clean_languages[0] if clean_languages else clean_lang
 
         # 10. Normalización de duración a ISO 8601
         notes = clean_and_dedup_list(self.review_notes) or []
@@ -1020,6 +1035,7 @@ class Course(BaseModel):
             in_language=clean_lang,
             description=clean_desc,
             course_prerequisites=clean_prereqs,
+            in_languages=clean_languages,
         )
 
         # Asignar campos normalizados directamente
@@ -1035,6 +1051,7 @@ class Course(BaseModel):
         object.__setattr__(self, "category", clean_cat)
         object.__setattr__(self, "educational_level", clean_level)
         object.__setattr__(self, "in_language", clean_lang)
+        object.__setattr__(self, "in_languages", clean_languages or None)
         object.__setattr__(self, "time_required", clean_dur)
         object.__setattr__(self, "review_notes", dedup_notes)
         object.__setattr__(self, "needs_review", len(dedup_notes) > 0)

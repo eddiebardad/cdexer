@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import re
 import urllib.parse
+import json
 from collections.abc import Iterator
 from typing import ClassVar
 
 from bs4 import BeautifulSoup, Tag
+import httpx
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import Page
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
@@ -73,6 +75,134 @@ class NetacadProvider(ProviderBase):
     @staticmethod
     def _access_type(text: str) -> AccessType | None:
         return detect_access_type(text)
+
+    @staticmethod
+    def _slug(url: str) -> str:
+        parts = [part for part in urllib.parse.urlsplit(url).path.strip("/").split("/") if part]
+        if len(parts) == 2 and parts[0].casefold() == "courses":
+            return parts[1]
+        if len(parts) == 3 and parts[1].casefold() == "courses":
+            return parts[2]
+        return ""
+
+    @staticmethod
+    def _flat_strings(value: object) -> list[str]:
+        result: list[str] = []
+        if isinstance(value, str):
+            result.append(value)
+        elif isinstance(value, list):
+            for item in value:
+                result.extend(NetacadProvider._flat_strings(item))
+        elif isinstance(value, dict):
+            for key, item in value.items():
+                if key.casefold() in {
+                    "title", "name", "description", "summary", "skill", "skills",
+                    "recognition", "recognitions", "language", "languages",
+                    "locale", "languagecode", "languagecodeid", "duration",
+                    "level", "difficulty", "modules", "outline",
+                }:
+                    result.extend(NetacadProvider._flat_strings(item))
+                elif isinstance(item, (dict, list)):
+                    result.extend(NetacadProvider._flat_strings(item))
+        return result
+
+    @classmethod
+    def _fetch_structured_metadata(cls, slug: str) -> dict:
+        base = "https://api.netacad.com/api"
+        params = {"slug": slug}
+        payload: dict = {}
+        for operation in ("getServiceBySlugCS", "getCourseOutline", "getCourseRecognitions"):
+            try:
+                response = httpx.get(
+                    f"{base}/{operation}",
+                    params=params,
+                    timeout=12,
+                    follow_redirects=True,
+                    headers={"Accept": "application/json"},
+                )
+                if response.status_code == 200:
+                    data = response.json()
+                    payload[operation] = data
+            except (httpx.HTTPError, json.JSONDecodeError, ValueError):
+                continue
+        return payload
+
+    @staticmethod
+    def _metadata_languages(metadata: dict) -> list[str]:
+        text = json.dumps(metadata, ensure_ascii=False).casefold()
+        found: list[str] = []
+        patterns = {
+            "es": (r"(?:es-?xl|es_es|español|spanish)",),
+            "en": (r"(?:en-us|en_us|english|inglés|ingles)",),
+            "pt": (r"(?:pt-br|pt_pt|portuguese|portugués|portugues)",),
+            "fr": (r"(?:fr-fr|french|français|francés|frances)",),
+            "ar": (r"(?:ar-sa|arabic|árabe|arabe)",),
+            "de": (r"(?:de-de|german|alemán|alemán)",),
+            "it": (r"(?:it-it|italian|italiano)",),
+            "zh": (r"(?:zh-cn|zh_tw|chinese|chino)",),
+            "ja": (r"(?:ja-jp|japanese|japonés|japones)",),
+            "uk": (r"(?:uk-ua|ukrainian|ucraniano)",),
+        }
+        for code, alternatives in patterns.items():
+            if any(re.search(pattern, text) for pattern in alternatives):
+                found.append(code)
+        if "es" in found:
+            found.remove("es")
+            found.insert(0, "es")
+        return found
+
+    @classmethod
+    def _localized_text(cls, metadata: dict, language: str) -> tuple[str | None, str | None]:
+        def walk(value: object) -> Iterator[dict]:
+            if isinstance(value, dict):
+                yield value
+                for child in value.values():
+                    if isinstance(child, (dict, list)):
+                        yield from walk(child)
+            elif isinstance(value, list):
+                for child in value:
+                    if isinstance(child, (dict, list)):
+                        yield from walk(child)
+
+        title: str | None = None
+        description: str | None = None
+        localized = [
+            item for item in walk(metadata)
+            if language in str(json.dumps(item, ensure_ascii=False)).casefold()
+        ]
+        candidates = localized or list(walk(metadata))
+        for item in candidates:
+            for key in ("title", "name", "courseTitle", "courseName"):
+                value = item.get(key)
+                if isinstance(value, str) and value.strip() and title is None:
+                    title = value.strip()
+            for key in ("description", "summary", "courseDescription", "overview"):
+                value = item.get(key)
+                if isinstance(value, str) and value.strip() and description is None:
+                    description = value.strip()
+            if title and description:
+                break
+        return title, description
+
+    @classmethod
+    def _structured_keywords(cls, metadata: dict, language: str) -> list[str]:
+        candidates: list[str] = []
+        for operation in ("getCourseRecognitions", "getCourseOutline", "getServiceBySlugCS"):
+            candidates.extend(cls._flat_strings(metadata.get(operation)))
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for raw in candidates:
+            value = re.sub(r"\s+", " ", raw).strip(" .,:;-")
+            key = value.casefold()
+            if not value or key in seen or len(value) > 80:
+                continue
+            seen.add(key)
+            cleaned.append(value)
+            if len(cleaned) >= 15:
+                break
+        if len(cleaned) < 8:
+            return cleaned
+        return cleaned[:15]
 
     @staticmethod
     def _page_language(url: str, fallback: str | None) -> str | None:
@@ -247,12 +377,29 @@ class NetacadProvider(ProviderBase):
             return False
 
     @classmethod
-    def _course_from_detail(cls, html: str, url: str) -> Course | None:
+    def _course_from_detail(
+        cls,
+        html: str,
+        url: str,
+        metadata: dict | None = None,
+    ) -> Course | None:
         candidates = extract_course_candidates(html, url)
         soup = BeautifulSoup(html, "html.parser")
         page_text = soup.get_text(" ", strip=True)
         if not cls._is_explicitly_free(page_text):
             return None
+        structured = metadata or {}
+        languages = cls._metadata_languages(structured)
+        if "es" in languages:
+            localized_title, localized_description = cls._localized_text(structured, "es")
+            target_url = f"https://www.netacad.com/es/courses/{cls._slug(url)}?courseLang=es-XL"
+            primary_language = "es"
+        else:
+            localized_title, localized_description = cls._localized_text(structured, "en")
+            target_url = f"https://www.netacad.com/courses/{cls._slug(url)}?courseLang=en-US"
+            primary_language = "en"
+        if not languages:
+            languages = [primary_language]
 
         defaults = {
             "provider": cls.provider_name,
@@ -273,6 +420,17 @@ class NetacadProvider(ProviderBase):
                 continue
             values = {**defaults, **candidate}
             values["provider"] = cls.provider_name
+            if localized_title:
+                values["name"] = localized_title
+            if localized_description:
+                values["description"] = localized_description
+            keywords = cls._structured_keywords(structured, primary_language)
+            if keywords:
+                values["keywords"] = keywords
+            values["url"] = target_url
+            values["canonical_url"] = target_url
+            values["in_language"] = primary_language
+            values["in_languages"] = languages
             values["access_type"] = resolve_provider_access_type(
                 "netacad",
                 candidate.get("access_type")
@@ -319,9 +477,10 @@ class NetacadProvider(ProviderBase):
                         reject_login_path=True,
                     ) as page:
                         html = page.content()
-                    course = self._course_from_detail(html, target_url)
-                    if course is not None:
-                        yield course
+                        metadata = self._fetch_structured_metadata(self._slug(target_url))
+                        course = self._course_from_detail(html, target_url, metadata)
+                        if course is not None:
+                            yield course
                     return
 
                 emitted = 0
