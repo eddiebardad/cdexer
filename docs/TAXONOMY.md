@@ -1,6 +1,6 @@
 # Taxonomía normativa y guía semántica de Cursodex
 
-**Versión de referencia:** cdexer `v1.2.10`
+**Versión de referencia:** cdexer `v1.2.11`
 
 **Fuentes de verdad del comportamiento:** [`mappings/vocab_map.yml`](../mappings/vocab_map.yml) y [`schemas/models.py`](../schemas/models.py).
 **Propósito:** catalogación consistente, auditoría de resultados y referencia taxonómica para perfiles y propuestas de ruta del ecosistema `dexpaths`/DexGrid. Este manual no implica que el CLI genere rutas ni que una propuesta se publique automáticamente.

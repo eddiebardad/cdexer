@@ -8,7 +8,7 @@ import json
 import re
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from itertools import islice
 from typing import Any
@@ -16,6 +16,7 @@ from urllib.parse import parse_qsl, quote, unquote, urljoin, urlsplit
 
 from defusedxml import ElementTree as ET
 from defusedxml.common import DefusedXmlException
+from pydantic import ValidationError
 
 from core.crawler import MAX_RESPONSE_BYTES, Crawler
 from core.exceptions import (
@@ -46,8 +47,10 @@ from core.parser import (
 )
 from core.quality import BatchQualityGate, is_placeholder_course_title
 from schemas.models import (
+    AccessType,
     Course,
     clean_text_field,
+    format_iso_duration_minutes,
     parse_and_normalize_duration,
     resolve_category,
     resolve_educational_level,
@@ -1869,6 +1872,590 @@ def _rss_catalog(
             adapter.enumeration_complete = bool(
                 state["complete"] and limit == 0 and state["url_error_count"] == 0
             )
+
+    return iter_courses()
+
+
+_FREECODECAMP_SUPERBLOCKS: dict[str, dict[str, Any]] = {
+    "2022/responsive-web-design": {
+        "title": "Diseño Web Responsivo",
+        "description": "Aprende HTML y CSS responsivo mediante proyectos verificables, formularios, accesibilidad y maquetación adaptable.",
+        "level": "Principiante",
+        "technologies": ["HTML", "CSS", "Diseño responsivo", "Accesibilidad"],
+    },
+    "javascript-algorithms-and-data-structures-v8": {
+        "title": "Algoritmos y estructuras de datos en JavaScript",
+        "description": "Domina JavaScript, algoritmos, estructuras de datos, funciones, programación funcional y proyectos prácticos certificados.",
+        "level": "Principiante",
+        "technologies": ["JavaScript", "ES6", "Algoritmos", "Estructuras de datos"],
+    },
+    "front-end-development-libraries": {
+        "title": "Bibliotecas de desarrollo front-end",
+        "description": "Construye interfaces modernas con React, Redux, Bootstrap, jQuery y proyectos front-end verificables.",
+        "level": "Intermedio",
+        "technologies": ["React", "Redux", "Bootstrap", "jQuery"],
+    },
+    "data-visualization": {
+        "title": "Visualización de datos",
+        "description": "Crea visualizaciones interactivas con JSON, D3.js, SVG y APIs mediante proyectos de datos verificables.",
+        "level": "Intermedio",
+        "technologies": ["D3.js", "JSON", "APIs", "SVG", "Visualización"],
+    },
+    "relational-database": {
+        "title": "Bases de datos relacionales",
+        "description": "Aprende bases de datos relacionales, PostgreSQL, SQL, Bash y gestión de datos con laboratorios prácticos.",
+        "level": "Intermedio",
+        "technologies": ["PostgreSQL", "SQL", "Bash", "Bases de datos"],
+    },
+    "back-end-development-and-apis": {
+        "title": "Desarrollo back-end y APIs",
+        "description": "Desarrolla servidores y APIs REST con Node.js, Express, MongoDB y servicios web desplegables.",
+        "level": "Intermedio",
+        "technologies": ["Node.js", "Express", "MongoDB", "APIs REST"],
+    },
+    "quality-assurance": {
+        "title": "Aseguramiento de calidad",
+        "description": "Practica pruebas y aseguramiento de calidad de software con Node.js, Chai, Pug y proyectos verificables.",
+        "level": "Intermedio",
+        "technologies": ["Node.js", "Chai", "Pug", "Pruebas"],
+    },
+    "scientific-computing-with-python": {
+        "title": "Computación científica con Python",
+        "description": "Resuelve problemas científicos con Python, estructuras de datos, expresiones regulares y las librerías científicas.",
+        "level": "Principiante",
+        "technologies": ["Python", "Matemáticas", "Expresiones regulares", "Computación científica"],
+    },
+    "data-analysis-with-python": {
+        "title": "Análisis de datos con Python",
+        "description": "Analiza datos con Python, NumPy, Pandas y Matplotlib mediante proyectos reproducibles de visualización y estadística.",
+        "level": "Intermedio",
+        "technologies": ["Python", "NumPy", "Pandas", "Matplotlib", "Análisis de datos"],
+    },
+    "information-security": {
+        "title": "Seguridad de la información",
+        "description": "Estudia seguridad informática, autenticación, criptografía, persistencia de datos y pruebas de vulnerabilidades.",
+        "level": "Intermedio",
+        "technologies": ["Seguridad", "Autenticación", "Criptografía", "Python"],
+    },
+    "machine-learning-with-python": {
+        "title": "Aprendizaje automático con Python",
+        "description": "Crea modelos de aprendizaje automático con Python, TensorFlow, redes neuronales y ciencia de datos.",
+        "level": "Intermedio",
+        "technologies": ["Python", "TensorFlow", "Redes neuronales", "Machine Learning"],
+    },
+    "college-algebra-with-python": {
+        "title": "Álgebra universitaria con Python",
+        "description": "Revisa álgebra universitaria y aplica Python a ecuaciones, matrices, gráficos y problemas matemáticos.",
+        "level": "Intermedio",
+        "technologies": ["Python", "Álgebra", "Matrices", "Gráficos"],
+    },
+    "foundational-c-sharp-with-microsoft": {
+        "title": "Fundamentos de C# con Microsoft",
+        "description": "Aprende fundamentos de C#, tipos, flujo de control, clases, depuración y desarrollo con Microsoft Learn.",
+        "level": "Principiante",
+        "technologies": ["C#", ".NET", "Microsoft Learn", "Programación"],
+    },
+}
+_GENERIC_FCC_CHALLENGE = re.compile(
+    r"^(?:paso|step|parte|part|task)\s+\d+\b",
+    re.IGNORECASE,
+)
+
+
+def _fcc_nested_titles(value: Any) -> list[str]:
+    titles: list[str] = []
+    if isinstance(value, list):
+        for item in value:
+            titles.extend(_fcc_nested_titles(item))
+        return titles
+    if not isinstance(value, dict):
+        return titles
+    for key in ("title", "name", "challengeName", "blockName", "superBlockName"):
+        field = value.get(key)
+        if isinstance(field, str):
+            title = clean_text_field(field)
+            if (
+                title
+                and not _GENERIC_FCC_CHALLENGE.match(title)
+                and title not in titles
+            ):
+                titles.append(title)
+    for key, child in value.items():
+        if key in {"title", "name", "challengeName", "blockName", "superBlockName"}:
+            continue
+        titles.extend(_fcc_nested_titles(child))
+    return titles
+
+
+@register_driver("freecodecamp_curriculum")
+def _freecodecamp_curriculum(
+    adapter: Any,
+    url: str,
+    provider: ProviderDefinition,
+    params: dict[str, Any],
+    limit: int,
+    enable_modules: bool,
+) -> Iterable[Course]:
+    del url, enable_modules
+    emitted = 0
+    state = {"url_error_count": 0, "complete": True}
+
+    def iter_courses() -> Iterator[Course]:
+        nonlocal emitted
+        with Crawler() as crawler:
+            for slug, metadata in _FREECODECAMP_SUPERBLOCKS.items():
+                host = urlsplit(provider.base_url).netloc
+                endpoint = (
+                    f"https://{host}/espanol/page-data/learn/"
+                    f"{slug}/page-data.json"
+                )
+                try:
+                    text = crawler.get(
+                        endpoint,
+                        expected_format="json",
+                        allowed_hosts=provider.allowed_hosts,
+                        max_bytes=MAX_RESPONSE_BYTES,
+                    )
+                    payload = json.loads(text)
+                except (NetworkError, ParsingError, json.JSONDecodeError) as exc:
+                    state["url_error_count"] += 1
+                    state["complete"] = False
+                    logger.warning("freeCodeCamp skipped slug=%s error=%s", slug, exc)
+                    continue
+                result = payload.get("result", {}) if isinstance(payload, dict) else {}
+                data = result.get("data", {}) if isinstance(result, dict) else {}
+                challenge_collection = data.get("allChallengeNode", {}) if isinstance(data, dict) else {}
+                structure_collection = data.get("allSuperBlockStructure", {}) if isinstance(data, dict) else {}
+                challenge_nodes = (
+                    challenge_collection.get("nodes", [])
+                    if isinstance(challenge_collection, dict)
+                    else []
+                )
+                structure_nodes = (
+                    structure_collection.get("nodes", [])
+                    if isinstance(structure_collection, dict)
+                    else []
+                )
+                nodes = [
+                    *challenge_nodes,
+                    *structure_nodes,
+                ] if isinstance(challenge_nodes, list) and isinstance(structure_nodes, list) else []
+                if not nodes:
+                    continue
+                names = _fcc_nested_titles(payload)
+                block_names = [
+                    name for name in names
+                    if name not in metadata["technologies"]
+                    and not name.casefold().startswith(("certificación", "certificate"))
+                ]
+                keywords = list(dict.fromkeys([
+                    *metadata["technologies"],
+                    *block_names,
+                ]))[:20]
+                description = clean_text_field(metadata["description"]) or ""
+                course = Course(
+                    name=metadata["title"],
+                    url=f"https://{host}/espanol/learn/{slug}",
+                    description=description,
+                    provider=provider.name,
+                    category="Programación y Desarrollo de Software",
+                    keywords=keywords,
+                    access_type=AccessType.free_with_certificate,
+                    educational_level=metadata["level"],
+                    time_required="PT300H",
+                    in_language="es",
+                    in_languages=["es"],
+                    is_accessible_for_free=True,
+                )
+                yield course
+                emitted += 1
+                if limit > 0 and emitted >= limit:
+                    state["complete"] = False
+                    break
+        adapter.url_error_count = state["url_error_count"]
+        adapter.enumeration_complete = state["complete"] and limit == 0
+
+    return iter_courses()
+
+
+def _parse_iso_datetime(value: object) -> datetime | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=UTC)
+        return parsed.astimezone(UTC)
+    except ValueError:
+        try:
+            parsed_date = date.fromisoformat(value[:10])
+            return datetime.combine(parsed_date, datetime.min.time(), tzinfo=UTC)
+        except ValueError:
+            return None
+
+
+def _openedx_clean_description(value: object) -> str:
+    text = str(value or "")
+    text = re.sub(r"<style\b[^>]*>.*?</style>", "", text, flags=re.I | re.S)
+    text = re.sub(r"<script\b[^>]*>.*?</script>", "", text, flags=re.I | re.S)
+    text = clean_text_field(text) or ""
+    institutional_markers = (
+        r"\bNOTA\s+IMPORTANTE\s+DEL\s+MOOC\b",
+        r"La\s+Universitat\s+Politécnica\s+de\s+València\s+se\s+ha\s+incorporado",
+        r"consorcio\s+edx\.org",
+    )
+    institutional_start = None
+    for marker in institutional_markers:
+        match = re.search(marker, text, flags=re.I)
+        if match and (institutional_start is None or match.start() < institutional_start):
+            institutional_start = match.start()
+    if institutional_start is not None:
+        prefix = text[:institutional_start].strip()
+        suffix = text[institutional_start:]
+        section_match = re.search(
+            r"(?is)(Sobre\s+este\s+Curso|Descripción\s+del\s+curso|"
+            r"About\s+this\s+course|Description\s+of\s+the\s+MOOC|Resumen|Objetivos)",
+            suffix,
+        )
+        if section_match:
+            text = clean_text_field(
+                f"{prefix}\n{suffix[section_match.start():]}"
+            ) or ""
+        else:
+            text = prefix
+    preambles = (
+        r"^AVISO:\s*Este curso es de autoaprendizaje.*?(?:\n|$)",
+        r"^Este curso no dispone de acreditaciones\.?.*(?:\n|$)",
+        r"^Sobre este Curso\s*:?\s*",
+        r"^Descripción del curso\s*:?\s*",
+        r"^About this course\s*:?\s*",
+        r"^Description of the MOOC\s*:?\s*",
+    )
+    for pattern in preambles:
+        text = re.sub(pattern, "", text, count=1, flags=re.I | re.S)
+    return clean_text_field(text) or ""
+
+
+def _openedx_real_language(course_id: str, name: str, overview: str) -> str:
+    explicit_tokens = re.findall(
+        r"(?:^|[_+])(EN|ENG|ES|ESP|SPA|IT|ITA|LI|LIT|RU|RUS|RO|RON|TR|TUR|"
+        r"DE|DEU|GER|DEN|FR|FRA|FRE|PT|POR|CA|CAT|VAL|GR|GRE|ELL|EL|AR|ARA|ZH|CHI)"
+        r"(?=[_+0-9-]|$)",
+        course_id,
+    )
+    language_tokens = {
+        "en": "en", "eng": "en",
+        "es": "es", "esp": "es", "spa": "es",
+        "it": "it", "ita": "it",
+        "li": "lt", "lit": "lt",
+        "ru": "ru", "rus": "ru",
+        "ro": "ro", "ron": "ro",
+        "tr": "tr", "tur": "tr",
+        "de": "de", "deu": "de", "ger": "de", "den": "de",
+        "fr": "fr", "fra": "fr", "fre": "fr",
+        "pt": "pt", "por": "pt",
+        "ca": "ca", "cat": "ca", "val": "ca",
+        "gr": "el", "gre": "el", "ell": "el", "el": "el",
+        "ar": "ar", "ara": "ar",
+        "zh": "zh", "chi": "zh",
+    }
+    for token in explicit_tokens:
+        normalized = language_tokens[token.casefold()]
+        if normalized:
+            return normalized
+
+    combined = _openedx_clean_description(f"{name}\n{overview}")
+    if re.search(r"[\u0370-\u03ff]", combined):
+        return "el"
+    if re.search(r"[\u0400-\u04ff]", combined):
+        return "ru"
+    if re.search(r"[\u0600-\u06ff]", combined):
+        return "ar"
+    if re.search(r"[\u4e00-\u9fff]", combined):
+        return "zh"
+
+    words = re.findall(r"[^\W\d_]+", combined.casefold(), flags=re.UNICODE)
+    word_set = set(words)
+    name_words = re.findall(
+        r"[^\W\d_]+",
+        _openedx_clean_description(name).casefold(),
+        flags=re.UNICODE,
+    )
+    name_word_set = set(name_words)
+    clear_spanish_name_markers = {
+        "buscar", "marketing", "digital", "sociales", "datos", "gestión",
+        "gestion", "introducción", "introduccion", "aplicaciones",
+        "matemáticas", "matematicas", "física", "fisica", "derecho",
+        "educacion", "educación", "curso",
+    }
+    english_name_markers = {
+        "the", "and", "for", "with", "this", "from", "that", "your", "into",
+        "through", "about", "how", "will", "you", "are", "overview",
+        "learning", "science", "introduction", "basics", "fundamentals",
+        "yourself", "english", "pronunciation", "assessment", "sustainable",
+        "technologies", "industry", "management", "educational",
+    }
+    english_name_score = sum(
+        1 for marker in english_name_markers if marker in name_word_set
+    )
+    if (
+        re.search(r"[áéíóúñ¿¡]", name.casefold())
+        or len(clear_spanish_name_markers.intersection(name_word_set)) >= 2
+    ) and english_name_score < 3:
+        return "es"
+    other_language_markers = {
+        "de": {"der", "die", "das", "und", "für", "mit", "von", "ist",
+               "einführung", "virtuelle", "wandel"},
+        "fr": {"les", "des", "dans", "pour", "avec", "est", "une",
+               "cours", "apprentissage"},
+        "it": {"gli", "della", "degli", "delle", "nella", "sono",
+               "corso", "apprendimento", "storia"},
+        "pt": {"não", "são", "dos", "das", "uma", "pelo", "pela",
+               "aprendizagem", "dados", "introdução", "gestão"},
+        "ca": {"els", "dels", "amb", "aquest", "aquesta", "curs",
+               "dades", "aprenentatge", "introducció", "gestió"},
+    }
+    for language, markers in other_language_markers.items():
+        if sum(1 for marker in markers if marker in word_set) >= 3:
+            return language
+
+    english_markers = {
+        "the", "and", "for", "with", "this", "from", "that", "your", "into",
+        "through", "about", "how", "will", "you", "are", "overview",
+        "learning", "science", "introduction", "basics", "fundamentals",
+        "yourself", "english", "pronunciation", "assessment", "sustainable",
+        "technologies", "industry", "management", "educational",
+    }
+    spanish_markers = {
+        "de", "la", "el", "los", "las", "del", "para", "con", "una", "por",
+        "sobre", "como", "más", "sus", "este", "esta", "entre",
+        "introducción", "gestión", "datos", "diseño", "búsqueda",
+        "programación", "bases", "redes", "aprender",
+    }
+    english_title_score = 3 * sum(
+        1 for marker in english_markers if marker in name_word_set
+    )
+    spanish_title_score = 3 * sum(
+        1 for marker in spanish_markers if marker in name_word_set
+    )
+    english_score = english_title_score + sum(
+        1 for marker in english_markers if marker in word_set
+    )
+    spanish_score = spanish_title_score + sum(
+        1 for marker in spanish_markers if marker in word_set
+    )
+    if english_score > spanish_score and english_title_score > 0:
+        return "en"
+    if re.search(r"[áéíóúñ¿¡]", combined):
+        return "es"
+    return "es"
+
+
+def _openedx_access_type(overview: str) -> AccessType:
+    lowered = overview.casefold()
+    no_certificate = (
+        "no dispone de acreditaciones", "sin certificado", "no ofrece certificado",
+        "does not provide certificate", "does not offer certificate",
+    )
+    if any(marker in lowered for marker in no_certificate):
+        return AccessType.free_no_certificate
+    paid_certificate_listener = (
+        "verificable" in lowered and "gratuita" in lowered
+        or "certificate" in lowered and "free audit" in lowered
+        or "pago" in lowered and "certificado" in lowered
+    )
+    if paid_certificate_listener:
+        return AccessType.free_audit_paid_certificate
+    free_certificate = (
+        "certificado gratuito", "certificate free", "free certificate",
+        "gratuito el certificado",
+    )
+    if any(marker in lowered for marker in free_certificate):
+        return AccessType.free_with_certificate
+    return AccessType.free_audit_paid_certificate
+
+
+def _openedx_weeks(overview: str) -> int | None:
+    matches = re.findall(
+        r"\b(?:duration|duración)\s*:?\s*(\d+(?:[.,]\d+)?)\s*(?:weeks?|semanas?)\b",
+        overview,
+        re.IGNORECASE,
+    )
+    if matches:
+        return int(float(matches[0].replace(",", ".")))
+    match = re.search(
+        r"\b(\d+(?:[.,]\d+)?)\s*(?:weeks?|semanas?)\b",
+        overview,
+        re.IGNORECASE,
+    )
+    return int(float(match.group(1).replace(",", "."))) if match else None
+
+
+@register_driver("openedx_courses_api")
+def _openedx_courses_api(
+    adapter: Any,
+    url: str,
+    provider: ProviderDefinition,
+    params: dict[str, Any],
+    limit: int,
+    enable_modules: bool,
+) -> Iterable[Course]:
+    del url, enable_modules
+    allowed_languages = set(params.get("allowed_languages") or ["es", "en"])
+    exclude_orgs = {
+        str(org).casefold()
+        for org in (params.get("exclude_orgs") or [])
+    }
+    today = datetime.now(UTC).date()
+    emitted = 0
+    state = {"url_error_count": 0, "complete": True}
+    kept: dict[tuple[str, str], tuple[Course, datetime | None]] = {}
+
+    def iter_courses() -> Iterator[Course]:
+        nonlocal emitted
+        with Crawler() as crawler:
+            page_url = f"https://{urlsplit(provider.base_url).netloc}/api/courses/v1/courses/?page_size=100"
+            while page_url:
+                try:
+                    payload_text = crawler.get(
+                        page_url,
+                        expected_format="json",
+                        allowed_hosts=provider.allowed_hosts,
+                        max_bytes=MAX_RESPONSE_BYTES,
+                    )
+                    payload = json.loads(payload_text)
+                except (NetworkError, ParsingError, json.JSONDecodeError) as exc:
+                    state["url_error_count"] += 1
+                    state["complete"] = False
+                    logger.warning("Open edX page failed url=%s error=%s", page_url, exc)
+                    break
+                results = payload.get("results", []) if isinstance(payload, dict) else []
+                if not isinstance(results, list):
+                    break
+                for record in results:
+                    if not isinstance(record, dict):
+                        continue
+                    if record.get("hidden") is True or record.get("invitation_only") is True:
+                        continue
+                    end = _parse_iso_datetime(record.get("end"))
+                    enrollment_end = _parse_iso_datetime(record.get("enrollment_end"))
+                    if (end and end.date() < today) or (enrollment_end and enrollment_end.date() < today):
+                        continue
+                    course_id = str(record.get("course_id") or record.get("id") or "").strip()
+                    name = clean_text_field(record.get("name")) or ""
+                    if not course_id or not name:
+                        continue
+                    folded_name = name.casefold()
+                    if "pruebas" in folded_name or "guía audiovisual usuario" in folded_name:
+                        continue
+                    org = str(record.get("org") or "").casefold()
+                    if org in exclude_orgs:
+                        continue
+                    host = urlsplit(provider.base_url).netloc
+                    detail_url = (
+                        f"https://{host}/api/courses/v1/courses/"
+                        f"{quote(course_id, safe='')}/"
+                    )
+                    try:
+                        detail_text = crawler.get(
+                            detail_url,
+                            expected_format="json",
+                            allowed_hosts=provider.allowed_hosts,
+                            max_bytes=MAX_RESPONSE_BYTES,
+                        )
+                        detail = json.loads(detail_text)
+                    except (NetworkError, ParsingError, json.JSONDecodeError):
+                        state["url_error_count"] += 1
+                        state["complete"] = False
+                        continue
+                    overview = re.sub(
+                        r"<style\b[^>]*>.*?</style>",
+                        "",
+                        str(detail.get("overview") or ""),
+                        flags=re.I | re.S,
+                    )
+                    overview = re.sub(
+                        r"<script\b[^>]*>.*?</script>",
+                        "",
+                        overview,
+                        flags=re.I | re.S,
+                    )
+                    overview = clean_text_field(overview) or ""
+                    short_description = _openedx_clean_description(
+                        detail.get("short_description")
+                    )
+                    language = _openedx_real_language(course_id, name, overview)
+                    if language not in allowed_languages:
+                        continue
+                    access_type = _openedx_access_type(overview)
+                    effort = clean_text_field(detail.get("effort"))
+                    time_required: str | None = None
+                    if effort:
+                        weekly = re.search(
+                            r"\b(?:por\s+semana|a\s+la\s+semana|semanal(?:es)?|per\s+week|/week|weekly)\b",
+                            effort.casefold(),
+                        )
+                        if weekly:
+                            hours_match = re.search(r"(\d+(?:[.,]\d+)?)", effort)
+                            weeks = _openedx_weeks(overview)
+                            if hours_match and weeks:
+                                hours = float(hours_match.group(1).replace(",", "."))
+                                minutes = int(round(hours * weeks * 60))
+                                time_required = format_iso_duration_minutes(minutes)
+                        else:
+                            time_required, valid = parse_and_normalize_duration(effort)
+                            if not valid:
+                                time_required = None
+                    description = (
+                        short_description
+                        if short_description and len(short_description) >= 80
+                        else _openedx_clean_description(overview)
+                    )
+                    public_url = f"https://{host}/courses/{course_id}/about"
+                    try:
+                        course = Course(
+                            name=name,
+                            url=public_url,
+                            description=description,
+                            provider=provider.name,
+                            category=None,
+                            keywords=None,
+                            access_type=access_type,
+                            educational_level=None,
+                            time_required=time_required,
+                            in_language=language,
+                            in_languages=[language],
+                            is_accessible_for_free=True,
+                        )
+                    except (ValidationError, ValueError):
+                        state["url_error_count"] += 1
+                        continue
+                    dedupe_key = (re.sub(r"\W+", " ", name.casefold()).strip(), language)
+                    start = _parse_iso_datetime(record.get("start"))
+                    previous = kept.get(dedupe_key)
+                    if dedupe_key not in kept or (
+                        start is not None
+                        and (
+                            previous is None
+                            or previous[1] is None
+                            or (isinstance(previous[1], datetime) and start > previous[1])
+                        )
+                    ):
+                        kept[dedupe_key] = (course, start)
+                    if limit > 0 and len(kept) >= limit:
+                        break
+                next_url = payload.get("pagination", {}).get("next") if isinstance(payload, dict) else None
+                if not isinstance(next_url, str) or not next_url:
+                    break
+                page_url = next_url if next_url.startswith("http") else f"https://{host}{next_url}"
+                if limit > 0 and len(kept) >= limit:
+                    break
+
+            for course, _ in kept.values():
+                yield course
+                emitted += 1
+        adapter.url_error_count = state["url_error_count"]
+        adapter.enumeration_complete = state["complete"] and limit == 0
 
     return iter_courses()
 

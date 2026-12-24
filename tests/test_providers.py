@@ -1744,7 +1744,7 @@ def test_netacad_individual_detail_uses_extruct_and_requires_free_evidence(
     assert opened_urls == [url]
 
 
-def test_netacad_real_graphql_supported_languages_and_localized_marketing() -> None:
+def test_netacad_real_graphql_supported_languages_marketing_and_tags() -> None:
     metadata = {
         "getServiceBySlugCS": {
             "data": {
@@ -1771,7 +1771,7 @@ def test_netacad_real_graphql_supported_languages_and_localized_marketing() -> N
     assert "vulnerabilidades" in (description or "")
 
 
-def test_netacad_real_graphql_supported_languages_and_localized_marketing() -> None:
+def test_netacad_real_graphql_supported_languages_marketing_and_keywords() -> None:
     metadata = {
         "getServiceBySlugCS": {
             "data": {

@@ -206,6 +206,10 @@ def test_duration_normalization_formats():
     assert parse_and_normalize_duration("PT45M") == ("PT45M", True)
     assert parse_and_normalize_duration("PT2H") == ("PT2H", True)
     assert parse_and_normalize_duration("4 semanas") == ("P4W", True)
+    assert parse_and_normalize_duration("25hs (1ECTS)") == ("PT25H", True)
+    assert parse_and_normalize_duration("18,75 hs") == ("PT18H45M", True)
+    assert parse_and_normalize_duration("50hs (2 ECTS)") == ("PT50H", True)
+    assert parse_and_normalize_duration("3 horas por semana") == (None, False)
 
 
 @pytest.mark.parametrize(

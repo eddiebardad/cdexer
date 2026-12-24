@@ -47,6 +47,64 @@ providers:
     strategies:
       - driver: aprende_api
 
+  - id: freecodecamp_es
+    name: freeCodeCamp Español
+    base_url: https://www.freecodecamp.org/espanol/learn
+    allowed_hosts:
+      - www.freecodecamp.org
+      - freecodecamp.org
+    default_language: es
+    default_access_type: Gratis con certificado
+    access_type_mode: fixed
+    recommended_limit: 13
+    requires_browser: false
+    datacenter_waf_sensitive: false
+    strategies:
+      - driver: freecodecamp_curriculum
+
+  - id: uned_abierta
+    name: UNED Abierta
+    base_url: https://iedra.uned.es
+    allowed_hosts:
+      - iedra.uned.es
+    default_language: es
+    default_access_type: Gratis con certificado
+    access_type_mode: detect
+    recommended_limit: 100
+    requires_browser: false
+    datacenter_waf_sensitive: false
+    strategies:
+      - driver: openedx_courses_api
+        params:
+          allowed_languages:
+            - es
+            - en
+          exclude_orgs:
+            - poc
+            - coursera-lti
+
+  - id: upvx
+    name: UPVx (Universitat Politècnica de València)
+    base_url: https://www.upvx.es
+    allowed_hosts:
+      - www.upvx.es
+      - upvx.es
+    default_language: es
+    default_access_type: Gratis con certificado
+    access_type_mode: detect
+    recommended_limit: 250
+    requires_browser: false
+    datacenter_waf_sensitive: false
+    strategies:
+      - driver: openedx_courses_api
+        params:
+          allowed_languages:
+            - es
+            - en
+          exclude_orgs:
+            - poc
+            - coursera-lti
+
   - id: netacad
     name: Cisco Networking Academy
     base_url: https://www.netacad.com/courses/all-courses

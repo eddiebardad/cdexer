@@ -705,8 +705,23 @@ def parse_and_normalize_duration(val: Any) -> tuple[str | None, bool]:
     clean = re.sub(r"^\s*self[- ]paced\s*", "", clean)
     clean = clean.strip(" \t\r\n:()[]")
 
+    weekly_markers = (
+        r"\bpor\s+semana\b",
+        r"\ba\s+la\s+semana\b",
+        r"\bsemanal(?:es)?\b",
+        r"\bper\s+week\b",
+        r"/week\b",
+        r"\bweekly\b",
+    )
+    if any(re.search(marker, clean) for marker in weekly_markers):
+        if not re.search(
+            r"\b\d+(?:\.\d+)?\s*(?:weeks?|semanas?|semaines?|sem)\b",
+            clean,
+        ):
+            return None, False
+
     unit_pattern = (
-        r"(?:hours?|hrs?|horas?|heures?|h|minutes?|mins?|minutos?|"
+        r"(?:hours?|hrs?|horas?|heures?|hs|h|minutes?|mins?|minutos?|"
         r"min|dias?|days?|jours?|d[ií]as?|weeks?|semanas?|semaines?|sem|w|d|m)"
     )
     range_match = re.search(
@@ -723,7 +738,7 @@ def parse_and_normalize_duration(val: Any) -> tuple[str | None, bool]:
             return int(round(value * 7 * 24 * 60))
         if re.fullmatch(r"(?:days?|dias?|d[ií]as?|jours?|d)", normalized_unit):
             return int(round(value * 24 * 60))
-        if re.fullmatch(r"(?:hours?|hrs?|horas?|heures?|h)", normalized_unit):
+        if re.fullmatch(r"(?:hours?|hrs?|horas?|heures?|hs|h)", normalized_unit):
             return int(round(value * 60))
         if re.fullmatch(r"(?:minutes?|mins?|minutos?|min|m)", normalized_unit):
             return int(round(value))
@@ -747,7 +762,7 @@ def parse_and_normalize_duration(val: Any) -> tuple[str | None, bool]:
 
     m_weeks = re.search(r"(\d+(?:\.\d+)?)\s*(?:weeks?|semanas?|semaines?|sem|w)\b", clean)
     m_days = re.search(r"(\d+(?:\.\d+)?)\s*(?:d[ií]as?|dias?|days?|jours?|d)\b", clean)
-    m_hours = re.search(r"(\d+(?:\.\d+)?)\s*(?:horas?|hours?|hrs?|heures?|h)\b", clean)
+    m_hours = re.search(r"(\d+(?:\.\d+)?)\s*(?:horas?|hours?|hrs?|heures?|hs|h)\b", clean)
     m_mins = re.search(r"(\d+(?:\.\d+)?)\s*(?:minutos?|minutes?|mins?|min|m)\b", clean)
 
     if m_days and not (m_hours or m_mins or m_weeks):
@@ -996,6 +1011,9 @@ class Course(BaseModel):
         if "es" in clean_languages:
             clean_languages.remove("es")
             clean_languages.insert(0, "es")
+        elif clean_lang and clean_lang in clean_languages:
+            clean_languages.remove(clean_lang)
+            clean_languages.insert(0, clean_lang)
         clean_lang = clean_languages[0] if clean_languages else clean_lang
 
         # 10. Normalización de duración a ISO 8601

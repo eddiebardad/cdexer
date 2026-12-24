@@ -61,6 +61,8 @@ def is_placeholder_course_title(title: str) -> bool:
     normalized = re.sub(r"\s+", " ", title).strip()
     if not normalized:
         return False
+    if re.fullmatch(r"[a-z]{1,5}", normalized):
+        return True
     return _is_dummy_placeholder_sequence(normalized) or any(
         pattern.fullmatch(normalized) for pattern in _PLACEHOLDER_TITLE_PATTERNS
     )

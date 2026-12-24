@@ -73,6 +73,9 @@ def test_provider_manifest_is_valid_and_drivers_are_registered() -> None:
         "cognitiveclass",
         "academiabid",
         "santander_open_academy",
+        "freecodecamp_es",
+        "uned_abierta",
+        "upvx",
     }
     assert manifest["openlearn"].datacenter_waf_sensitive is True
     assert manifest["openlearn"].requires_browser is True
@@ -310,6 +313,9 @@ def test_all_provider_runner_omits_waf_sensitive_manifest_entries(
         "netacad",
         "cognitiveclass",
         "santander_open_academy",
+        "freecodecamp_es",
+        "uned_abierta",
+        "upvx",
     }
 
 

@@ -1,6 +1,6 @@
 # ARCHITECTURE.md — cdexer
 
-> **Versión:** 1.2.10 · **cdexer: detalle JSON declarativo desde sitemaps**
+> **Versión:** 1.2.11 · **cdexer: detalle JSON declarativo desde sitemaps**
 > Documento de referencia técnica para el CLI autónomo de este repositorio.
 > Cualquier cambio arquitectónico debe reflejarse aquí antes de implementarse.
 
@@ -382,7 +382,7 @@ FOLLOW_REDIRECTS = True
 
 ---
 
-## 8. Proveedores y manifiesto (v1.2.10)
+## 8. Proveedores y manifiesto (v1.2.11)
 
 La tabla muestra los siete perfiles del manifiesto semilla; AcademiaBID está deshabilitado porque el driver genérico no puede filtrar el estado de matrícula ni las fechas de cierre. La semilla no fija el catálogo de otras ejecuciones: un manifiesto externo la reemplaza por completo.
 
@@ -418,7 +418,7 @@ Los cuatro perfiles originales de la semilla declaran `default_access_type: Grat
 
 `is_placeholder_course_title()` descarta títulos internos exactos como `Dummy`, `Capacitate Assets` y placeholders de staging. Los adaptadores aplican el filtro antes de contar `--limit`, y `BatchQualityGate` lo conserva como red de seguridad. Las expresiones no coinciden con nombres legítimos como `Unit Testing en Python` o `Gestión de Digital Assets`. Aprende.org limpia solo saludos al inicio y frases promocionales al cierre de la descripción; si solo queda la muletilla, conserva `description=None`.
 
-El comando principal es `cdexer`; `cursodex` se conserva como alias de compatibilidad. Ambos aceptan `--version` y `-V`, que emiten `cdexer 1.2.10` en `stdout`, terminan con código `0` y no generan `run_summary`.
+El comando principal es `cdexer`; `cursodex` se conserva como alias de compatibilidad. Ambos aceptan `--version` y `-V`, que emiten `cdexer 1.2.11` en `stdout`, terminan con código `0` y no generan `run_summary`.
 
 El crawler acepta solo HTTPS, rechaza credenciales, destinos locales o direcciones IP no públicas, valida cada salto de redirección y limita respuestas a 64 MiB y 240 segundos por solicitud. Tras validar DNS, el transporte HTTPX conecta a una IP pública fijada y conserva el hostname solicitado para SNI y validación del certificado TLS. Playwright configura reglas de resolución DNS a IPs validadas, desactiva el proxy del sistema y bloquea solicitudes a hosts no fijados; las navegaciones de documento se presupuestan por separado de hasta 80 subrecursos por página. La espera de hidratación está limitada a 3,5 segundos y solo ocurre en páginas con señales dinámicas y menos de tres enlaces de detalle. El probe aplica el mismo principio de pinning por solicitud y redirección. Estas medidas cierran la brecha entre validar una respuesta DNS y conectarse a una resolución posterior.
 
@@ -541,7 +541,7 @@ Carga administrativa: DexIngest -> dexgrid.sock -> Runner -> validación y Read-
 
 ### Captura e ingesta
 
-n8n orquesta la captura semanal. Runner mantiene la cola serializada y el estado operacional en `state.sqlite`, invoca `cdexer` 1.2.10 para extracción determinista/estructurada y valida lotes y su completitud. En Omeka, las actualizaciones son Read-Merge-PUT; no se usa `PATCH`, y los cursos nuevos nacen privados. DexIngest 1.1.0 proporciona la UI de carga administrativa, sondas de proveedores y gestión auditada de tombstones a través de `dexgrid.sock`. Esas funciones administrativas no forman parte de `cdexer`.
+n8n orquesta la captura semanal. Runner mantiene la cola serializada y el estado operacional en `state.sqlite`, invoca `cdexer` 1.2.11 para extracción determinista/estructurada y valida lotes y su completitud. En Omeka, las actualizaciones son Read-Merge-PUT; no se usa `PATCH`, y los cursos nuevos nacen privados. DexIngest 1.1.0 proporciona la UI de carga administrativa, sondas de proveedores y gestión auditada de tombstones a través de `dexgrid.sock`. Esas funciones administrativas no forman parte de `cdexer`.
 
 ### Autoridad catalográfica y curación
 

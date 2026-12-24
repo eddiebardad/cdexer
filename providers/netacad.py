@@ -2,18 +2,17 @@
 
 from __future__ import annotations
 
+import json
 import re
 import urllib.parse
-import json
 from collections.abc import Iterator
 from typing import Any, ClassVar
 
-from bs4 import BeautifulSoup, Tag
 import httpx
+from bs4 import BeautifulSoup, Tag
 from playwright.sync_api import Error as PlaywrightError
-from playwright.sync_api import Page
+from playwright.sync_api import Page, sync_playwright
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
-from playwright.sync_api import sync_playwright
 from pydantic import ValidationError
 
 from core.crawler import Crawler
@@ -213,7 +212,7 @@ class NetacadProvider(ProviderBase):
 
     @staticmethod
     def _metadata_languages(metadata: dict) -> list[str]:
-        service = {}
+        service: dict[str, Any] = {}
         get_service = metadata.get("getServiceBySlugCS")
         if isinstance(get_service, dict):
             data = get_service.get("data")
@@ -235,7 +234,7 @@ class NetacadProvider(ProviderBase):
                 if found:
                     return found
         text = json.dumps(metadata, ensure_ascii=False).casefold()
-        found: list[str] = []
+        text_found: list[str] = []
         patterns = {
             "es": (r"(?:es-?xl|es_es|español|spanish)",),
             "en": (r"(?:en-us|en_us|english|inglés|ingles)",),
@@ -250,11 +249,11 @@ class NetacadProvider(ProviderBase):
         }
         for code, alternatives in patterns.items():
             if any(re.search(pattern, text) for pattern in alternatives):
-                found.append(code)
-        if "es" in found:
-            found.remove("es")
-            found.insert(0, "es")
-        return found or ["en"]
+                text_found.append(code)
+        if "es" in text_found:
+            text_found.remove("es")
+            text_found.insert(0, "es")
+        return text_found or ["en"]
 
     @staticmethod
     def _clean_html_text(value: str) -> str:
@@ -268,7 +267,7 @@ class NetacadProvider(ProviderBase):
             service = data.get("getServiceBySlugCS") if isinstance(data, dict) else None
             if isinstance(service, dict):
                 locale = "es-XL" if language == "es" else "en-US"
-                candidates = []
+                candidates: list[dict[str, Any]] = []
                 candidates.extend(service.get("marketingContents") or [])
                 for group in service.get("serviceGroup") or []:
                     if isinstance(group, dict):
@@ -278,18 +277,18 @@ class NetacadProvider(ProviderBase):
                         continue
                     if content.get("language") not in (locale, language):
                         continue
-                    title = content.get("displayName")
-                    description = content.get("shortDescription")
+                    localized_title = content.get("displayName")
+                    localized_description = content.get("shortDescription")
                     block_values = []
                     for block in content.get("blocks") or []:
                         if isinstance(block, dict) and isinstance(block.get("value"), str):
                             block_values.append(block["value"])
                     if block_values:
-                        description = block_values[0]
-                    if isinstance(title, str) or isinstance(description, str):
+                        localized_description = block_values[0]
+                    if isinstance(localized_title, str) or isinstance(localized_description, str):
                         return (
-                            cls._clean_html_text(title) if isinstance(title, str) else None,
-                            cls._clean_html_text(description) if isinstance(description, str) else None,
+                            cls._clean_html_text(localized_title) if isinstance(localized_title, str) else None,
+                            cls._clean_html_text(localized_description) if isinstance(localized_description, str) else None,
                         )
         def walk(value: object) -> Iterator[dict]:
             if isinstance(value, dict):
@@ -803,7 +802,7 @@ class NetacadProvider(ProviderBase):
                             capture_page=capture_page,
                         )
                         enriched = self._course_from_detail("", detail_url, metadata) if metadata else card
-                        if not enriched.in_language:
+                        if enriched is not None and not enriched.in_language:
                             object.__setattr__(enriched, "in_language", "en")
                             object.__setattr__(enriched, "in_languages", ["en"])
                         yield enriched or card

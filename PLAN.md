@@ -2,13 +2,13 @@
 
 **Documento de Gobernanza y Plan Maestro de Implementación**  
 **Proyecto:** Cursodex — proyecto de máster para la extracción e interoperabilidad de metadatos de cursos abiertos
-**Versión:** 1.2.10 (H6.17 implementado; Pasos 4A–4C completados)
+**Versión:** 1.2.11 (H6.17 implementado; Pasos 4A–4C completados)
 **Fecha de corte:** 12 de diciembre de 2026 | **Hito Final:** 30 de abril de 2027<br>
 **Referencias normativas:** [ARCHITECTURE.md](./ARCHITECTURE.md), [.agent/rules/cursodex.md](./.agent/rules/cursodex.md)
 
 > **Alcance:** este plan distingue el CLI autónomo de la arquitectura desplegada del TFM. `cdexer` no requiere servidor, base de datos externa, n8n, Omeka S ni módulos administrativos. La sección 1 fija el estado real del ecosistema según las referencias operativas consolidadas el 12-12-2026; las secciones posteriores de hitos conservan contexto de planificación y no sustituyen esa fotografía vigente.
 >
-> **Release preparado del CLI:** `cdexer v1.2.10`; `cursodex` se conserva como alias de compatibilidad. H6.7 amplía el descubrimiento genérico a catálogos Moodle/Totara, H6.8 precisa la publicación de lotes limitados, H6.9 incorpora entradas multilingües y normalización ISO, H6.10 desacopla el presupuesto de páginas de navegación del de fichas y habilita lotes limitados parciales no vacíos, H6.11 conserva la paginación genérica y repara la hidratación pública de NetAcad, H6.11b prioriza fichas pendientes, H6.12 valida el idioma de cada curso, H6.13 hace que el límite de `html_catalog` cuente cursos válidos y admite códigos ISO 639-3, H6.16 limpia créditos y recortes de sinopsis y filtra ruido de CMS/interfaz en keywords, y H6.17 añade consulta declarativa de detalles JSON por slug desde sitemaps.
+> **Release preparado del CLI:** `cdexer v1.2.11`; `cursodex` se conserva como alias de compatibilidad. H6.7 amplía el descubrimiento genérico a catálogos Moodle/Totara, H6.8 precisa la publicación de lotes limitados, H6.9 incorpora entradas multilingües y normalización ISO, H6.10 desacopla el presupuesto de páginas de navegación del de fichas y habilita lotes limitados parciales no vacíos, H6.11 conserva la paginación genérica y repara la hidratación pública de NetAcad, H6.11b prioriza fichas pendientes, H6.12 valida el idioma de cada curso, H6.13 hace que el límite de `html_catalog` cuente cursos válidos y admite códigos ISO 639-3, H6.16 limpia créditos y recortes de sinopsis y filtra ruido de CMS/interfaz en keywords, y H6.17 añade consulta declarativa de detalles JSON por slug desde sitemaps.
 
 Los módulos administrativos opcionales de Omeka S [DexIngest](https://github.com/eddiebardad/dexingest), para ingesta de lotes y gestión de proveedores, y [DexGrid](https://github.com/eddiebardad/dexgrid), para curación tabular masiva, simulación *dry-run* y reversión, pertenecen al despliegue externo. El CLI es autónomo y no depende de ellos.
 
@@ -16,7 +16,7 @@ Los módulos administrativos opcionales de Omeka S [DexIngest](https://github.co
 
 ## 1. Contexto Global y Filosofía Arquitectónica del Sistema
 
-Cursodex es el TFM de un catálogo abierto e interoperable de cursos gratuitos. `cdexer` 1.2.10 es únicamente el motor/CLI autónomo de extracción; la instalación y ejecución del paquete no dependen de la infraestructura externa.
+Cursodex es el TFM de un catálogo abierto e interoperable de cursos gratuitos. `cdexer` 1.2.11 es únicamente el motor/CLI autónomo de extracción; la instalación y ejecución del paquete no dependen de la infraestructura externa.
 
 ### 1.1 Captura e ingesta
 
@@ -27,7 +27,7 @@ Captura semanal: n8n -> Runner -> cdexer -> validación -> Omeka
 Carga administrativa: DexIngest -> dexgrid.sock -> Runner -> validación -> Omeka
 ```
 
-n8n orquesta la captura semanal. Runner mantiene la cola serializada y `state.sqlite`, invoca `cdexer` 1.2.10, valida los lotes y aplica Read-Merge-PUT a recursos existentes; no usa `PATCH`. Los cursos nuevos se crean privados. DexIngest 1.1.0 brinda la UI de ingesta, sondas de proveedores y gestión auditada de tombstones a través de `dexgrid.sock`. El CLI produce extracción determinista/estructurada y no escribe en Omeka.
+n8n orquesta la captura semanal. Runner mantiene la cola serializada y `state.sqlite`, invoca `cdexer` 1.2.11, valida los lotes y aplica Read-Merge-PUT a recursos existentes; no usa `PATCH`. Los cursos nuevos se crean privados. DexIngest 1.1.0 brinda la UI de ingesta, sondas de proveedores y gestión auditada de tombstones a través de `dexgrid.sock`. El CLI produce extracción determinista/estructurada y no escribe en Omeka.
 
 ### 1.2 L0 — Catálogo canónico
 
@@ -53,7 +53,7 @@ Los contratos operativos detallados, evidencia de despliegue y datos específico
 
 ---
 
-## 2. Estado Actual Exacto del Repositorio (Snapshot v1.2.10)
+## 2. Estado Actual Exacto del Repositorio (Snapshot v1.2.11)
 
 **[Alcance: este repositorio — Extractor CLI]**
 
@@ -62,7 +62,7 @@ Los contratos operativos detallados, evidencia de despliegue y datos específico
 El repositorio ha superado los **Pasos 1, 2, 3, 4A–4C, H6.1 y H6.3**, con validación de pruebas offline, lint y tipado:
 
 * **Gestión de Entorno y Gobernanza (`pyproject.toml`, `uv.lock`):**
-  * Entorno totalmente gestionado por `uv` (`link-mode = "copy"`), con paquete instalable y versión de release `1.2.10`.
+  * Entorno totalmente gestionado por `uv` (`link-mode = "copy"`), con paquete instalable y versión de release `1.2.11`.
   * Dependencias fijadas y reproducibles para HTTP (`httpx`, `playwright`), extracción (`extruct`, `beautifulsoup4`, `lxml`, `lxml-html-clean`, `html5lib`), modelo (`pydantic`, `pyyaml`) y CLI (`typer`, `click`, `typing-extensions`).
   * Dependencias de desarrollo completas (`pytest`, `pytest-httpx`, `respx`, `ruff`, `mypy`).
 
@@ -110,7 +110,7 @@ El repositorio ha superado los **Pasos 1, 2, 3, 4A–4C, H6.1 y H6.3**, con vali
 
 El manifiesto semilla contiene siete perfiles: `ms_learn`, `openlearn`, `aprende`, `netacad`, `cognitiveclass`, `academiabid` y `santander_open_academy`. AcademiaBID queda deshabilitado: sus categorías no permiten filtrar declarativamente el estado de inscripción ni las fechas de cierre. El conjunto activo de cada ejecución lo gobierna exclusivamente el manifiesto seleccionado por la precedencia documentada en H6.1; un archivo externo reemplaza por completo la semilla. HubSpot Academy se movió a `legacy/` y está excluido del tracking: su sitemap ya no publicaba rutas `/courses/` y la shell SPA española no ofrecía metadatos de curso utilizables en estático.
 
-### 2.3 Arquitectura modular y evolución hasta v1.2.10
+### 2.3 Arquitectura modular y evolución hasta v1.2.11
 
 `mappings/providers.yml` es el manifiesto semilla predeterminado: declara la identidad, los hosts válidos, el idioma y la política de credencial de sus perfiles, además de sus estrategias. En v1.1.0 se incorporó el manifiesto activo único por `--providers-file` > `CDEXER_PROVIDERS_FILE` > semilla predeterminada, sin overlays ni fusiones; esta regla permanece en v1.2.0. H6.3 amplía los drivers genéricos con descubrimiento de query IDs, tarjetas repetidas de slugs simples, dos saltos de navegación, priorización de sitemaps curriculares, SSR/Next Flight y diagnósticos separados para CDN pasivo y WAF. `core/manifest.py` valida el contrato con Pydantic y `core/drivers.py` registra los drivers específicos y declarativos.
 
@@ -495,7 +495,7 @@ La extracción genérica de HTML omite créditos/leyendas de imagen al elegir de
 
 Validación offline: **709 tests**. En la verificación en vivo, el perfil temporal de Agora exportó 5 cursos en 13,75 s de tiempo de pared (11,33 s en `run_summary`); el resultado conserva `id=75085` con idioma `tet`. La descripción de `id=30069` se obtiene de la ficha y no del recorte de tarjeta, aunque la serialización aplica el límite existente de 350 caracteres y termina con puntos suspensivos.
 
-## 16. Cierre del release `cdexer v1.2.10` — H6.17
+## 16. Cierre del release `cdexer v1.2.11` — H6.17
 
 Se incorpora el driver declarativo `sitemap_json_detail`: descubre URLs con los filtros y límites existentes de sitemap, conserva cada ficha como `canonical_url`, deriva su `{slug}` de la ruta y consulta JSON a través de `Crawler` con validación de host, pinning, límites y cortesía. `record_path`, cabeceras y `field_map` son declarativos; descripciones HTML, niveles, duraciones y señales de clasificación se normalizan antes de pasar por `CoursehoodGate` y la calidad/exportación estándar. La semilla suma CognitiveClass.ai (filtro nativo para `type[]=course`), AcademiaBID (perfil deshabilitado hasta poder filtrar vigencia de matrícula) y Santander Open Academy (79 fichas desde `lms-courses-es.xml`, endpoint público por slug). No se cambia `SCHEMA_VERSION` ni la taxonomía.
 
