@@ -127,24 +127,138 @@ class NetacadProvider(ProviderBase):
         return result
 
     @classmethod
-    def _fetch_structured_metadata(cls, slug: str) -> dict:
+    def _fetch_structured_metadata(
+        cls,
+        slug: str,
+        language: str = "es-XL",
+        locale: str | None = None,
+    ) -> dict:
         base = "https://api.netacad.com/api"
-        params = {"slug": slug}
         payload: dict = {}
-        for operation in ("getServiceBySlugCS", "getCourseOutline", "getCourseRecognitions"):
+        lang_param = locale or language
+        headers = {
+            "Accept": "*/*",
+            "Content-Type": "application/json",
+            "orgname": "skillsforall",
+            "device": "DESKTOP",
+            "origin": "https://www.netacad.com",
+            "referer": "https://www.netacad.com/",
+        }
+        service_query = """query getServiceBySlugCS($slug: String!, $published: Boolean, $language: String) {
+  getServiceBySlugCS(slug: $slug, published: $published, language: $language) {
+    id name slug displayName description
+    attributes { groupName attributes }
+    supportedLanguages { name }
+    bundledTagTerms { name displayName tagTypeName }
+    marketingContents {
+      displayName language description shortDescription
+      blocks { name value device }
+    }
+    technicalServiceDetails {
+      id deliveryType languages attributes courseWorkOutlineEnabled
+    }
+    serviceGroup {
+      id displayName
+      attributes { groupName attributes }
+      supportedLanguages { name }
+      bundledTagTerms { name displayName tagTypeName }
+      marketingContents {
+        displayName language description shortDescription
+        blocks { name value device }
+      }
+      technicalServiceDetails {
+        id deliveryType languages attributes courseWorkOutlineEnabled
+      }
+    }
+  }
+}"""
+        try:
+            response = httpx.post(
+                base,
+                json={"operationName": "getServiceBySlugCS", "variables": {
+                    "slug": slug, "published": True, "language": lang_param,
+                }, "query": service_query},
+                timeout=12,
+                follow_redirects=True,
+                headers=headers,
+            )
+            if response.status_code == 200:
+                payload["getServiceBySlugCS"] = response.json()
+        except (httpx.HTTPError, json.JSONDecodeError, ValueError):
+            pass
+
+        service = {}
+        wrapped = payload.get("getServiceBySlugCS")
+        if isinstance(wrapped, dict):
+            data = wrapped.get("data")
+            if isinstance(data, dict):
+                service = data.get("getServiceBySlugCS") or {}
+        service_groups = service.get("serviceGroup") if isinstance(service, dict) else None
+        course_id = None
+        technical = service.get("technicalServiceDetails") if isinstance(service, dict) else None
+        if isinstance(technical, dict):
+            course_id = technical.get("id")
+        if not course_id and isinstance(service_groups, list):
+            for group in service_groups:
+                if not isinstance(group, dict):
+                    continue
+                group_technical = group.get("technicalServiceDetails")
+                if isinstance(group_technical, dict) and group_technical.get("id"):
+                    course_id = group_technical.get("id")
+                    break
+        if course_id:
+            outline_query = """query getCourseOutline($courseId: ID!, $language: String!, $outlineType: OutlineType!, $isDraft: Boolean) {
+  getCourseOutline(courseId: $courseId, language: $language, outlineType: $outlineType, isDraft: $isDraft) {
+    root
+    components
+  }
+}"""
             try:
-                response = httpx.get(
-                    f"{base}/{operation}",
-                    params=params,
+                response = httpx.post(
+                    base,
+                    json={"operationName": "getCourseOutline", "variables": {
+                        "courseId": str(course_id), "language": lang_param,
+                        "outlineType": "CURRICULUM_OUTLINE", "isDraft": False,
+                    }, "query": outline_query},
                     timeout=12,
                     follow_redirects=True,
-                    headers={"Accept": "application/json"},
+                    headers=headers,
                 )
                 if response.status_code == 200:
-                    data = response.json()
-                    payload[operation] = data
+                    payload["getCourseOutline"] = response.json()
             except (httpx.HTTPError, json.JSONDecodeError, ValueError):
-                continue
+                pass
+
+        s_id = service.get("id") if isinstance(service, dict) else None
+        if isinstance(service_groups, list) and service_groups:
+            if isinstance(service_groups[0], dict):
+                s_id = service_groups[0].get("id") or s_id
+        if s_id:
+            recognition_query = """query getCourseRecognitions($type: [RecognitionType]!, $sId: [ID], $lang: String) {
+  getCourseRecognitions(type: $type, sId: $sId, lang: $lang) {
+    content {
+      id
+      badge { id displayName name description }
+      category
+    }
+  }
+}"""
+            try:
+                response = httpx.post(
+                    base,
+                    json={"operationName": "getCourseRecognitions", "variables": {
+                        "type": ["SERVICE"],
+                        "sId": [str(s_id)],
+                        "lang": lang_param,
+                    }, "query": recognition_query},
+                    timeout=12,
+                    follow_redirects=True,
+                    headers=headers,
+                )
+                if response.status_code == 200:
+                    payload["getCourseRecognitions"] = response.json()
+            except (httpx.HTTPError, json.JSONDecodeError, ValueError):
+                pass
         return payload
 
     @staticmethod
@@ -309,10 +423,19 @@ class NetacadProvider(ProviderBase):
         ]
         candidates = localized or list(walk(metadata))
         for item in candidates:
+            display_name = item.get("displayName")
+            if isinstance(display_name, str) and display_name.strip() and title is None:
+                title = display_name.strip()
             for key in ("title", "name", "courseTitle", "courseName"):
                 value = item.get(key)
                 if isinstance(value, str) and value.strip() and title is None:
-                    title = value.strip()
+                    internal_code = (
+                        len(value) <= 6
+                        and value == value.strip().lower()
+                        and " " not in value
+                    )
+                    if not internal_code:
+                        title = value.strip()
             for key in ("description", "summary", "courseDescription", "overview"):
                 value = item.get(key)
                 if isinstance(value, str) and value.strip() and description is None:

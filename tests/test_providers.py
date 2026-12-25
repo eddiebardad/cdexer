@@ -1744,6 +1744,73 @@ def test_netacad_individual_detail_uses_extruct_and_requires_free_evidence(
     assert opened_urls == [url]
 
 
+def test_netacad_fetch_structured_metadata_uses_graphql_post(monkeypatch) -> None:
+    calls: list[dict[str, Any]] = []
+
+    def fake_post(url, *, json, timeout, follow_redirects, headers):
+        calls.append(json)
+        operation = json["operationName"]
+        if operation == "getServiceBySlugCS":
+            return httpx.Response(200, json={"data": {"getServiceBySlugCS": {
+                "id": "service-1",
+                "marketingContents": [{
+                    "language": "es-XL",
+                    "displayName": "Hacker ético",
+                }],
+                "attributes": [{
+                    "groupName": "default_grp",
+                    "attributes": {
+                        "courseDuration": "70",
+                        "labs": "34",
+                        "courseLevel": "Intermediate",
+                        "hasCertificate": "true",
+                    },
+                }],
+                "technicalServiceDetails": {
+                    "id": "course-1",
+                    "attributes": '[{"groupName":"module_numbers","attributes":{"module-uuid":"2"}}]',
+                },
+                "bundledTagTerms": [{
+                    "name": "Pentesting",
+                    "displayName": "Pentesting",
+                    "tagTypeName": "SKILL",
+                }],
+                "supportedLanguages": [{"name": "es-XL"}],
+            }}})
+        if operation == "getCourseOutline":
+            outline = {
+                "root": "course@course-1",
+                "components": {
+                    "course@course-1": {
+                        "displayName": "Curso",
+                        "descendants": ["module@module-uuid"],
+                    },
+                    "module@module-uuid": {
+                        "id": "module-uuid",
+                        "displayName": "{{_globals._moduleNumber}} Fundamentos",
+                        "deleted": False,
+                        "descendants": [],
+                    },
+                },
+            }
+            return httpx.Response(200, json={"data": {"getCourseOutline": outline}})
+        return httpx.Response(200, json={"data": {"getCourseRecognitions": {"content": []}}})
+
+    monkeypatch.setattr("providers.netacad.httpx.post", fake_post)
+    metadata = NetacadProvider._fetch_structured_metadata(
+        "ethical-hacker",
+        language="es-XL",
+    )
+    assert metadata["getServiceBySlugCS"]["data"]["getServiceBySlugCS"]["technicalServiceDetails"]["id"] == "course-1"
+    assert {call["operationName"] for call in calls} == {
+        "getServiceBySlugCS",
+        "getCourseOutline",
+        "getCourseRecognitions",
+    }
+    title, _description = NetacadProvider._localized_text(metadata, "es")
+    assert title == "Hacker ético"
+
+
 def test_netacad_real_graphql_supported_languages_marketing_and_tags() -> None:
     metadata = {
         "getServiceBySlugCS": {
