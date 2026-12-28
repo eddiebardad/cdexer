@@ -241,3 +241,9 @@ La metadata del paquete declara licencia MIT en [pyproject.toml](pyproject.toml)
 ## Contexto complementario: ecosistema Cursodex y TFM
 
 `cdexer` sigue siendo un CLI autónomo: el ecosistema de producción no es un requisito de instalación ni ejecución. Para el contexto académico y la arquitectura externa vigente a diciembre de 2026, consulta la [arquitectura del ecosistema](PLAN.md#1-contexto-global-y-filosofía-arquitectónica-del-sistema); la [arquitectura interna](ARCHITECTURE.md) mantiene los contratos y límites propios del extractor.
+
+## Estado de cierre documental (28-12-2026)
+
+- **Versión base y conectores:** `v1.2.11` + extracción GraphQL completa de sílabo jerárquico, duración verificada, laboratorios y ediciones multilingües en Cisco Networking Academy (`providers/netacad.py`), conectores API para `freeCodeCamp Español` y `Open edX` (UPVx / IDBx), y driver declarativo `sitemap_json_detail`.
+- **Calidad y normalización:** alineación multilingüe ES/EN/PT/FR con ISO 25964, validación de idioma BCP 47 / ISO 639-1/3 frente al texto del curso y salida normalizada `schema:Course` (JSON-LD / JSONL).
+- **Licencia e historial:** distribuido bajo licencia MIT (`LICENSE`). Consulta [`CHANGELOG.md`](CHANGELOG.md) para el registro cronológico de commits e hitos.
