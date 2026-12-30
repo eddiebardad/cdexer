@@ -1125,6 +1125,11 @@ categories:
       - "ambiental y social"
       - "environmental and social"
       - "indigenous peoples"
+      - "environmental safeguards"
+      - "salvaguardias ambientales"
+      - "environmental performance"
+      - "social performance"
+      - "community health and safety"
     lead_in_terms:
       es:
         - "gestión ambiental"
@@ -1292,6 +1297,10 @@ categories:
       - "clilstore"
       - "bilingual education"
       - "programas educativos bilingues"
+      - "collaborative learning"
+      - "aprendizaje colaborativo"
+      - "virtual exchange"
+      - "telecollaboration"
     lead_in_terms:
       es:
         - "diseño curricular"

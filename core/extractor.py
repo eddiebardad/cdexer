@@ -168,6 +168,9 @@ _LEVEL_BADGE_CLASS_RE = re.compile(
     r"(?:badge|pill|chip|tag|level|difficulty|rounded|inline-flex)",
     re.IGNORECASE,
 )
+_ACRONYM_TITLE_FALLBACK_RE = re.compile(
+    r"^[A-Z0-9][A-Za-z0-9._-]{1,18}(?:\s+(?:[IVX]+|\d+|[A-Za-z0-9._-]{1,6}))?$"
+)
 _STANDALONE_P_LABEL_RE = re.compile(
     r"^(?:estimated\s+effort|effort|duration|estimated\s+duration|estimated\s+time|"
     r"course\s+duration|workload|time\s+required|duraci[oó]n(?:\s+estimada)?|"
@@ -834,54 +837,6 @@ def _labeled_values(soup: BeautifulSoup) -> list[tuple[str, str]]:
                 sib_text.strip().rstrip(":：").strip()
             ):
                 pairs.append((clean_p, sib_text))
-    if not any(_LEVEL_LABEL.search(lbl) for lbl, _ in pairs):
-        badge_scope = (
-            soup.find(["main", "article"])
-            or soup.find(id=_REGION_MAIN_RE)
-            or soup.body
-            or soup
-        )
-        found_badges: dict[str, str] = {}
-        if isinstance(badge_scope, Tag):
-            excluded_ancestors = [
-                "p",
-                "li",
-                "h1",
-                "h2",
-                "h3",
-                "h4",
-                "h5",
-                "h6",
-                "nav",
-                "header",
-                "footer",
-                "form",
-                "aside",
-                "table",
-                "ul",
-                "ol",
-                "select",
-                "button",
-            ]
-            for sp in badge_scope.find_all("span"):
-                if not isinstance(sp, Tag) or sp.find_parent(excluded_ancestors):
-                    continue
-                raw_cls: Any = sp.attrs.get("class", [])
-                cls_items = (
-                    raw_cls if isinstance(raw_cls, list) else [raw_cls]
-                )
-                sp_cls = " ".join(str(c) for c in cls_items)
-                if not _LEVEL_BADGE_CLASS_RE.search(sp_cls):
-                    continue
-                sp_txt = _bounded_tag_text(sp, 32)
-                if sp_txt is None:
-                    continue
-                cleaned_lvl = sp_txt.strip()
-                folded_lvl = cleaned_lvl.casefold()
-                if folded_lvl in _STANDALONE_LEVEL_BADGE_VALUES:
-                    found_badges.setdefault(folded_lvl, cleaned_lvl)
-        if len(found_badges) == 1:
-            pairs.append(("level", next(iter(found_badges.values()))))
     for label in soup.find_all(True):
         short_lang = _bounded_tag_text(label, 64)
         if short_lang is not None:
@@ -1202,6 +1157,10 @@ def enrich_course_candidate_from_html(
                 if level:
                     enriched["educational_level"] = level
                     break
+    if not enriched.get("educational_level"):
+        badge_lvl = _standalone_level_badge_fallback(soup)
+        if badge_lvl is not None:
+            enriched["educational_level"] = badge_lvl
     contextual_keywords = [
         part
         for label, value in pairs
@@ -1277,6 +1236,20 @@ def enrich_course_candidate_from_html(
         enriched.pop("keywords", None)
     if category:
         enriched["category"] = category
+    cur_cat = enriched.get("category")
+    raw_name = str(enriched.get("name") or "").strip()
+    raw_desc = str(enriched.get("description") or "").strip()
+    if (
+        (not cur_cat or cur_cat == "Pendiente_Categoria")
+        and raw_desc
+        and _ACRONYM_TITLE_FALLBACK_RE.fullmatch(raw_name)
+    ):
+        rescued = resolve_category(
+            title=raw_name,
+            keywords=[raw_desc[:1200]],
+        )
+        if rescued != "Pendiente_Categoria":
+            enriched["category"] = rescued
     return enriched
 
 
@@ -1429,6 +1402,78 @@ def _access_type(data: dict[str, Any]) -> AccessType | None:
         and _has_only_paid_certificate_offers(data)
     ):
         return AccessType.free_audit_paid_certificate
+    return None
+
+
+def _collect_badge_levels(scope: Tag) -> list[str]:
+    excluded = [
+        "p",
+        "li",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "nav",
+        "footer",
+        "form",
+        "aside",
+        "table",
+        "ul",
+        "ol",
+        "select",
+        "button",
+    ]
+    resolved_levels: list[str] = []
+    for sp in scope.find_all("span"):
+        if not isinstance(sp, Tag) or sp.find_parent(excluded):
+            continue
+        raw_cls: Any = sp.attrs.get("class", [])
+        cls_items = raw_cls if isinstance(raw_cls, list) else [raw_cls]
+        sp_cls = " ".join(str(c) for c in cls_items)
+        has_badge_cls = bool(_LEVEL_BADGE_CLASS_RE.search(sp_cls))
+        has_path_sib = bool(
+            sp.parent
+            and any(
+                isinstance(ch, Tag)
+                and ch is not sp
+                and "learning path" in ch.get_text(" ", strip=True).casefold()
+                for ch in sp.parent.children
+            )
+        )
+        if not has_badge_cls and not has_path_sib:
+            continue
+        sp_txt = _bounded_tag_text(sp, 32)
+        if sp_txt is None:
+            continue
+        cleaned = sp_txt.strip()
+        if cleaned.casefold() not in _STANDALONE_LEVEL_BADGE_VALUES:
+            continue
+        lvl = resolve_educational_level(cleaned)
+        if lvl and lvl not in resolved_levels:
+            resolved_levels.append(lvl)
+    return resolved_levels
+
+
+def _standalone_level_badge_fallback(soup: BeautifulSoup) -> str | None:
+    h1 = soup.find("h1")
+    if isinstance(h1, Tag):
+        hero: Tag | None = h1.parent if isinstance(h1.parent, Tag) else None
+        for _ in range(4):
+            if hero is None or hero.name in {"body", "html"}:
+                break
+            hero_lvls = _collect_badge_levels(hero)
+            if len(hero_lvls) == 1:
+                return hero_lvls[0]
+            if len(hero_lvls) > 1:
+                break
+            hero = hero.parent if isinstance(hero.parent, Tag) else None
+    root_scope = soup.body if isinstance(soup.body, Tag) else soup
+    if isinstance(root_scope, Tag):
+        all_lvls = _collect_badge_levels(root_scope)
+        if len(all_lvls) == 1:
+            return all_lvls[0]
     return None
 
 

@@ -693,3 +693,45 @@ def test_phase5_cognitiveclass_standalone_level_badge_fallback() -> None:
         "https://courses.example/dl",
     )
     assert enriched.get("educational_level") is not None
+
+
+def test_phase51_hero_header_level_badge_and_acronym_category_rescue() -> None:
+    from core.extractor import enrich_course_candidate_from_html
+
+    hero_header_html = """<html lang="en"><body>
+    <header class="course-hero">
+      <h1>Introduction to Deep Learning</h1>
+      <div class="flex flex-row justify-between items-center">
+        <span class="inline-flex py-0.5 px-2 rounded">Beginner</span>
+        <a href="/paths/dl">Learning Path</a>
+      </div>
+    </header>
+    <main>
+      <p>Learn neural networks, backpropagation, and deep architectures in Python.</p>
+      <div class="related-card"><span class="rounded">Intermediate</span></div>
+    </main></body></html>"""
+    res = enrich_course_candidate_from_html(
+        {
+            "name": "Introduction to Deep Learning",
+            "url": "https://courses.example/dl",
+        },
+        hero_header_html,
+        "https://courses.example/dl",
+    )
+    assert res.get("educational_level") == "Principiante"
+
+    esps_html = """<html lang="en"><body><main>
+    <h1>ESPS 4</h1>
+    <p>At the Inter-American Development Bank, this course covers the Environmental
+    and Social Policy Framework, environmental safeguards, and community health and
+    safety standards across Latin America and the Caribbean.</p>
+    </main></body></html>"""
+    esps_res = enrich_course_candidate_from_html(
+        {"name": "ESPS 4", "url": "https://courses.example/esps4"},
+        esps_html,
+        "https://courses.example/esps4",
+    )
+    assert (
+        esps_res.get("category")
+        == "Sostenibilidad, Medio Ambiente y Agroalimentación"
+    )

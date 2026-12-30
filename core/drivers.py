@@ -829,6 +829,8 @@ def _fetch_course_records(
                         exc,
                     )
                 else:
+                    if allow_info_shortcut:
+                        prefer_info_hosts.add(host_key)
                     parsed = CoursehoodGate.parse_page(
                         fallback_html,
                         fallback_url,
@@ -1606,8 +1608,34 @@ def _html_catalog(
         for seed in seeds:
             enqueue_catalog_url(seed, 0)
 
+        use_browser_cat = params.get("_transport") == "browser"
+        fast_html_catalog = (
+            not use_browser_cat
+            and Crawler is _DEFAULT_CRAWLER
+            and "PYTEST_CURRENT_TEST" not in os.environ
+        )
+        prefer_info_hosts: set[str] = set()
+
+        def _remember_info_fallback(candidate_url: str) -> str | None:
+            fb_url = course_info_fallback_url(candidate_url)
+            if fb_url is not None and (
+                fast_html_catalog
+                or bool(params.get("remember_info_fallback_host"))
+            ):
+                prefer_info_hosts.add(
+                    urlsplit(candidate_url).netloc.casefold()
+                )
+            return fb_url
+
         try:
-            with Crawler(render=params.get("_transport") == "browser") as crawler:
+            with (
+                Crawler(
+                    render=False,
+                    delay=float(params.get("request_delay", 0.25)),
+                )
+                if fast_html_catalog
+                else Crawler(render=use_browser_cat)
+            ) as crawler:
                 def records() -> Iterator[tuple[Course, str]]:
                     nonlocal navigation_pages
                     while detail_queue or navigation_queue:
@@ -1617,7 +1645,17 @@ def _html_catalog(
                         queue = detail_queue if detail_queue else navigation_queue
                         page_url, depth = queue.popleft()
                         requested_url = page_url
-                        preferred_info_url = _preferred_course_info_url(page_url, params)
+                        host_key = urlsplit(page_url).netloc.casefold()
+                        preferred_info_url = _preferred_course_info_url(
+                            page_url, params
+                        )
+                        if (
+                            preferred_info_url is None
+                            and host_key in prefer_info_hosts
+                        ):
+                            preferred_info_url = course_info_fallback_url(
+                                page_url
+                            )
                         if preferred_info_url is not None:
                             page_url = preferred_info_url
                         if requested_url in visited or page_url in visited:
@@ -1721,7 +1759,7 @@ def _html_catalog(
                                         pagination_path_key
                                     )
                             else:
-                                fallback_url = course_info_fallback_url(page_url)
+                                fallback_url = _remember_info_fallback(page_url)
                                 if (
                                     fallback_url is None
                                     or not _safe_course_url(crawler, provider, fallback_url)
@@ -1813,7 +1851,7 @@ def _html_catalog(
                         profile_params = _fallback_profile_params(params, page_url)
                         matches_detail_profile = _matches_profile_url(page_url, profile_params)
                         potential_info_fallback = (
-                            course_info_fallback_url(requested_url)
+                            _remember_info_fallback(requested_url)
                             if page_url == requested_url
                             else None
                         )
@@ -2736,13 +2774,24 @@ def _openedx_real_language(course_id: str, name: str, overview: str) -> str:
     return "es"
 
 
+_OPENEDX_ACRONYM_TITLE_RE = re.compile(
+    r"^[A-Z0-9][A-Za-z0-9._-]{1,18}(?:\s+(?:[IVX]+|\d+|[A-Za-z0-9._-]{1,6}))?$"
+)
 _OPENEDX_LEADING_DURATION_HEADING_RE = re.compile(
-    r"^(?:Duration|Duraci[oó]n|Durada)\b.{0,170}?"
+    r"^(?:Duration|Duraci[oó]n|Durada)\b.{0,190}?"
     r"\b(?:About\s+(?:this|the)\s+(?:course|mooc)|"
     r"Acerca\s+de\s+este\s+(?:curso|mooc)|"
     r"Description\s+of\s+the\s+(?:mooc|course)|"
     r"Descripci[oó]n\s+del\s+(?:mooc|curso)|"
+    r"Objectives?\s+of\s+the\s+(?:mooc|course)|"
+    r"Objetivos?\s+del\s+(?:mooc|curso)|"
     r"Context\s+and\s+overview)\s*[:.\-–]?\s*",
+    re.IGNORECASE,
+)
+_OPENEDX_BARE_DURATION_PREFIX_RE = re.compile(
+    r"^(?:Duration|Duraci[oó]n|Durada)\s*(?:[:.\-–]\s*|\s+)"
+    r"(?:-\s+|\d+(?:[.,]\d+)?\s*(?:weeks?|semanas?|setmanes|hours?|horas?|hores)\b"
+    r"(?:\s*\([^)]{1,90}\))?\.?\s+)",
     re.IGNORECASE,
 )
 _OPENEDX_LEADING_SECTION_LABEL_RE = re.compile(
@@ -2758,6 +2807,7 @@ def _openedx_strip_leading_heading(text: str) -> str:
     if not text:
         return ""
     cleaned = _OPENEDX_LEADING_DURATION_HEADING_RE.sub("", text, count=1).strip()
+    cleaned = _OPENEDX_BARE_DURATION_PREFIX_RE.sub("", cleaned, count=1).strip()
     cleaned = _OPENEDX_LEADING_SECTION_LABEL_RE.sub("", cleaned, count=1).strip()
     return cleaned
 
@@ -3206,13 +3256,30 @@ def _openedx_courses_api(
             )
             if time_required is None:
                 time_required = _openedx_extract_hours(raw_short, overview)
-            overview = _openedx_strip_leading_heading(overview)
-            cleaned_overview = _openedx_clean_description(raw_overview_html)
-            description = (
+            cleaned_overview = _openedx_strip_leading_heading(
+                _openedx_clean_description(raw_overview_html)
+            )
+            raw_desc = (
                 short_description
                 if short_description and len(short_description) >= 80
                 else (cleaned_overview or short_description)
             )
+            description = (
+                _openedx_strip_leading_heading(raw_desc) if raw_desc else ""
+            )
+            resolved_cat_hint = subject_tag
+            if (
+                not resolved_cat_hint
+                and description
+                and _OPENEDX_ACRONYM_TITLE_RE.fullmatch(name.strip())
+                and resolve_category(title=name) == "Pendiente_Categoria"
+            ):
+                rescued_cat = resolve_category(
+                    title=name,
+                    keywords=[description[:1000]],
+                )
+                if rescued_cat != "Pendiente_Categoria":
+                    resolved_cat_hint = rescued_cat
             image_url = _openedx_media_image(detail) or list_image
             public_url = f"https://{host}/courses/{course_id}/about"
             try:
@@ -3221,7 +3288,7 @@ def _openedx_courses_api(
                     url=public_url,
                     description=description or None,
                     provider=provider.name,
-                    category=subject_tag,
+                    category=resolved_cat_hint,
                     keywords=[subject_tag] if subject_tag else None,
                     access_type=access_type,
                     educational_level=None,

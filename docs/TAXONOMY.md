@@ -700,7 +700,7 @@ Sostenibilidad y desarrollo sostenible; cambio climático, ecología, biodiversi
 | `sustentabilidad` | `energia` | `mario molina premio nobel` | `cultivo de vegetales` |
 | `vegetales organicos` | `cultivos vegetales` | `productor de grillos` | `productor de traspatio` |
 | `autoconsumo` | `mejora tu suelo` | `cosecha de agua` | `cultivo de agua` |
-| `cultura ambiental` | `embalajes sostenibles` | `florista` | `ecos de la naturaleza`, `impacto ambiental`, `evaluacion ambiental`, `geothermal`, `geotermica`, `energia geotermica`, `decarbonisation`, `descarbonizacion`, `energy communities`, `comunidades energeticas`, `riesgo de desastres`, `ambiental y social`, `environmental and social`, `indigenous peoples` |
+| `cultura ambiental` | `embalajes sostenibles` | `florista` | `ecos de la naturaleza`, `impacto ambiental`, `evaluacion ambiental`, `geothermal`, `geotermica`, `energia geotermica`, `decarbonisation`, `descarbonizacion`, `energy communities`, `comunidades energeticas`, `riesgo de desastres`, `ambiental y social`, `environmental and social`, `indigenous peoples`, `environmental safeguards`, `salvaguardias ambientales`, `environmental performance`, `social performance`, `community health and safety` |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -794,7 +794,7 @@ Educación, pedagogía, didáctica, docencia, formación docente, diseño curric
 | `ciencia y los ninos` | `k-12 educator` | `higher ed educator` | `school leader` |
 | `teach access` | `lengua de senas` | `docentes vintage` | `maestro innovador` |
 | `que es aprender` | `learning how to learn` | `study skills` | `atrevete a saber` |
-| `centro escolar` | `cuidador de ninos` | `jugar para crecer`, `clil`, `clilstore`, `bilingual education`, `programas educativos bilingues` |  |
+| `centro escolar` | `cuidador de ninos` | `jugar para crecer`, `clil`, `clilstore`, `bilingual education`, `programas educativos bilingues`, `collaborative learning`, `aprendizaje colaborativo`, `virtual exchange`, `telecollaboration` |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
