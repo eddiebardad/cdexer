@@ -171,6 +171,41 @@ _LEVEL_BADGE_CLASS_RE = re.compile(
 _ACRONYM_TITLE_FALLBACK_RE = re.compile(
     r"^[A-Z0-9][A-Za-z0-9._-]{1,18}(?:\s+(?:[IVX]+|\d+|[A-Za-z0-9._-]{1,6}))?$"
 )
+_CONSORTIUM_BOILERPLATE_SENTENCE_RE = re.compile(
+    r"(?:^|(?<=[.?!])\s+)"
+    r"[^.?!]{0,90}\b(?:"
+    r"(?:based\s+on|funded\s+by|co-funded\s+by|supported\s+by|"
+    r"developed\s+(?:within|under|as\s+part\s+of)|financiado\s+por|"
+    r"en\s+el\s+marco\s+del?)\b[^.?!]{0,160}"
+    r"\b(?:strategic\s+partnership|erasmus\+?|horizon\s+2020|"
+    r"project|proyecto|consortium|consorcio)\b"
+    r"|coordinated\s+by\b[^.?!]{0,320}\b(?:university|universitat|"
+    r"universidad|instituto|institute)\b"
+    r")[^.?!]*[.?!]?",
+    re.IGNORECASE,
+)
+_ORPHAN_TRAILING_LEARN_PROMPT_RE = re.compile(
+    r"(?:^|\s+)(?:What\s+will\s+you\s+learn\??|"
+    r"¿?Qu[eé]\s+aprender[aá]s\??)\s*$",
+    re.IGNORECASE,
+)
+_CONFLICTING_TITLE_LEVEL_CUES: dict[str, re.Pattern[str]] = {
+    "Principiante": re.compile(
+        r"\b(?:intermediate|advanced|expert|"
+        r"intermedi[oa]|avanzad[oa]|experto)\b",
+        re.IGNORECASE,
+    ),
+    "Intermedio": re.compile(
+        r"\b(?:beginner|introductory|advanced|"
+        r"principiante|avanzad[oa])\b",
+        re.IGNORECASE,
+    ),
+    "Avanzado": re.compile(
+        r"\b(?:beginner|introductory|fundamentals?|"
+        r"principiante|b[aá]sic[oa])\b",
+        re.IGNORECASE,
+    ),
+}
 _STANDALONE_P_LABEL_RE = re.compile(
     r"^(?:estimated\s+effort|effort|duration|estimated\s+duration|estimated\s+time|"
     r"course\s+duration|workload|time\s+required|duraci[oó]n(?:\s+estimada)?|"
@@ -1158,7 +1193,9 @@ def enrich_course_candidate_from_html(
                     enriched["educational_level"] = level
                     break
     if not enriched.get("educational_level"):
-        badge_lvl = _standalone_level_badge_fallback(soup)
+        badge_lvl = _standalone_level_badge_fallback(
+            soup, title=enriched.get("name")
+        )
         if badge_lvl is not None:
             enriched["educational_level"] = badge_lvl
     contextual_keywords = [
@@ -1244,12 +1281,16 @@ def enrich_course_candidate_from_html(
         and raw_desc
         and _ACRONYM_TITLE_FALLBACK_RE.fullmatch(raw_name)
     ):
-        rescued = resolve_category(
-            title=raw_name,
-            keywords=[raw_desc[:1200]],
+        topical_desc = strip_consortium_attribution_for_category(
+            raw_desc[:1200]
         )
-        if rescued != "Pendiente_Categoria":
-            enriched["category"] = rescued
+        if len(topical_desc) >= 25:
+            rescued = resolve_category(
+                title=raw_name,
+                keywords=[topical_desc],
+            )
+            if rescued != "Pendiente_Categoria":
+                enriched["category"] = rescued
     return enriched
 
 
@@ -1405,10 +1446,19 @@ def _access_type(data: dict[str, Any]) -> AccessType | None:
     return None
 
 
-def _collect_badge_levels(scope: Tag) -> list[str]:
-    excluded = [
+def strip_consortium_attribution_for_category(text: str) -> str:
+    if not text:
+        return ""
+    cleaned = _CONSORTIUM_BOILERPLATE_SENTENCE_RE.sub(" ", text)
+    cleaned = _ORPHAN_TRAILING_LEARN_PROMPT_RE.sub("", cleaned)
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def _collect_badge_levels(
+    scope: Tag, *, allow_learning_path_list: bool = False
+) -> list[str]:
+    base_excluded = [
         "p",
-        "li",
         "h1",
         "h2",
         "h3",
@@ -1420,14 +1470,16 @@ def _collect_badge_levels(scope: Tag) -> list[str]:
         "form",
         "aside",
         "table",
-        "ul",
-        "ol",
         "select",
         "button",
     ]
+    list_containers = ["li", "ul", "ol"]
     resolved_levels: list[str] = []
     for sp in scope.find_all("span"):
-        if not isinstance(sp, Tag) or sp.find_parent(excluded):
+        if not isinstance(sp, Tag) or sp.find_parent(base_excluded):
+            continue
+        in_list = sp.find_parent(list_containers) is not None
+        if in_list and not allow_learning_path_list:
             continue
         raw_cls: Any = sp.attrs.get("class", [])
         cls_items = raw_cls if isinstance(raw_cls, list) else [raw_cls]
@@ -1442,7 +1494,13 @@ def _collect_badge_levels(scope: Tag) -> list[str]:
                 for ch in sp.parent.children
             )
         )
-        if not has_badge_cls and not has_path_sib:
+        if in_list:
+            if (
+                not (has_badge_cls and has_path_sib)
+                or sp.find_parent("header") is not None
+            ):
+                continue
+        elif not has_badge_cls and not has_path_sib:
             continue
         sp_txt = _bounded_tag_text(sp, 32)
         if sp_txt is None:
@@ -1456,7 +1514,9 @@ def _collect_badge_levels(scope: Tag) -> list[str]:
     return resolved_levels
 
 
-def _standalone_level_badge_fallback(soup: BeautifulSoup) -> str | None:
+def _standalone_level_badge_fallback(
+    soup: BeautifulSoup, title: Any = None
+) -> str | None:
     h1 = soup.find("h1")
     if isinstance(h1, Tag):
         hero: Tag | None = h1.parent if isinstance(h1.parent, Tag) else None
@@ -1474,6 +1534,22 @@ def _standalone_level_badge_fallback(soup: BeautifulSoup) -> str | None:
         all_lvls = _collect_badge_levels(root_scope)
         if len(all_lvls) == 1:
             return all_lvls[0]
+        if len(all_lvls) > 1:
+            return None
+    main_scope = soup.find(["main", "article"]) or soup.find(
+        id=_REGION_MAIN_RE
+    )
+    if isinstance(main_scope, Tag):
+        path_lvls = _collect_badge_levels(
+            main_scope, allow_learning_path_list=True
+        )
+        if len(path_lvls) == 1:
+            cand_lvl = path_lvls[0]
+            h1_txt = h1.get_text(" ", strip=True) if isinstance(h1, Tag) else ""
+            title_blob = f"{title or ''} {h1_txt}".strip()
+            conflict_re = _CONFLICTING_TITLE_LEVEL_CUES.get(cand_lvl)
+            if conflict_re is None or not conflict_re.search(title_blob):
+                return cand_lvl
     return None
 
 

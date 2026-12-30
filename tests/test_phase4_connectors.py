@@ -735,3 +735,70 @@ def test_phase51_hero_header_level_badge_and_acronym_category_rescue() -> None:
         esps_res.get("category")
         == "Sostenibilidad, Medio Ambiente y Agroalimentación"
     )
+
+
+def test_phase52_consortium_acronym_guard_and_cc_badge() -> None:
+    from core.drivers import _openedx_extract_hours, _openedx_strip_leading_heading
+    from core.extractor import (
+        enrich_course_candidate_from_html,
+        strip_consortium_attribution_for_category,
+    )
+
+    niccolla_text = (
+        "This MOOC is based on the NICCoLLa Strategic Partnership Project, "
+        "coordinated by Avans University of Applied Sciences in Breda "
+        "(The Netherlands), Universitat Politècnica de València (Campus of Alcoi), "
+        "LAB University of Applied Sciences (Finland), and Instituto Pedro Nunes "
+        "(Coimbra, Portugal). What will you learn?"
+    )
+    assert strip_consortium_attribution_for_category(niccolla_text) == ""
+    nic_cleaned = _openedx_strip_leading_heading(
+        f"Duration 6 weeks Description of the MOOC {niccolla_text}"
+    )
+    assert not nic_cleaned.endswith("What will you learn?")
+
+    energy_raw = (
+        "Duration Number of weeks: 5 Hours per week: 2 Learning objectives "
+        "On the completion of the micro-credential, participants should be able "
+        "to understand the concept and implications of local energy communities."
+    )
+    assert _openedx_extract_hours(None, energy_raw) == "PT10H"
+    assert _openedx_strip_leading_heading(energy_raw).startswith(
+        "On the completion of the micro-credential"
+    )
+
+    cc_real_dom = """<html lang="en"><body>
+    <main id="content" class="content-wrapper flex-grow">
+      <section><div><h1>Deep Learning Fundamentals</h1></div></section>
+      <section>
+        <div class="max-w-7xl mx-auto"><div class="flow-root">
+          <ul class="-mb-4"><li class="group"><div class="relative pb-8">
+            <a class="mb-6 md:grid-cols-8" href="/paths/deep-learning">
+              <div class="col-span-6">
+                <div class="flex flex-row justify-between items-center">
+                  <span class="inline-flex py-0.5 px-2 rounded">Beginner</span>
+                  <span>Learning Path</span>
+                </div>
+              </div>
+            </a>
+          </div></li></ul>
+        </div></div>
+      </section>
+    </main></body></html>"""
+    cc_url = "https://cognitiveclass.ai/courses/introduction-deep-learning"
+    cc_enr = enrich_course_candidate_from_html(
+        {"name": "Deep Learning Fundamentals", "url": cc_url},
+        cc_real_dom,
+        cc_url,
+    )
+    assert cc_enr.get("educational_level") == "Principiante"
+
+    conflicting_adv = enrich_course_candidate_from_html(
+        {
+            "name": "Advanced Deep Learning Architectures",
+            "url": "https://cognitiveclass.ai/courses/advanced-dl",
+        },
+        cc_real_dom,
+        "https://cognitiveclass.ai/courses/advanced-dl",
+    )
+    assert conflicting_adv.get("educational_level") is None

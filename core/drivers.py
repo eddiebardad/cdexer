@@ -39,6 +39,7 @@ from core.extractor import (
     get_parsed_html,
     is_usable_description_text,
     resolve_fallback_language,
+    strip_consortium_attribution_for_category,
 )
 from core.manifest import (
     ProviderDefinition,
@@ -2783,8 +2784,12 @@ _OPENEDX_LEADING_DURATION_HEADING_RE = re.compile(
     r"Acerca\s+de\s+este\s+(?:curso|mooc)|"
     r"Description\s+of\s+the\s+(?:mooc|course)|"
     r"Descripci[oó]n\s+del\s+(?:mooc|curso)|"
+    r"Course\s+(?:description|overview)|"
     r"Objectives?\s+of\s+the\s+(?:mooc|course)|"
     r"Objetivos?\s+del\s+(?:mooc|curso)|"
+    r"Learning\s+(?:objectives?|outcomes?)|"
+    r"Objetivos?\s+de\s+aprendizaje|"
+    r"Resultados?\s+de\s+aprendizaje|"
     r"Context\s+and\s+overview)\s*[:.\-–]?\s*",
     re.IGNORECASE,
 )
@@ -2798,7 +2803,14 @@ _OPENEDX_LEADING_SECTION_LABEL_RE = re.compile(
     r"^(?:About\s+(?:this|the)\s+(?:course|mooc)|"
     r"Acerca\s+de\s+este\s+(?:curso|mooc)|"
     r"Description\s+of\s+the\s+(?:mooc|course)|"
-    r"Descripci[oó]n\s+del\s+(?:mooc|curso))\s*[:.\-–]?\s*",
+    r"Descripci[oó]n\s+del\s+(?:mooc|curso)|"
+    r"Learning\s+(?:objectives?|outcomes?)|"
+    r"Objetivos?\s+de\s+aprendizaje)\s*[:.\-–]?\s*",
+    re.IGNORECASE,
+)
+_OPENEDX_TRAILING_ORPHAN_PROMPT_RE = re.compile(
+    r"\s+(?:What\s+will\s+you\s+learn\??|"
+    r"¿?Qu[eé]\s+aprender[aá]s\??)\s*$",
     re.IGNORECASE,
 )
 
@@ -2809,6 +2821,10 @@ def _openedx_strip_leading_heading(text: str) -> str:
     cleaned = _OPENEDX_LEADING_DURATION_HEADING_RE.sub("", text, count=1).strip()
     cleaned = _OPENEDX_BARE_DURATION_PREFIX_RE.sub("", cleaned, count=1).strip()
     cleaned = _OPENEDX_LEADING_SECTION_LABEL_RE.sub("", cleaned, count=1).strip()
+    if len(cleaned) >= 60:
+        trimmed = _OPENEDX_TRAILING_ORPHAN_PROMPT_RE.sub("", cleaned).strip()
+        if len(trimmed) >= 60:
+            cleaned = trimmed
     return cleaned
 
 
@@ -3274,12 +3290,16 @@ def _openedx_courses_api(
                 and _OPENEDX_ACRONYM_TITLE_RE.fullmatch(name.strip())
                 and resolve_category(title=name) == "Pendiente_Categoria"
             ):
-                rescued_cat = resolve_category(
-                    title=name,
-                    keywords=[description[:1000]],
+                topical_desc = strip_consortium_attribution_for_category(
+                    description[:1000]
                 )
-                if rescued_cat != "Pendiente_Categoria":
-                    resolved_cat_hint = rescued_cat
+                if len(topical_desc) >= 25:
+                    rescued_cat = resolve_category(
+                        title=name,
+                        keywords=[topical_desc],
+                    )
+                    if rescued_cat != "Pendiente_Categoria":
+                        resolved_cat_hint = rescued_cat
             image_url = _openedx_media_image(detail) or list_image
             public_url = f"https://{host}/courses/{course_id}/about"
             try:
