@@ -5,6 +5,7 @@ from __future__ import annotations
 import gzip
 import io
 import json
+import os
 import re
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator
@@ -1110,9 +1111,21 @@ def _sitemap_json_detail(
                     category_hint = _detail_text(mapped.get("category_hint"))
                     category = resolve_category(
                         category_hint=category_hint,
-                        keywords=[*keywords, *learning_goals],
+                        keywords=[
+                            *keywords,
+                            *learning_goals,
+                            *([description] if description else []),
+                        ],
                         title=name,
                     )
+                    if (
+                        not category or category == "Pendiente_Categoria"
+                    ) and category_hint:
+                        coarse_cat = _COARSE_CATEGORY_BUCKETS.get(
+                            category_hint.strip().casefold()
+                        )
+                        if coarse_cat is not None:
+                            category = coarse_cat
                     explicit_free = True
                     for free_key in ("isAccessibleForFree", "isFree", "free"):
                         raw_flag = record.get(free_key)
@@ -1164,7 +1177,15 @@ def _sitemap_json_detail(
                         or detected_json_access is None
                         else detected_json_access
                     )
-                    mapped_languages = _detail_text_list(mapped.get("in_languages"))
+                    primary_lang = _detail_text(mapped.get("in_language"))
+                    mapped_languages = _detail_text_list(
+                        mapped.get("in_languages")
+                    ) or _detail_text_list(record.get("languages"))
+                    if primary_lang and mapped_languages:
+                        mapped_languages = [
+                            primary_lang,
+                            *(x for x in mapped_languages if x != primary_lang),
+                        ]
                     course_values: dict[str, Any] = {
                         "name": name,
                         "description": description,
@@ -1174,7 +1195,7 @@ def _sitemap_json_detail(
                             mapped.get("educational_level")
                         ),
                         "time_required": _detail_duration(mapped.get("duration")),
-                        "in_language": _detail_text(mapped.get("in_language")),
+                        "in_language": primary_lang,
                         "in_languages": mapped_languages or None,
                         "image": _detail_text(mapped.get("image")),
                         "access_type": resolved_json_access,
@@ -2167,14 +2188,32 @@ def _parse_iso_datetime(value: object) -> datetime | None:
             return None
 
 
+_COARSE_CATEGORY_BUCKETS: dict[str, str] = {
+    "tech": "Tecnologías de la Información y la Comunicación (General)",
+    "technology": "Tecnologías de la Información y la Comunicación (General)",
+    "tools": "Competencias Digitales y Ofimática",
+    "business": "Administración de Empresas y Derecho",
+    "skills": "Desarrollo Personal y Habilidades Transversales",
+    "soft_skills": "Desarrollo Personal y Habilidades Transversales",
+    "wellbeing": "Salud y Bienestar",
+    "health": "Salud y Bienestar",
+    "languages": "Idiomas",
+    "language": "Idiomas",
+    "sustainability": "Sostenibilidad, Medio Ambiente y Agroalimentación",
+    "science": "Ciencias Naturales, Matemáticas y Estadística",
+}
 _OPENEDX_INSTITUTIONAL_BLOCK_RE = re.compile(
     r"\bNOTA\s+IMPORTANTE(?:\s+DEL\s+MOOC)?\b"
+    r"|\bIMPORTANT\s+INFORMATION\b"
     r"|Universitat\s+Polit[eéè]cnica\s+de\s+Val[eè]ncia\s+se\s+ha\s+incorporado"
+    r"|Universitat\s+Polit[eéè]cnica\s+de\s+Val[eè]ncia\s+has\s+become\s+a\s+member"
     r"|edici[oó]n\s+de\s+cursos\s+de\s+upvx\s+ser[aá]\s+en\s+edx\.org"
+    r"|edition\s+of\s+upvx\s+courses\s+will\s+be\s+(?:on|in)\s+edx\.org"
     r"|Para\s+acceder\s+al\s+curso\s+pulsa\s+el\s+bot[oó]n\s+situado\s+arriba"
     r"|Si\s+ya\s+te\s+hab[ií]as\s+registrado\s+en\s+la\s+plataforma\s+MOOC\s+upvx"
     r"|pulsa\s+en\s+\W*Ver\s+curso\W*\s+e\s+inscr[ií]bete\s+en\s+edx"
     r"|redirigido\s+directamente\s+al\s+curso\s+en\s+edx\.org"
+    r"|redirected\s+directly\s+to\s+the\s+course\s+(?:on|in)\s+edx\.org"
     r"|usando\s+este\s+enlace\s+no\s+ver[aá]s\s+este\s+mensaje",
     re.IGNORECASE,
 )
@@ -2219,15 +2258,79 @@ def _openedx_extract_short_meta(raw_short: object) -> tuple[str, str | None]:
     return cleaned, subject
 
 
+def _openedx_any_weeks(text: str) -> int | None:
+    weeks = _openedx_weeks(text)
+    if weeks:
+        return weeks
+    m_cat = re.search(r"\b(\d{1,2})\s*setmanes\b", text, re.IGNORECASE)
+    if m_cat:
+        val = int(m_cat.group(1))
+        if 1 <= val <= 52:
+            return val
+    m_num = re.search(
+        r"\bnumber\s+of\s+weeks\s*:?\s*(\d{1,2})\b", text, re.IGNORECASE
+    )
+    if m_num:
+        val = int(m_num.group(1))
+        if 1 <= val <= 52:
+            return val
+    return None
+
+
+def _openedx_normalize_effort(
+    effort: str, overview: str, raw_short: object
+) -> str | None:
+    cleaned = effort.strip()
+    if not cleaned:
+        return None
+    weekly = re.search(
+        r"\b(?:por\s+semana|a\s+la\s+semana|semanal(?:es)?|"
+        r"a\s+la\s+setmana|per\s+setmana|setmanals?|"
+        r"per\s+week|/week|weekly)\b",
+        cleaned.casefold(),
+    )
+    if weekly:
+        hours_match = re.search(r"(\d+(?:[.,]\d+)?)", cleaned)
+        weeks = _openedx_any_weeks(overview) or _openedx_any_weeks(
+            str(raw_short or "")
+        )
+        if hours_match and weeks:
+            hours = float(hours_match.group(1).replace(",", "."))
+            if 0 < hours <= 100:
+                return format_iso_duration_minutes(
+                    int(round(hours * weeks * 60))
+                )
+        return None
+    m_hm = re.fullmatch(
+        r"(\d{1,3}):([0-5]\d)(?:\s*(?:h|hs|hrs?|horas?|hours?|hores))?",
+        cleaned,
+        re.IGNORECASE,
+    )
+    if m_hm:
+        mins = int(m_hm.group(1)) * 60 + int(m_hm.group(2))
+        return format_iso_duration_minutes(mins) if mins > 0 else None
+    m_bare = re.fullmatch(r"(\d+(?:[.,]\d+)?)", cleaned)
+    if m_bare:
+        hours = float(m_bare.group(1).replace(",", "."))
+        if 0 < hours <= 2000:
+            return format_iso_duration_minutes(int(round(hours * 60)))
+        return None
+    norm_input = re.sub(
+        r"\b(?:hs|hores)\b", "horas", cleaned, flags=re.IGNORECASE
+    )
+    dur, valid = parse_and_normalize_duration(norm_input)
+    return dur if valid else None
+
+
 def _openedx_extract_hours(short_raw: object, overview_text: str) -> str | None:
     for blob in (str(short_raw or ""), overview_text):
         if not blob:
             continue
         match = re.search(
-            r"\b(\d+(?:[.,]\d+)?)\s*(?:horas?|hours?)\s+"
+            r"\b(\d+(?:[.,]\d+)?)\s*(?:horas?|hours?|hores)\s+"
             r"(?:equivalentes|estimadas|de\s+trabajo|totales|de\s+estudio|en\s+total)\b"
             r"|\b(?:duraci[oó]n(?:\s+estimada)?|carga\s+lectiva|workload|effort)"
-            r"\s*:?\s*(\d+(?:[.,]\d+)?)\s*(?:horas?|hours?)\b",
+            r"\s*:?\s*(\d+(?:[.,]\d+)?)\s*(?:horas?|hours?|hs|hores)\b",
             blob,
             re.IGNORECASE,
         )
@@ -2238,11 +2341,40 @@ def _openedx_extract_hours(short_raw: object, overview_text: str) -> str | None:
             except ValueError:
                 continue
             if 0 < hours <= 2000 and not re.search(
-                rf"{re.escape(raw_num)}\s*(?:horas?|hours?)\s*(?:por|a\s+la|/|per)\s*(?:semana|week)",
+                rf"{re.escape(raw_num)}\s*(?:horas?|hours?|hores)\s*"
+                r"(?:por|a\s+la|/|per)\s*(?:semana|setmana|week)",
                 blob.replace(",", "."),
                 re.IGNORECASE,
             ):
                 return format_iso_duration_minutes(int(round(hours * 60)))
+    if overview_text:
+        weeks = _openedx_any_weeks(overview_text) or _openedx_any_weeks(
+            str(short_raw or "")
+        )
+        m_hpw = re.search(
+            r"\b(?:hours?\s+per\s+week|horas?\s+(?:por|a\s+la)\s+semana|"
+            r"hores?\s+a\s+la\s+setmana)\s*[:：]\s*(\d+(?:[.,]\d+)?)\b",
+            overview_text,
+            re.IGNORECASE,
+        )
+        if m_hpw is None:
+            m_hpw = re.search(
+                r"\b(\d+(?:[.,]\d+)?)\s*(?:hours?\s+per\s+week|"
+                r"horas?\s+(?:por|a\s+la)\s+semana|horas?\s+semanales|"
+                r"hores?\s+a\s+la\s+setmana)\b(?!\s*[:：])",
+                overview_text,
+                re.IGNORECASE,
+            )
+        if weeks and m_hpw:
+            raw_hpw = m_hpw.group(1).replace(",", ".")
+            try:
+                hpw = float(raw_hpw)
+            except ValueError:
+                hpw = 0.0
+            if 0 < hpw <= 60:
+                return format_iso_duration_minutes(
+                    int(round(weeks * hpw * 60))
+                )
     return None
 
 
@@ -2267,8 +2399,11 @@ def _openedx_clean_description(value: object) -> str:
     text = clean_text_field(raw) or ""
     institutional_markers = (
         r"\bNOTA\s+IMPORTANTE(?:\s+DEL\s+MOOC)?\b",
+        r"\bIMPORTANT\s+INFORMATION\b",
         r"La\s+Universitat\s+Polit[eéè]cnica\s+de\s+Val[eè]ncia\s+se\s+ha\s+incorporado",
+        r"Universitat\s+Polit[eéè]cnica\s+de\s+Val[eè]ncia\s+has\s+become\s+a\s+member",
         r"consorcio\s+edx\.org",
+        r"edX\s+consortium",
     )
     institutional_start = None
     for marker in institutional_markers:
@@ -2290,7 +2425,8 @@ def _openedx_clean_description(value: object) -> str:
             ) or ""
         else:
             cleaned_suffix = re.sub(
-                r"^(?:NOTA\s+IMPORTANTE.*?(?:edx\.org[^.]*(?:\.|$)|arriba(?:\.|$)|upvx[^.]*(?:\.|$)))+\s*",
+                r"^(?:(?:NOTA\s+IMPORTANTE|IMPORTANT\s+INFORMATION).*?"
+                r"(?:edx\.org[^.]*(?:\.|$)|arriba(?:\.|$)|above(?:\.|$)|upvx[^.]*(?:\.|$)))+\s*",
                 "",
                 suffix,
                 flags=re.I | re.S,
@@ -2300,6 +2436,7 @@ def _openedx_clean_description(value: object) -> str:
             text = clean_text_field(f"{prefix} {cleaned_suffix}".strip()) or prefix
     preambles = (
         r"^AVISO:\s*Este curso es de autoaprendizaje.*?(?:\n|$)",
+        r"^Este\s+curso\s+est[aá]\s+en\s+modo\s+continuo\s*\(self-paced\)[^.\n]*\.\s*",
         r"^Este curso no dispone de acreditaciones\.?.*(?:\n|$)",
         r"^Sobre este Curso\s*:?\s*",
         r"^Descripci[oó]n(?:\s+del\s+curso)?\s*:?\s*",
@@ -2438,12 +2575,11 @@ def _openedx_real_language(course_id: str, name: str, overview: str) -> str:
     return "es"
 
 
-def _openedx_access_type(
+def _openedx_explicit_access_type(
     overview: str,
     *,
     course_id: str = "",
-    default: AccessType = AccessType.free_audit_paid_certificate,
-) -> AccessType:
+) -> AccessType | None:
     lowered = overview.casefold()
     no_certificate = (
         "no dispone de acreditaciones",
@@ -2451,8 +2587,12 @@ def _openedx_access_type(
         "no ofrece certificado",
         "no otorga certificado",
         "no se emite certificado",
+        "no emite certificado",
+        "no expide certificado",
+        "no incluye certificado",
         "does not provide certificate",
         "does not offer certificate",
+        "no certificate offered",
     )
     if any(marker in lowered for marker in no_certificate):
         return AccessType.free_no_certificate
@@ -2468,7 +2608,10 @@ def _openedx_access_type(
         return AccessType.free_with_certificate
     paid_certificate_listener = bool(
         ("verificable" in lowered and ("gratuita" in lowered or "gratis" in lowered))
-        or ("certificate" in lowered and ("free audit" in lowered or "audit for free" in lowered))
+        or (
+            "certificate" in lowered
+            and ("free audit" in lowered or "audit for free" in lowered)
+        )
         or re.search(r"\binscribirse\s+como\s+oyente\b|\bmodo\s+oyente\b", lowered)
         or re.search(
             r"\b(?:certificado|credencial|acreditaci[oó]n)\b[^.!?\n]{0,65}"
@@ -2482,8 +2625,57 @@ def _openedx_access_type(
     )
     if paid_certificate_listener:
         return AccessType.free_audit_paid_certificate
-    detected = detect_access_type(overview)
-    return detected if detected is not None else default
+    return detect_access_type(overview)
+
+
+def _openedx_access_type(
+    overview: str,
+    *,
+    course_id: str = "",
+    default: AccessType = AccessType.free_audit_paid_certificate,
+) -> AccessType:
+    explicit = _openedx_explicit_access_type(overview, course_id=course_id)
+    return explicit if explicit is not None else default
+
+
+def _openedx_classify_enrollment_modes(
+    payload: Any,
+) -> tuple[bool, AccessType | None]:
+    if not isinstance(payload, dict):
+        return True, None
+    raw_modes = payload.get("course_modes")
+    if not isinstance(raw_modes, list) or not raw_modes:
+        return True, None
+    parsed: list[tuple[str, float]] = []
+    for item in raw_modes:
+        if not isinstance(item, dict):
+            continue
+        slug = str(item.get("slug") or "").strip().casefold()
+        raw_p = item.get("min_price")
+        if raw_p is None:
+            price = 0.0
+        elif isinstance(raw_p, (int, float)) and not isinstance(raw_p, bool):
+            price = float(raw_p)
+        elif isinstance(raw_p, str):
+            try:
+                price = float(raw_p.strip().replace(",", "."))
+            except ValueError:
+                continue
+        else:
+            continue
+        parsed.append((slug, price))
+    if not parsed:
+        return True, None
+    has_free = any(price <= 0 for _, price in parsed)
+    has_paid = any(price > 0 for _, price in parsed)
+    if not has_free and has_paid:
+        return False, None
+    if has_free and has_paid:
+        return True, AccessType.free_audit_paid_certificate
+    free_cert_slugs = {"verified", "credit", "professional", "no-id-professional"}
+    if any(slug in free_cert_slugs and price <= 0 for slug, price in parsed):
+        return True, AccessType.free_with_certificate
+    return True, AccessType.free_no_certificate
 
 
 def _openedx_weeks(overview: str) -> int | None:
@@ -2546,10 +2738,14 @@ def _openedx_courses_api(
         if not course_id or not name:
             return None
         folded_name = name.casefold()
-        if "pruebas" in folded_name or "guía audiovisual usuario" in folded_name:
+        if (
+            "pruebas" in folded_name
+            or "guía audiovisual usuario" in folded_name
+            or folded_name.startswith(("prueba ", "dummy "))
+        ):
             return None
         org = str(record.get("org") or "").casefold()
-        if org in exclude_orgs:
+        if org in exclude_orgs or org.startswith(("prueba", "dummy")):
             return None
         explicit_lang = _openedx_explicit_id_language(course_id)
         if explicit_lang is not None and explicit_lang not in allowed_languages:
@@ -2666,33 +2862,47 @@ def _openedx_courses_api(
             language = _openedx_real_language(course_id, name, overview)
             if language not in allowed_languages:
                 return False
-            detected_access = _openedx_access_type(
+            explicit_access = _openedx_explicit_access_type(
                 overview,
                 course_id=course_id,
             )
-            access_type = (
-                provider.default_access_type
-                if provider.access_type_mode == "fixed"
-                else detected_access
-            )
-            effort = clean_text_field(detail.get("effort"))
-            time_required: str | None = None
-            if effort:
-                weekly = re.search(
-                    r"\b(?:por\s+semana|a\s+la\s+semana|semanal(?:es)?|per\s+week|/week|weekly)\b",
-                    effort.casefold(),
+            if provider.access_type_mode == "fixed":
+                access_type = provider.default_access_type
+            elif explicit_access is not None:
+                access_type = explicit_access
+            else:
+                enr_access: AccessType | None = None
+                should_probe_enr = bool(
+                    params.get(
+                        "verify_enrollment_modes",
+                        "PYTEST_CURRENT_TEST" not in os.environ,
+                    )
                 )
-                if weekly:
-                    hours_match = re.search(r"(\d+(?:[.,]\d+)?)", effort)
-                    weeks = _openedx_weeks(overview) or _openedx_weeks(str(raw_short or ""))
-                    if hours_match and weeks:
-                        hours = float(hours_match.group(1).replace(",", "."))
-                        minutes = int(round(hours * weeks * 60))
-                        time_required = format_iso_duration_minutes(minutes)
-                else:
-                    time_required, valid = parse_and_normalize_duration(effort)
-                    if not valid:
-                        time_required = None
+                if should_probe_enr:
+                    enr_url = (
+                        f"https://{api_host}/api/enrollment/v1/course/"
+                        f"{quote(course_id, safe=':+')}"
+                    )
+                    try:
+                        enr_payload = _fetch_page(crawler, enr_url)
+                        enr_free, enr_access = (
+                            _openedx_classify_enrollment_modes(enr_payload)
+                        )
+                        if not enr_free:
+                            return False
+                    except Exception:
+                        enr_access = None
+                access_type = (
+                    enr_access
+                    if enr_access is not None
+                    else AccessType.free_audit_paid_certificate
+                )
+            effort = clean_text_field(detail.get("effort"))
+            time_required: str | None = (
+                _openedx_normalize_effort(effort, overview, raw_short)
+                if effort
+                else None
+            )
             if time_required is None:
                 time_required = _openedx_extract_hours(raw_short, overview)
             cleaned_overview = _openedx_clean_description(raw_overview_html)

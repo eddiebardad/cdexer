@@ -232,6 +232,7 @@ categories:
       - "linux essentials"
       - "linux unhatched"
       - "maquinas virtuales linux"
+      - "powershell"
     lead_in_terms:
       es:
         - "seguridad de redes informáticas"
@@ -510,6 +511,8 @@ categories:
       - "aplicaciones de emergencia"
       - "codigo qr"
       - "codigos qr"
+      - "buscar en internet"
+      - "busqueda en internet"
     lead_in_terms:
       es:
         - "alfabetización mediática digital"
@@ -737,6 +740,13 @@ categories:
       - "empaquetado"
       - "empaquetador"
       - "suministro"
+      - "administraciones publicas"
+      - "modernizacion del estado"
+      - "proteccion de datos personales"
+      - "conflictos de intereses"
+      - "derecho civil"
+      - "patrimonio cultural"
+      - "identificacion de talento"
     lead_in_terms:
       es:
         - "auditoría contable"
@@ -880,6 +890,20 @@ categories:
       - "detectores de gas"
       - "ingenieria petrolera"
       - "mc petroleo"
+      - "obra civil"
+      - "encofrados"
+      - "cimbras"
+      - "diques"
+      - "rompeolas"
+      - "cubipodos"
+      - "radiocomunicaciones"
+      - "comunicaciones opticas"
+      - "propio robot"
+      - "dynamics and control"
+      - "codificacion de audio"
+      - "ingenieria textil"
+      - "polimeros"
+      - "oxicortador"
     lead_in_terms:
       es:
         - "construcción civil"
@@ -930,6 +954,21 @@ categories:
       - "circulos matematicos"
       - "teoria de numeros"
       - "metagenomics"
+      - "reacciones quimicas"
+      - "acidos y bases"
+      - "enlace quimico"
+      - "interacciones moleculares"
+      - "compuestos quimicos"
+      - "formulacion quimica"
+      - "bioquimica"
+      - "bioquimicos"
+      - "celulas y tejidos"
+      - "biologia celular"
+      - "inmunologia"
+      - "respuesta inmunitaria"
+      - "inmunitaria"
+      - "antigenos"
+      - "teoria de grafos"
     lead_in_terms:
       es:
         - "física aplicada"
@@ -1047,6 +1086,17 @@ categories:
       - "embalajes sostenibles"
       - "florista"
       - "ecos de la naturaleza"
+      - "impacto ambiental"
+      - "evaluacion ambiental"
+      - "geothermal"
+      - "geotermica"
+      - "energia geotermica"
+      - "decarbonisation"
+      - "descarbonizacion"
+      - "energy communities"
+      - "comunidades energeticas"
+      - "riesgo de desastres"
+      - "ambiental y social"
     lead_in_terms:
       es:
         - "gestión ambiental"
@@ -1210,6 +1260,10 @@ categories:
       - "centro escolar"
       - "cuidador de ninos"
       - "jugar para crecer"
+      - "clil"
+      - "clilstore"
+      - "bilingual education"
+      - "programas educativos bilingues"
     lead_in_terms:
       es:
         - "diseño curricular"
@@ -1301,6 +1355,10 @@ categories:
       - "mc creatividad"
       - "tratamiento de la imagen"
       - "vislumbraron el pacifico"
+      - "creacion musical"
+      - "soundcool"
+      - "historia de la moda"
+      - "history of fashion"
     lead_in_terms:
       es:
         - "historia del arte"
@@ -1362,6 +1420,7 @@ categories:
       - "political and social change"
       - "vida libre de violencia"
       - "ver para prever"
+      - "radio para internet"
     lead_in_terms:
       es:
         - "políticas públicas"

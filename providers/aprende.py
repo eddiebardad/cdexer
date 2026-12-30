@@ -291,6 +291,14 @@ class AprendeProvider(ProviderBase):
     @staticmethod
     def _detect_aprende_access(item: dict[str, Any]) -> AccessType | None:
         if (
+            item.get("comingSoon") is True
+            or item.get("hide") is True
+            or item.get("active") is False
+            or str(item.get("name") or "").strip().casefold()
+            in {"dummyss", "aprende assets"}
+        ):
+            raise ValueError("Curso de Aprende no publicado o inactivo.")
+        if (
             item.get("isFree") is False
             or item.get("isAccessibleForFree") is False
             or (

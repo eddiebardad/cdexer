@@ -525,3 +525,87 @@ def test_netacad_strips_modality_banner_and_rejects_paid_graphql_service() -> No
         )
         is None
     )
+
+
+def test_cognitiveclass_duration_rescued_from_jsonld_and_p_siblings() -> None:
+    from core.extractor import enrich_course_candidate_from_html
+
+    jld_html = """<html lang="en"><head>
+    <script type="application/ld+json">{
+      "@context": "http://schema.org", "@type": "VideoObject", "duration": "PT2M"
+    }</script>
+    <script type="application/ld+json">{
+      "@context": "http://schema.org", "@type": "Course",
+      "name": "SQL and Relational Databases 101", "duration": "15 hours"
+    }</script></head><body><main><h1>SQL and Relational Databases 101</h1></main></body></html>"""
+    res_jld = enrich_course_candidate_from_html(
+        {"name": "SQL and Relational Databases 101", "url": "https://courses.example/sql"},
+        jld_html,
+        "https://courses.example/sql",
+    )
+    assert res_jld.get("time_required") == "PT15H"
+
+    dom_html = """<html lang="en"><body><main><div id="effort">
+    <p class="label"><svg></svg> Estimated Effort</p><p class="val">6 Hours</p>
+    </div></main></body></html>"""
+    res_dom = enrich_course_candidate_from_html(
+        {"name": "Introduction to Cloud", "url": "https://courses.example/cloud"},
+        dom_html,
+        "https://courses.example/cloud",
+    )
+    assert res_dom.get("time_required") == "PT6H"
+
+
+def test_openedx_enrollment_modes_effort_units_and_english_banners() -> None:
+    from core.drivers import (
+        _openedx_classify_enrollment_modes,
+        _openedx_clean_description,
+        _openedx_explicit_access_type,
+        _openedx_extract_hours,
+        _openedx_normalize_effort,
+    )
+    from schemas.models import AccessType
+
+    assert _openedx_explicit_access_type("Curso introductorio de física general.") is None
+    assert _openedx_classify_enrollment_modes(
+        {"course_modes": [{"slug": "audit", "min_price": 0}, {"slug": "verified", "min_price": 20}]}
+    ) == (True, AccessType.free_audit_paid_certificate)
+    assert _openedx_classify_enrollment_modes(
+        {"course_modes": [{"slug": "audit", "min_price": 0}, {"slug": "honor", "min_price": 0}]}
+    ) == (True, AccessType.free_no_certificate)
+    assert _openedx_classify_enrollment_modes(
+        {"course_modes": [{"slug": "verified", "min_price": 99}]}
+    ) == (False, None)
+
+    assert _openedx_normalize_effort("4", "", None) == "PT4H"
+    assert _openedx_normalize_effort("05:00", "", None) == "PT5H"
+    assert (
+        _openedx_normalize_effort("3 hores a la setmana", "Durada: 5 setmanes", None)
+        == "PT15H"
+    )
+    assert (
+        _openedx_extract_hours(
+            None, "Duration Number of weeks: 4 Hours per week: 2 Context and overview"
+        )
+        == "PT8H"
+    )
+
+    en_banner = (
+        "<p>IMPORTANT INFORMATION Universitat Politècnica de València has become a member "
+        "of the edX consortium. Therefore this edition of upvx courses will be on edx.org.</p>"
+        "<p>This course covers linear control systems, stability analysis and PID controllers.</p>"
+    )
+    cleaned_en = _openedx_clean_description(en_banner)
+    assert "IMPORTANT INFORMATION" not in cleaned_en
+    assert "PID controllers" in cleaned_en
+
+
+def test_aprende_rejects_coming_soon_and_dummy_items() -> None:
+    import pytest
+
+    from providers.aprende import AprendeProvider
+
+    with pytest.raises(ValueError):
+        AprendeProvider._detect_aprende_access({"name": "Constructor de paz", "comingSoon": True})
+    with pytest.raises(ValueError):
+        AprendeProvider._detect_aprende_access({"name": "DummySS", "active": True})

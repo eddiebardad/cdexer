@@ -150,6 +150,15 @@ _CERTIFICATE_LABEL = re.compile(
     r"diploma|constancia|insignia)$",
     re.IGNORECASE,
 )
+_STANDALONE_P_LABEL_RE = re.compile(
+    r"^(?:estimated\s+effort|effort|duration|estimated\s+duration|estimated\s+time|"
+    r"course\s+duration|workload|time\s+required|duraci[oó]n(?:\s+estimada)?|"
+    r"esfuerzo(?:\s+estimado|\s+requerido)?|dedicaci[oó]n(?:\s+estimada)?|"
+    r"carga\s+hor[aá]ria|tiempo\s+estimado|level|skill\s+level|difficulty|"
+    r"educational\s+level|nivel(?:\s+educativo)?|dificultad|certificate|certificates|"
+    r"certification|credential|certificado|acreditaci[oó]n|price|cost|precio|costo|coste)$",
+    re.IGNORECASE,
+)
 _FREE_VALUE_RE = re.compile(
     r"\b(?:gratis|gratuit[oa]s?|free|sin\s+cost[eo]|sin\s+cargo|acceso\s+libre|"
     r"abiert[oa]|subvencionad[oa]|100\s*%\s*(?:gratis|becad[oa]|subvencionad[oa]))\b"
@@ -793,6 +802,20 @@ def _labeled_values(soup: BeautifulSoup) -> list[tuple[str, str]]:
         value_element = adjacent_value(label)
         if value_element is not None:
             pairs.append((short_text, value_element.get_text(" ", strip=True)))
+    for p_label in soup.find_all("p"):
+        short_p = _bounded_tag_text(p_label, 64)
+        if short_p is None:
+            continue
+        clean_p = short_p.strip().rstrip(":：").strip()
+        if not _STANDALONE_P_LABEL_RE.fullmatch(clean_p):
+            continue
+        sib = p_label.find_next_sibling(["p", "div", "span", "strong", "dd"])
+        if isinstance(sib, Tag):
+            sib_text = sib.get_text(" ", strip=True)
+            if sib_text and not _STANDALONE_P_LABEL_RE.fullmatch(
+                sib_text.strip().rstrip(":：").strip()
+            ):
+                pairs.append((clean_p, sib_text))
     for label in soup.find_all(True):
         short_lang = _bounded_tag_text(label, 64)
         if short_lang is not None:
@@ -1122,6 +1145,11 @@ def enrich_course_candidate_from_html(
     if contextual_keywords:
         enriched["keywords"] = [*(enriched.get("keywords") or []), *contextual_keywords]
 
+    if not enriched.get("time_required") and '"duration"' in html:
+        jld_dur = _jsonld_course_duration_fallback(doc.soup)
+        if jld_dur is not None:
+            enriched["time_required"] = jld_dur
+
     is_free_from_pairs, access_from_pairs = _evaluate_labeled_access_and_price(pairs)
     if is_free_from_pairs is False and not _STRUCTURED_ZERO_PRICE_RE.search(html):
         enriched["is_accessible_for_free"] = False
@@ -1338,6 +1366,44 @@ def _access_type(data: dict[str, Any]) -> AccessType | None:
     return None
 
 
+def _jsonld_course_duration_fallback(soup: BeautifulSoup) -> str | None:
+    for script in soup.find_all("script"):
+        if not isinstance(script, Tag):
+            continue
+        s_type = str(script.get("type") or "")
+        if "ld+json" not in s_type.casefold():
+            continue
+        raw = script.string or script.get_text()
+        if not raw or "duration" not in raw:
+            continue
+        try:
+            payload = json.loads(raw)
+        except ValueError:
+            continue
+        stack: list[Any] = [payload]
+        while stack:
+            curr = stack.pop()
+            if isinstance(curr, list):
+                stack.extend(curr)
+            elif isinstance(curr, dict):
+                raw_t = curr.get("@type")
+                types = (
+                    [str(x).casefold() for x in raw_t]
+                    if isinstance(raw_t, list)
+                    else [str(raw_t or "").casefold()]
+                )
+                if any(t.endswith(("course", "courseinstance")) for t in types):
+                    dur = curr.get("duration") or curr.get("timeRequired")
+                    if isinstance(dur, str) and dur.strip():
+                        norm, ok = parse_and_normalize_duration(dur)
+                        if ok and norm:
+                            return norm
+                for val in curr.values():
+                    if isinstance(val, (dict, list)):
+                        stack.append(val)
+    return None
+
+
 def _iter_content_text(node: Tag) -> Iterator[str]:
     for child in node.children:
         if isinstance(child, Tag):
@@ -1435,6 +1501,9 @@ def detect_access_type(value: Any) -> AccessType | None:
         r"(?:certificate|certificates|certificado|certificados|badge|insignia|"
         r"statement of participation|constancia de participaci[oó]n|"
         r"diploma\s+de\s+(?:este\s+)?curso|"
+        r"including\s+assessment\s+and\s+certification|"
+        r"(?:incluye|otorga|emite|entrega|obt[eé]n|earn|receive|awarded)\s+"
+        r"(?:a\s+|tu\s+|un\s+|una\s+)?(?:certification|certificaci[oó]n)|"
         r"credential\s+(?:is\s+)?(?:awarded|provided|included|available))"
     )
     fee_terms = (

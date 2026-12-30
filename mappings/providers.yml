@@ -204,5 +204,5 @@ providers:
             educational_level: educationalLevel
             image: image
             in_language: defaultLanguage
-            in_languages: languages
+            in_languages: externalResourceLanguages
           max_pages: 500
