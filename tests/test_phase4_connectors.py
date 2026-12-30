@@ -802,3 +802,95 @@ def test_phase52_consortium_acronym_guard_and_cc_badge() -> None:
         "https://cognitiveclass.ai/courses/advanced-dl",
     )
     assert conflicting_adv.get("educational_level") is None
+
+
+def test_phase53_slr_prisma_category_niccolla_syllabus_and_openedx_en_lang() -> None:
+    from core.drivers import (
+        _openedx_clean_description,
+        _openedx_real_language,
+        _openedx_strip_leading_heading,
+    )
+    from core.extractor import strip_consortium_attribution_for_category
+    from schemas.models import resolve_category
+
+    assert (
+        resolve_category(
+            title=(
+                "Cribado en Revisiones Sistemáticas de Literatura con IA y "
+                "metodología PRISMA, más allá del ChatGPT"
+            )
+        )
+        == "Ciencia de Datos e Inteligencia Artificial"
+    )
+    assert (
+        resolve_category(title="Introducción a la Literatura Contemporánea")
+        == "Artes, Diseño y Humanidades"
+    )
+
+    assert (
+        _openedx_clean_description(
+            "<p>If you use again this link you will be redirected and go "
+            "directly to the course in edx.org and you will not see this "
+            "message.</p>"
+        )
+        == ""
+    )
+
+    nic_html = (
+        '<section class="info"><h2>Duration</h2><p>6 weeks</p>'
+        "<h2>Description of the MOOC</h2>"
+        "<p>This MOOC is based on the NICCoLLa Strategic Partnership Project, "
+        "coordinated by Avans University of Applied Sciences in Breda "
+        "(The Netherlands) and Universitat Politècnica de València.</p></section>"
+        '<section class="about"><h2>What will you learn?</h2>'
+        "<p>In the context of this MOOC you will be introduced into:</p>"
+        "<ul><li>The main technological advances with high impact in the "
+        "social and healthcare sectors.</li>"
+        "<li>Legal, ethical and moral dilemmas of working with T&amp;I in "
+        "the H&amp;W sector.</li></ul></section>"
+        '<section class="course-staff"><h2>Course staff</h2>'
+        "<p>Coordinator of Criminal Justice and Mechanical Engineering.</p>"
+        "</section>"
+    )
+    cleaned_nic = _openedx_strip_leading_heading(
+        _openedx_clean_description(nic_html)
+    )
+    assert cleaned_nic.startswith(
+        "In the context of this MOOC you will be introduced into:"
+    )
+    assert "Criminal Justice" not in cleaned_nic
+    topical_nic = strip_consortium_attribution_for_category(cleaned_nic[:1000])
+    assert (
+        resolve_category(title="NICCoLLa", keywords=[topical_nic])
+        == "Salud y Bienestar"
+    )
+
+    assert (
+        _openedx_real_language("course-v1:UPV+niccolla+2022", "NICCoLLa", nic_html)
+        == "en"
+    )
+    assert (
+        _openedx_real_language(
+            "course-v1:UPV+capif+2023",
+            "EVOLVED-5G Common API Framework (CAPIF)",
+            "5G network applications can communicate with the 5G network core "
+            "via CAPIF. This communication is crucial for the industry.",
+        )
+        == "en"
+    )
+    assert (
+        _openedx_real_language(
+            "course-v1:edxorg+bsp101x",
+            "Basic Spanish 1: Getting Started",
+            "",
+        )
+        == "en"
+    )
+    assert (
+        _openedx_real_language(
+            "course-v1:edxorg+arm101x",
+            "Fundamentos de sistemas embebidos con Arm: Primeros pasos",
+            "",
+        )
+        == "es"
+    )

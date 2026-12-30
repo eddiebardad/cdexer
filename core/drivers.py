@@ -2389,6 +2389,9 @@ _OPENEDX_INSTITUTIONAL_BLOCK_RE = re.compile(
     r"|already\s+have\s+an\s+account\s+in\s+the\s+MOOC\s+platform"
     r"|make\s+a\s+new\s+one\s+in\s+edx\.org"
     r"|big\s+course\s+offer\s+you\s+will\s+have\s+is\s+worth\s+it"
+    r"|If\s+you\s+use\s+again\s+this\s+link\s+you\s+will\s+be\s+redirected"
+    r"|go\s+directly\s+to\s+the\s+course\s+(?:on|in)\s+edx\.org"
+    r"|you\s+will\s+not\s+see\s+this\s+message"
     r"|Si\s+ya\s+te\s+hab[ií]as\s+registrado\s+en\s+la\s+plataforma\s+MOOC\s+upvx"
     r"|pulsa\s+en\s+\W*Ver\s+curso\W*\s+e\s+inscr[ií]bete\s+en\s+edx"
     r"|redirigido\s+directamente\s+al\s+curso\s+en\s+edx\.org"
@@ -2569,6 +2572,13 @@ def _openedx_clean_description(value: object) -> str:
     raw = _OPENEDX_SHORT_META_TAG_RE.sub("", raw)
     raw = re.sub(r"<style\b[^>]*>.*?</style>", "", raw, flags=re.I | re.S)
     raw = re.sub(r"<script\b[^>]*>.*?</script>", "", raw, flags=re.I | re.S)
+    raw = re.sub(
+        r"<section\b[^>]*class=[\"'][^\"']*\bcourse-staff\b[^\"']*[\"'][^>]*>"
+        r".*?</section>",
+        " ",
+        raw,
+        flags=re.I | re.S,
+    )
 
     def _strip_institutional_tag(match: re.Match[str]) -> str:
         plain = clean_text_field(match.group(0)) or ""
@@ -2630,6 +2640,10 @@ def _openedx_clean_description(value: object) -> str:
         (
             r"^To\s+go\s+to\s+the\s+course\s+press\s+the\s+button\s+located\s+"
             r"in\s+the\s+upper\s+part.*?(?:worth\s+it\.|$)\s*"
+        ),
+        (
+            r"^If\s+you\s+use\s+again\s+this\s+link\s+you\s+will\s+be\s+"
+            r"redirected.*?(?:this\s+message\.?|$)\s*"
         ),
         (
             r"^(?:DESCRIPCI[OÓ]N\s+DEL\s+(?:MOOC|CURSO)|"
@@ -2715,9 +2729,12 @@ def _openedx_real_language(course_id: str, name: str, overview: str) -> str:
     english_name_markers = {
         "the", "and", "for", "with", "this", "from", "that", "your", "into",
         "through", "about", "how", "will", "you", "are", "overview",
-        "learning", "science", "introduction", "basics", "fundamentals",
-        "yourself", "english", "pronunciation", "assessment", "sustainable",
-        "technologies", "industry", "management", "educational",
+        "learning", "science", "introduction", "basics", "basic",
+        "fundamentals", "yourself", "english", "spanish", "getting",
+        "started", "there", "course", "network", "framework",
+        "verification", "marketplace", "pronunciation", "assessment",
+        "sustainable", "technologies", "industry", "management",
+        "educational",
     }
     english_name_score = sum(
         1 for marker in english_name_markers if marker in name_word_set
@@ -2746,9 +2763,12 @@ def _openedx_real_language(course_id: str, name: str, overview: str) -> str:
     english_markers = {
         "the", "and", "for", "with", "this", "from", "that", "your", "into",
         "through", "about", "how", "will", "you", "are", "overview",
-        "learning", "science", "introduction", "basics", "fundamentals",
-        "yourself", "english", "pronunciation", "assessment", "sustainable",
-        "technologies", "industry", "management", "educational",
+        "learning", "science", "introduction", "basics", "basic",
+        "fundamentals", "yourself", "english", "spanish", "getting",
+        "started", "there", "course", "network", "framework",
+        "verification", "marketplace", "pronunciation", "assessment",
+        "sustainable", "technologies", "industry", "management",
+        "educational",
     }
     spanish_markers = {
         "de", "la", "el", "los", "las", "del", "para", "con", "una", "por",
@@ -2768,7 +2788,14 @@ def _openedx_real_language(course_id: str, name: str, overview: str) -> str:
     spanish_score = spanish_title_score + sum(
         1 for marker in spanish_markers if marker in word_set
     )
-    if english_score > spanish_score and english_title_score > 0:
+    if english_score > spanish_score and (
+        english_title_score > 0
+        or (
+            spanish_title_score == 0
+            and not re.search(r"[áéíóúñ¿¡]", name.casefold())
+            and english_score >= max(4, spanish_score * 3)
+        )
+    ):
         return "en"
     if re.search(r"[áéíóúñ¿¡]", combined):
         return "es"
@@ -2821,6 +2848,26 @@ def _openedx_strip_leading_heading(text: str) -> str:
     cleaned = _OPENEDX_LEADING_DURATION_HEADING_RE.sub("", text, count=1).strip()
     cleaned = _OPENEDX_BARE_DURATION_PREFIX_RE.sub("", cleaned, count=1).strip()
     cleaned = _OPENEDX_LEADING_SECTION_LABEL_RE.sub("", cleaned, count=1).strip()
+    if len(cleaned) >= 240 and re.match(
+        r"^(?:This\s+(?:MOOC|course)\s+is\s+(?:based\s+on|funded\s+by|"
+        r"co-funded\s+by)|Este\s+(?:MOOC|curso)\s+(?:se\s+basa\s+en|"
+        r"est[aá]\s+financiado\s+por))\b",
+        cleaned,
+        flags=re.I,
+    ):
+        promoted = strip_consortium_attribution_for_category(cleaned)
+        promoted = re.sub(
+            r"^(?:What\s+will\s+you\s+learn\??|"
+            r"¿?Qu[eé]\s+aprender[aá]s\??)\s*[:.\-–]?\s*",
+            "",
+            promoted,
+            flags=re.I,
+        ).strip()
+        promoted = _OPENEDX_LEADING_SECTION_LABEL_RE.sub(
+            "", promoted, count=1
+        ).strip()
+        if len(promoted) >= 120:
+            cleaned = promoted
     if len(cleaned) >= 60:
         trimmed = _OPENEDX_TRAILING_ORPHAN_PROMPT_RE.sub("", cleaned).strip()
         if len(trimmed) >= 60:

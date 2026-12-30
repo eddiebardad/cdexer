@@ -751,7 +751,7 @@ Salud, medicina, enfermería, farmacia, nutrición, dietética, psicología, sal
 | `manejo de estres` | `estres` | `vigilo mi azucar` | `comer para estar bien` |
 | `medidas generales de higiene` | `evitar contagios` | `creciendo sanos` | `prevencion a tu alcance` |
 | `obesidad` | `post-covid` | `rehabilitacion` | `cuestiones de peso` |
-| `porque me quiero me muevo` | `y si no me cuido` |  |  |
+| `porque me quiero me muevo` | `y si no me cuido`, `healthcare`, `health care`, `social and healthcare` |  |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 

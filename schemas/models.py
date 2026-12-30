@@ -347,6 +347,25 @@ def resolve_category(
             )
             for _, normalized_source in sources
         }
+        literature_review_contexts = {
+            normalized_source: any(
+                _has_boundary_match(
+                    _compiled_synonym_pattern(context),
+                    normalized_source,
+                )
+                for context in (
+                    "revision sistematica",
+                    "revisiones sistematicas",
+                    "revision de literatura",
+                    "revision de la literatura",
+                    "revision bibliografica",
+                    "literature review",
+                    "systematic review",
+                    "metodologia prisma",
+                )
+            )
+            for _, normalized_source in sources
+        }
         for _source, normalized_source in sources:
             if normalized_source in non_classifying_hints:
                 continue
@@ -372,6 +391,13 @@ def resolve_category(
                 if (
                     normalized_synonym in {"fisica", "physics"}
                     and physical_contexts.get(normalized_source, False)
+                ):
+                    continue
+                if (
+                    normalized_synonym in {"literatura", "literature"}
+                    and literature_review_contexts.get(
+                        normalized_source, False
+                    )
                 ):
                     continue
                 if best is None or specificity > best[0]:
