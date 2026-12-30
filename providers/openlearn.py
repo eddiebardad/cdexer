@@ -27,8 +27,10 @@ from core.exceptions import (
 )
 from core.extractor import (
     detect_access_type,
+    detect_access_type_from_html,
     extract_course_candidates,
     extract_open_graph_metadata,
+    get_parsed_html,
 )
 from core.manifest import resolve_provider_access_type
 from core.quality import is_placeholder_course_title
@@ -807,9 +809,9 @@ class OpenLearnProvider(ProviderBase):
     @classmethod
     def _course_from_page(cls, html: str, page_url: str) -> Course | None:
         candidates = extract_course_candidates(html, page_url)
-        soup = BeautifulSoup(html, "html.parser")
+        soup = get_parsed_html(html).soup
         page_text = soup.get_text(" ", strip=True)
-        detected_access_type = cls._access_type(page_text)
+        detected_access_type = detect_access_type_from_html(html) or cls._access_type(page_text)
 
         if candidates:
             for candidate in candidates:

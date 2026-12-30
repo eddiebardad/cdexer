@@ -6,6 +6,7 @@ import json
 import re
 import urllib.parse
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, ClassVar
 
 import httpx
@@ -33,6 +34,16 @@ from .base import ProviderBase
 logger = get_logger(__name__)
 _DEFAULT_CRAWLER = Crawler
 _DEFAULT_OPEN_PAGE = Crawler.open_page
+_DEFAULT_HTTPX_POST = httpx.post
+_NETACAD_LANG_PICKER_RE = re.compile(
+    r"\((?:Arabic|Bengali|Bosnian|Bulgarian|Catalan|Chinese[^)]*|Croatian|Czech|"
+    r"Danish|Dutch|English|Estonian|Filipino|Finnish|French|Georgian|German|Greek|"
+    r"Hebrew|Hindi|Hungarian|Indonesian|Italian|Japanese|Kazakh|Korean|Latvian|"
+    r"Lithuanian|Macedonian|Malay|Mongolian|Norwegian|Persian|Polish|Portuguese[^)]*|"
+    r"Romanian|Russian|Serbian|Slovak|Slovenian|Spanish|Swahili|Swedish|Thai|"
+    r"Turkish|Ukrainian|Urdu|Uzbek|Vietnamese)\)",
+    re.IGNORECASE,
+)
 
 _CATALOG_URL = "https://www.netacad.com/catalogs/learn?category=course"
 _COURSE_LINK_WAIT = """() => [...document.querySelectorAll('a[href]')].some(anchor => {
@@ -109,17 +120,30 @@ class NetacadProvider(ProviderBase):
     def _flat_strings(value: object) -> list[str]:
         result: list[str] = []
         if isinstance(value, str):
-            result.append(value)
+            if not _NETACAD_LANG_PICKER_RE.search(value):
+                result.append(value)
         elif isinstance(value, list):
             for item in value:
                 result.extend(NetacadProvider._flat_strings(item))
         elif isinstance(value, dict):
+            tag_type = str(value.get("tagTypeName") or "").strip().casefold()
+            if "lang" in tag_type or tag_type == "locale":
+                return result
             for key, item in value.items():
                 if key.casefold() in {
+                    "supportedlanguages",
+                    "servicecatalogvisibilitymapping",
+                    "technicalservicedetails",
+                    "language",
+                    "languages",
+                    "locale",
+                    "languagecode",
+                    "languagecodeid",
+                }:
+                    continue
+                if key.casefold() in {
                     "title", "name", "description", "summary", "skill", "skills",
-                    "recognition", "recognitions", "language", "languages",
-                    "locale", "languagecode", "languagecodeid", "duration",
-                    "level", "difficulty", "modules", "outline",
+                    "recognition", "recognitions", "modules", "outline",
                 }:
                     result.extend(NetacadProvider._flat_strings(item))
                 elif isinstance(item, (dict, list)):
@@ -132,10 +156,13 @@ class NetacadProvider(ProviderBase):
         slug: str,
         language: str = "es-XL",
         locale: str | None = None,
+        *,
+        client: httpx.Client | None = None,
     ) -> dict:
         base = "https://api.netacad.com/api"
         payload: dict = {}
         lang_param = locale or language
+        use_client = client is not None and httpx.post is _DEFAULT_HTTPX_POST
         headers = {
             "Accept": "*/*",
             "Content-Type": "application/json",
@@ -144,6 +171,17 @@ class NetacadProvider(ProviderBase):
             "origin": "https://www.netacad.com",
             "referer": "https://www.netacad.com/",
         }
+
+        def _graphql_post(body: dict[str, Any]) -> httpx.Response:
+            if use_client and client is not None:
+                return client.post(base, json=body, timeout=12, headers=headers)
+            return httpx.post(
+                base,
+                json=body,
+                timeout=12,
+                follow_redirects=True,
+                headers=headers,
+            )
         service_query = """query getServiceBySlugCS($slug: String!, $published: Boolean, $language: String) {
   getServiceBySlugCS(slug: $slug, published: $published, language: $language) {
     id name slug displayName description
@@ -173,21 +211,40 @@ class NetacadProvider(ProviderBase):
   }
 }"""
         try:
-            response = httpx.post(
-                base,
-                json={"operationName": "getServiceBySlugCS", "variables": {
-                    "slug": slug, "published": True, "language": lang_param,
-                }, "query": service_query},
-                timeout=12,
-                follow_redirects=True,
-                headers=headers,
+            response = _graphql_post(
+                {
+                    "operationName": "getServiceBySlugCS",
+                    "variables": {"slug": slug, "published": True, "language": lang_param},
+                    "query": service_query,
+                }
             )
             if response.status_code == 200:
                 payload["getServiceBySlugCS"] = response.json()
         except (httpx.HTTPError, json.JSONDecodeError, ValueError):
             pass
 
-        service = {}
+        if (
+            locale is None
+            and lang_param == "es-XL"
+            and payload
+            and "es" not in cls._metadata_languages(payload)
+        ):
+            lang_param = "en-US"
+            if cls._localized_text(payload, "en") == (None, None):
+                try:
+                    en_resp = _graphql_post(
+                        {
+                            "operationName": "getServiceBySlugCS",
+                            "variables": {"slug": slug, "published": True, "language": "en-US"},
+                            "query": service_query,
+                        }
+                    )
+                    if en_resp.status_code == 200:
+                        payload["getServiceBySlugCS"] = en_resp.json()
+                except (httpx.HTTPError, json.JSONDecodeError, ValueError):
+                    pass
+
+        service: dict[str, Any] = {}
         wrapped = payload.get("getServiceBySlugCS")
         if isinstance(wrapped, dict):
             data = wrapped.get("data")
@@ -214,15 +271,17 @@ class NetacadProvider(ProviderBase):
   }
 }"""
             try:
-                response = httpx.post(
-                    base,
-                    json={"operationName": "getCourseOutline", "variables": {
-                        "courseId": str(course_id), "language": lang_param,
-                        "outlineType": "CURRICULUM_OUTLINE", "isDraft": False,
-                    }, "query": outline_query},
-                    timeout=12,
-                    follow_redirects=True,
-                    headers=headers,
+                response = _graphql_post(
+                    {
+                        "operationName": "getCourseOutline",
+                        "variables": {
+                            "courseId": str(course_id),
+                            "language": lang_param,
+                            "outlineType": "CURRICULUM_OUTLINE",
+                            "isDraft": False,
+                        },
+                        "query": outline_query,
+                    }
                 )
                 if response.status_code == 200:
                     payload["getCourseOutline"] = response.json()
@@ -244,16 +303,16 @@ class NetacadProvider(ProviderBase):
   }
 }"""
             try:
-                response = httpx.post(
-                    base,
-                    json={"operationName": "getCourseRecognitions", "variables": {
-                        "type": ["SERVICE"],
-                        "sId": [str(s_id)],
-                        "lang": lang_param,
-                    }, "query": recognition_query},
-                    timeout=12,
-                    follow_redirects=True,
-                    headers=headers,
+                response = _graphql_post(
+                    {
+                        "operationName": "getCourseRecognitions",
+                        "variables": {
+                            "type": ["SERVICE"],
+                            "sId": [str(s_id)],
+                            "lang": lang_param,
+                        },
+                        "query": recognition_query,
+                    }
                 )
                 if response.status_code == 200:
                     payload["getCourseRecognitions"] = response.json()
@@ -313,7 +372,10 @@ class NetacadProvider(ProviderBase):
                 else url
             )
             capture_page.goto(initial_url, wait_until="domcontentloaded", timeout=30_000)
-            capture_page.wait_for_timeout(15_000)
+            for _ in range(30):
+                if len(payload) >= 3:
+                    break
+                capture_page.wait_for_timeout(250)
             if hasattr(capture_page, "remove_listener"):
                 capture_page.remove_listener("response", on_response)
             if standalone_browser is not None:
@@ -400,9 +462,30 @@ class NetacadProvider(ProviderBase):
                     if block_values:
                         localized_description = block_values[0]
                     if isinstance(localized_title, str) or isinstance(localized_description, str):
+                        cleaned_desc = (
+                            cls._clean_html_text(localized_description)
+                            if isinstance(localized_description, str)
+                            else None
+                        )
+                        if cleaned_desc:
+                            stripped_banner = re.sub(
+                                r"^(?:Versi[oó]n dirigida por un instructor\s+"
+                                r"Aprenda de un educador para enriquecer y personalizar "
+                                r"su experiencia de aprendizaje\.?\s*"
+                                r"|Instructor-led\s+Learn from an educator to enrich "
+                                r"and personalize your learning experience\.?\s*"
+                                r"|A su propio ritmo\s+Aprenda a su propio ritmo[^.]*\.?\s*)",
+                                "",
+                                cleaned_desc,
+                                flags=re.IGNORECASE,
+                            ).strip()
+                            if len(stripped_banner) >= 40:
+                                cleaned_desc = stripped_banner
                         return (
-                            cls._clean_html_text(localized_title) if isinstance(localized_title, str) else None,
-                            cls._clean_html_text(localized_description) if isinstance(localized_description, str) else None,
+                            cls._clean_html_text(localized_title)
+                            if isinstance(localized_title, str)
+                            else None,
+                            cleaned_desc,
                         )
         def walk(value: object) -> Iterator[dict]:
             if isinstance(value, dict):
@@ -445,7 +528,7 @@ class NetacadProvider(ProviderBase):
         return title, description
 
     @classmethod
-    def _structured_keywords(cls, metadata: dict, language: str) -> list[str]:
+    def _raw_structured_keywords(cls, metadata: dict, language: str) -> list[str]:
         candidates: list[str] = []
         recognitions = metadata.get("getCourseRecognitions")
         if isinstance(recognitions, dict):
@@ -489,21 +572,13 @@ class NetacadProvider(ProviderBase):
             if isinstance(root, dict):
                 for tag in root.get("bundledTagTerms") or []:
                     if isinstance(tag, dict):
-                        name = tag.get("displayName") or tag.get("name")
-                        if isinstance(name, str):
-                            candidates.append(name)
-        outline = metadata.get("getCourseOutline")
-        if isinstance(outline, dict):
-            data = outline.get("data")
-            root = data.get("getCourseOutline") if isinstance(data, dict) else None
-            if isinstance(root, dict):
-                components = root.get("components") or {}
-                if isinstance(components, dict):
-                    for component in components.values():
-                        if not isinstance(component, dict):
+                        tag_type = str(tag.get("tagTypeName") or "").strip().casefold()
+                        if "lang" in tag_type or tag_type == "locale":
                             continue
-                        name = component.get("displayName") or component.get("name")
-                        if isinstance(name, str):
+                        name = tag.get("displayName") or tag.get("name")
+                        if isinstance(name, str) and not _NETACAD_LANG_PICKER_RE.search(
+                            name
+                        ):
                             candidates.append(name)
         for operation in ("getCourseRecognitions", "getCourseOutline", "getServiceBySlugCS"):
             candidates.extend(cls._flat_strings(metadata.get(operation)))
@@ -529,6 +604,40 @@ class NetacadProvider(ProviderBase):
         if len(cleaned) < 8:
             return cleaned
         return cleaned[:15]
+
+    @classmethod
+    def _structured_keywords(cls, metadata: dict, language: str) -> list[str]:
+        cleaned_meta = dict(metadata)
+        svc_wrap = cleaned_meta.get("getServiceBySlugCS")
+        if isinstance(svc_wrap, dict):
+            svc_data = svc_wrap.get("data")
+            if isinstance(svc_data, dict):
+                svc_obj = svc_data.get("getServiceBySlugCS")
+                if isinstance(svc_obj, dict):
+                    clean_svc = dict(svc_obj)
+                    clean_svc.pop("supportedLanguages", None)
+                    clean_svc.pop("technicalServiceDetails", None)
+                    if isinstance(clean_svc.get("bundledTagTerms"), list):
+                        clean_svc["bundledTagTerms"] = [
+                            t
+                            for t in clean_svc["bundledTagTerms"]
+                            if isinstance(t, dict)
+                            and "lang" not in str(t.get("tagTypeName") or "").casefold()
+                            and str(t.get("tagTypeName") or "").strip().casefold() != "locale"
+                            and not _NETACAD_LANG_PICKER_RE.search(
+                                str(t.get("displayName") or t.get("name") or "")
+                            )
+                        ]
+                    cleaned_meta["getServiceBySlugCS"] = {
+                        **svc_wrap,
+                        "data": {**svc_data, "getServiceBySlugCS": clean_svc},
+                    }
+        metadata = cleaned_meta
+        return [
+            kw
+            for kw in cls._raw_structured_keywords(metadata, language)
+            if not _NETACAD_LANG_PICKER_RE.search(kw)
+        ]
 
     @staticmethod
     def _page_language(url: str, fallback: str | None) -> str | None:
@@ -702,16 +811,77 @@ class NetacadProvider(ProviderBase):
             self.enumeration_complete = False
             return False
 
+    @staticmethod
+    def _structured_attributes(
+        metadata: dict,
+    ) -> tuple[str | None, str | None, bool, AccessType | None]:
+        get_service = metadata.get("getServiceBySlugCS")
+        data = get_service.get("data") if isinstance(get_service, dict) else None
+        service = data.get("getServiceBySlugCS") if isinstance(data, dict) else None
+        if not isinstance(service, dict):
+            return None, None, True, None
+        attr_groups: list[Any] = list(service.get("attributes") or [])
+        for grp in service.get("serviceGroup") or []:
+            if isinstance(grp, dict):
+                attr_groups.extend(grp.get("attributes") or [])
+        duration: str | None = None
+        level: str | None = None
+        prices_found: list[float] = []
+        has_cert: bool | None = None
+        for entry in attr_groups:
+            if not isinstance(entry, dict):
+                continue
+            attrs = entry.get("attributes")
+            if not isinstance(attrs, dict):
+                continue
+            raw_dur = attrs.get("courseDuration")
+            if duration is None and isinstance(raw_dur, (int, float, str)):
+                dur_text = str(raw_dur).strip()
+                if re.fullmatch(r"\d+(?:\.\d+)?", dur_text) and float(dur_text) > 0:
+                    duration = f"{dur_text} hours"
+            raw_lvl = attrs.get("courseLevel")
+            if level is None and isinstance(raw_lvl, str) and raw_lvl.strip():
+                level = raw_lvl.strip()
+            for p_key in ("price", "total"):
+                raw_p = attrs.get(p_key)
+                if isinstance(raw_p, (int, float, str)):
+                    p_str = str(raw_p).strip()
+                    if re.fullmatch(r"\d+(?:\.\d+)?", p_str):
+                        prices_found.append(float(p_str))
+            raw_cert = attrs.get("hasCertificate")
+            if has_cert is None and isinstance(raw_cert, (bool, str)):
+                c_str = str(raw_cert).strip().casefold()
+                if c_str in {"true", "1", "yes"}:
+                    has_cert = True
+                elif c_str in {"false", "0", "no"}:
+                    has_cert = False
+        is_free = not (prices_found and all(p > 0 for p in prices_found))
+        detected_access: AccessType | None = None
+        if has_cert is False:
+            detected_access = AccessType.free_no_certificate
+        elif has_cert is True:
+            detected_access = AccessType.free_with_certificate
+        else:
+            recog = (
+                ((metadata.get("getCourseRecognitions") or {}).get("data") or {})
+                .get("getCourseRecognitions")
+                or {}
+            ).get("content")
+            if isinstance(recog, list) and recog:
+                detected_access = AccessType.free_with_certificate
+        return duration, level, is_free, detected_access
+
     @classmethod
     def _course_from_detail(
         cls,
         html: str,
         url: str,
         metadata: dict | None = None,
+        *,
+        fallback_card: Course | None = None,
     ) -> Course | None:
-        candidates = extract_course_candidates(html, url)
-        soup = BeautifulSoup(html, "html.parser")
-        page_text = soup.get_text(" ", strip=True)
+        candidates = extract_course_candidates(html, url) if html else []
+        page_text = BeautifulSoup(html, "html.parser").get_text(" ", strip=True) if html else ""
         structured = metadata or {}
         if not cls._is_explicitly_free(page_text) and not structured:
             return None
@@ -727,23 +897,46 @@ class NetacadProvider(ProviderBase):
         if not languages:
             languages = [primary_language]
 
+        attr_duration, attr_level, attr_is_free, attr_access = (
+            cls._structured_attributes(structured)
+        )
+        if not attr_is_free:
+            return None
+        resolved_duration = attr_duration or (
+            fallback_card.time_required if fallback_card else None
+        )
+        resolved_level = attr_level or (
+            fallback_card.educational_level if fallback_card else None
+        )
+        resolved_image = fallback_card.image if fallback_card else None
+        detected_netacad_access = (
+            attr_access
+            or (detect_access_type_from_html(html) if html else None)
+            or detect_access_type(localized_description)
+        )
+
         if localized_title:
             keywords = cls._structured_keywords(structured, primary_language)
             try:
                 return Course(
                     name=localized_title,
                     url=target_url,
-                    description=localized_description,
+                    description=localized_description
+                    or (fallback_card.description if fallback_card else None),
                     provider=cls.provider_name,
                     category=None,
-                    keywords=keywords[:15] or None,
+                    keywords=keywords[:15]
+                    or (fallback_card.keywords if fallback_card else None),
+                    time_required=resolved_duration,
+                    educational_level=resolved_level,
+                    image=resolved_image,
                     in_language=primary_language,
                     in_languages=languages,
                     access_type=resolve_provider_access_type(
                         "netacad",
-                        detect_access_type_from_html(html),
+                        detected_netacad_access,
                     ),
-                    is_accessible_for_free=True,
+                    is_accessible_for_free=attr_is_free,
                 )
             except (ValidationError, ValueError) as exc:
                 logger.info("NetAcad GraphQL Course rejected for %s: %s", url, exc)
@@ -902,14 +1095,52 @@ class NetacadProvider(ProviderBase):
                 for card in catalog_courses:
                     yield card
             else:
-                with sync_playwright() as playwright:
-                    browser = playwright.chromium.launch(headless=True)
-                    context = browser.new_context()
-                    capture_page = context.new_page()
-                    cdp = context.new_cdp_session(capture_page)
-                    cdp.send("Network.setCacheDisabled", {"cacheDisabled": True})
-                    for card in catalog_courses:
-                        slug = self._slug(card.canonical_url)
+                api_crawler = Crawler(render=False, delay=0.0)
+                api_crawler._validate_safe_url(
+                    "https://api.netacad.com/api",
+                    allowed_hosts=_RESOURCE_HOSTS,
+                )
+                pinned_transport = api_crawler._new_pinned_transport()
+                slugs = [self._slug(card.canonical_url) for card in catalog_courses]
+                with httpx.Client(
+                    headers=api_crawler.headers,
+                    timeout=12.0,
+                    follow_redirects=False,
+                    trust_env=False,
+                    transport=pinned_transport,
+                ) as api_client:
+                    if len(catalog_courses) > 1 and httpx.post is _DEFAULT_HTTPX_POST:
+                        workers = min(3, len(catalog_courses))
+                        with ThreadPoolExecutor(max_workers=workers) as pool:
+                            fetched_metadatas = list(
+                                pool.map(
+                                    lambda s: (
+                                        self._fetch_structured_metadata(
+                                            s,
+                                            language="es-XL",
+                                            client=api_client,
+                                        )
+                                        if s
+                                        else {}
+                                    ),
+                                    slugs,
+                                )
+                            )
+                    else:
+                        fetched_metadatas = [
+                            self._fetch_structured_metadata(
+                                s,
+                                language="es-XL",
+                                client=api_client,
+                            )
+                            if s
+                            else {}
+                            for s in slugs
+                        ]
+
+                    for card, slug, metadata in zip(
+                        catalog_courses, slugs, fetched_metadatas, strict=True
+                    ):
                         if not slug:
                             if not card.in_language:
                                 object.__setattr__(card, "in_language", "en")
@@ -917,19 +1148,26 @@ class NetacadProvider(ProviderBase):
                             yield card
                             continue
                         detail_url = f"https://www.netacad.com/courses/{slug}?courseLang=en-US"
-                        metadata = self._capture_graphql_metadata(
-                            None,
-                            detail_url,
-                            render=render,
-                            capture_context=context,
-                            capture_page=capture_page,
+                        if not metadata:
+                            metadata = self._capture_graphql_metadata(
+                                None,
+                                detail_url,
+                                render=render,
+                            )
+                        enriched = (
+                            self._course_from_detail(
+                                "",
+                                detail_url,
+                                metadata,
+                                fallback_card=card,
+                            )
+                            if metadata
+                            else card
                         )
-                        enriched = self._course_from_detail("", detail_url, metadata) if metadata else card
                         if enriched is not None and not enriched.in_language:
                             object.__setattr__(enriched, "in_language", "en")
                             object.__setattr__(enriched, "in_languages", ["en"])
                         yield enriched or card
-                    browser.close()
         except (NetworkError, PlaywrightError):
             self.enumeration_complete = False
             raise

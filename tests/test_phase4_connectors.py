@@ -117,3 +117,411 @@ def test_openedx_duration_access_and_description_access() -> None:
     assert _openedx_access_type(
         "Ofrecemos certificado gratuito"
     ).value == "free_with_certificate"
+
+
+def test_aprende_cache_fingerprint_ignores_volatile_hit_counters(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    from providers.aprende import AprendeProvider
+
+    provider = AprendeProvider()
+    fetch_calls = 0
+
+    def fake_fetch(_crawler, course_id):
+        nonlocal fetch_calls
+        fetch_calls += 1
+        return {"id": course_id, "description": "Descripción completa desde el endpoint de detalle."}
+
+    monkeypatch.setattr(provider, "_fetch_detail", fake_fetch)
+    rec_a = {"id": 153, "name": "Curso de Excel", "popularity": 10, "hitsCapacitate": 500}
+    rec_b = {"id": 153, "name": "Curso de Excel", "popularity": 99, "hitsCapacitate": 845, "inscriptions": 1200}
+
+    first = provider._cached_detail(object(), 153, rec_a, tmp_path)  # type: ignore[arg-type]
+    second = provider._cached_detail(object(), 153, rec_b, tmp_path)  # type: ignore[arg-type]
+    assert first == second
+    assert fetch_calls == 1
+
+
+def test_openedx_skips_disallowed_id_language_and_survives_isolated_500(monkeypatch) -> None:
+    import json
+    from types import SimpleNamespace
+
+    import core.drivers as drv
+    from core.exceptions import HTTPStatusError
+    from core.manifest import ProviderDefinition
+
+    requested_urls: list[str] = []
+
+    class FakeOpenEdxCrawler:
+        def __enter__(self) -> FakeOpenEdxCrawler:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            del args
+
+        def get(self, url: str, **kwargs: object) -> str:
+            del kwargs
+            requested_urls.append(url)
+            if "page_size=100" in url:
+                return json.dumps(
+                    {
+                        "results": [
+                            {
+                                "course_id": "course-v1:UPV+SkipItalian_IT+2026",
+                                "name": "Corso di prova italiano",
+                                "org": "UPV",
+                                "start": "2026-01-10T00:00:00Z",
+                            },
+                            {
+                                "course_id": "course-v1:UPV+Broken5G+2026",
+                                "name": "5G Networks",
+                                "org": "UPV",
+                                "start": "2026-02-01T00:00:00Z",
+                            },
+                            *[
+                                {
+                                    "course_id": f"course-v1:UPV+Python{idx}_ES+2026",
+                                    "name": f"Programación en Python {idx}",
+                                    "org": "UPV",
+                                    "start": "2026-03-01T00:00:00Z",
+                                }
+                                for idx in range(12)
+                            ],
+                        ],
+                        "pagination": {"next": None},
+                    }
+                )
+            if "Broken5G" in url:
+                raise HTTPStatusError(500, url)
+            return json.dumps(
+                {
+                    "overview": "<p>Curso práctico de programación en Python con certificado gratuito.</p>",
+                    "short_description": "Aprende fundamentos de programación en Python, estructuras de datos y automatización práctica paso a paso.",
+                    "effort": "20 hours",
+                }
+            )
+
+    monkeypatch.setattr(drv, "Crawler", FakeOpenEdxCrawler)
+    provider = ProviderDefinition.model_validate(
+        {
+            "id": "upvx",
+            "name": "UPVx (Universitat Politècnica de València)",
+            "base_url": "https://www.upvx.es",
+            "allowed_hosts": ["www.upvx.es", "upvx.es"],
+            "default_language": "es",
+            "recommended_limit": 250,
+            "requires_browser": False,
+            "datacenter_waf_sensitive": False,
+            "strategies": [{"driver": "openedx_courses_api"}],
+        }
+    )
+    adapter = SimpleNamespace(url_error_count=0, enumeration_complete=False)
+    courses = list(
+        drv.run_driver(
+            "openedx_courses_api",
+            adapter,
+            provider.base_url,
+            provider,
+            {"allowed_languages": ["es", "en"], "exclude_orgs": ["poc"]},
+            limit=0,
+        )
+    )
+    assert len(courses) == 12
+    assert not any("SkipItalian_IT" in u for u in requested_urls)
+    assert adapter.url_error_count == 1
+    assert adapter.enumeration_complete is True
+
+
+def test_netacad_extracts_graphql_attributes_and_excludes_language_picker_keywords() -> None:
+    from providers.netacad import NetacadProvider
+
+    metadata = {
+        "getServiceBySlugCS": {
+            "data": {
+                "getServiceBySlugCS": {
+                    "supportedLanguages": [
+                        {"name": "es-XL"},
+                        {"name": "한국어 (Korean)"},
+                        {"name": "Bahasa Indonesia (Indonesian)"},
+                    ],
+                    "attributes": [
+                        {
+                            "groupName": "default_grp",
+                            "attributes": {
+                                "courseDuration": "70",
+                                "courseLevel": "Intermediate",
+                            },
+                        }
+                    ],
+                    "marketingContents": [
+                        {
+                            "language": "es-XL",
+                            "displayName": "Hacker ético",
+                            "shortDescription": "Aprende seguridad ofensiva y evaluación de vulnerabilidades en redes empresariales.",
+                        }
+                    ],
+                    "bundledTagTerms": [
+                        {"displayName": "Pentesting"},
+                        {"displayName": "Seguridad de redes"},
+                    ],
+                }
+            }
+        }
+    }
+    course = NetacadProvider._course_from_detail(
+        "",
+        "https://www.netacad.com/courses/ethical-hacker?courseLang=en-US",
+        metadata,
+    )
+    assert course is not None
+    assert course.time_required == "PT70H"
+    assert course.educational_level == "Intermedio"
+    assert all("Korean" not in kw and "Indonesian" not in kw for kw in (course.keywords or []))
+
+
+def test_crawler_waits_courtesy_delay_once_across_redirect_hops(monkeypatch) -> None:
+    import httpx
+    import respx
+
+    from core.crawler import Crawler
+
+    wait_calls = 0
+
+    def count_wait(self: Crawler, deadline: float | None = None) -> None:
+        nonlocal wait_calls
+        del self, deadline
+        wait_calls += 1
+
+    monkeypatch.setattr(Crawler, "_wait_for_courtesy_delay", count_wait)
+    monkeypatch.setattr(Crawler, "_validate_safe_url", lambda *a, **kw: None)
+
+    with respx.mock:
+        respx.get("https://www.example.org/start").mock(
+            return_value=httpx.Response(301, headers={"location": "https://example.org/final"})
+        )
+        respx.get("https://example.org/final").mock(
+            return_value=httpx.Response(200, text="<html><body>ok</body></html>")
+        )
+        with Crawler(delay=1.0) as crawler:
+            body = crawler.get(
+                "https://www.example.org/start",
+                allowed_hosts=["www.example.org", "example.org"],
+            )
+    assert "ok" in body
+    assert wait_calls == 1
+
+
+def test_evidence_based_access_and_paid_rejection_avoids_false_positives() -> None:
+    from core.extractor import detect_access_type
+    from core.parser import CoursehoodGate
+    from schemas.models import AccessType
+
+    defaults = {
+        "provider": "Test Academy",
+        "in_language": "es",
+        "access_type": AccessType.free_with_certificate,
+        "is_accessible_for_free": True,
+    }
+    params = {"url_include": [r"^https://courses\.example/course/"]}
+
+    cog_html = """<html lang="en"><head>
+    <script type="application/ld+json">{
+      "@context": "https://schema.org", "@type": "Course",
+      "name": "Python for Data Science",
+      "description": "Learn Python fundamentals, data structures, pandas and scientific computing step by step.",
+      "offers": {"@type": "Offer", "price": "Free"}
+    }</script></head><body>
+    <aside>Try IBM Bob free for 30 days</aside>
+    <main><h1>Python for Data Science</h1>
+    <dl><dt>Certificate</dt><dd>No Certificate Offered</dd></dl></main></body></html>"""
+    cog_res = CoursehoodGate.parse_page(
+        cog_html,
+        "https://courses.example/course/python-ds",
+        defaults,
+        params,
+        allow_dom_fallback=True,
+    )
+    assert cog_res is not None
+    assert cog_res[0].access_type is AccessType.free_no_certificate
+
+    paid_html = """<html lang="es"><body><main>
+    <h1>Gestión avanzada de proyectos</h1>
+    <p>Este programa formativo desarrolla competencias en planificación, riesgos, adquisiciones y control presupuestario.</p>
+    <ul><li><strong>Costo:</strong> US$ 250</li><li><strong>Duración:</strong> 40 horas</li></ul>
+    </main></body></html>"""
+    paid_res = CoursehoodGate.parse_page(
+        paid_html,
+        "https://courses.example/course/paid-pm",
+        defaults,
+        params,
+        allow_dom_fallback=True,
+    )
+    assert paid_res is None
+
+    assert (
+        detect_access_type(
+            "Pondrás fecha al pago de tus deudas y al finalizar obtendrás un certificado."
+        )
+        is AccessType.free_with_certificate
+    )
+    assert (
+        detect_access_type(
+            "Aprende sin costo desde casa y obtén un certificado al finalizar."
+        )
+        is AccessType.free_with_certificate
+    )
+    assert (
+        detect_access_type(
+            "El diploma de este curso no es una acreditación de Microsoft. Incluye certificado."
+        )
+        is AccessType.free_with_certificate
+    )
+    assert (
+        detect_access_type("Domina paid media en redes sociales con certificado gratuito.")
+        is AccessType.free_with_certificate
+    )
+    from core.extractor import enrich_course_candidate_from_html
+
+    eff_en = enrich_course_candidate_from_html(
+        {"name": "Data Analysis with Python", "url": "https://courses.example/c/da"},
+        "<html><body><main><dl><dt>Estimated Effort</dt><dd>18 Hours</dd></dl></main></body></html>",
+        "https://courses.example/c/da",
+    )
+    eff_es = enrich_course_candidate_from_html(
+        {"name": "IA Generativa en Gestión Pública", "url": "https://courses.example/c/ia"},
+        "<html><body><main><p><strong>Esfuerzo requerido:</strong> 5 hrs</p></main></body></html>",
+        "https://courses.example/c/ia",
+    )
+    assert eff_en.get("time_required") == "PT18H"
+    assert eff_es.get("time_required") == "PT5H"
+
+
+def test_openedx_rescues_upvx_institutional_overview_hours_and_subject_tags() -> None:
+    from core.drivers import (
+        _openedx_access_type,
+        _openedx_clean_description,
+        _openedx_extract_hours,
+        _openedx_extract_short_meta,
+    )
+    from schemas.models import AccessType
+
+    short_clean, subj = _openedx_extract_short_meta(
+        "MOOC. 10 semanas. 50 horas equivalentes. Ver detalles del curso.##Lenguajes y Sistemas Informáticos%%Español"
+    )
+    assert short_clean == ""
+    assert subj == "Lenguajes y Sistemas Informáticos"
+    assert (
+        _openedx_extract_hours(
+            "MOOC. 5 semanas. 25 horas equivalentes. Ver detalles del curso.", ""
+        )
+        == "PT25H"
+    )
+
+    upvx_html = (
+        "<p>NOTA IMPORTANTE La Universitat Politècnica de València se ha incorporado "
+        "como miembro al consorcio edx.org, la plataforma de MOOC más prestigiosa. "
+        "Por ello está edición de cursos de upvx será en edx.org.</p>"
+        "<p>En este curso aprenderás álgebra matricial, sistemas de ecuaciones lineales "
+        "y espacios vectoriales aplicados a la ingeniería.</p>"
+    )
+    cleaned = _openedx_clean_description(upvx_html)
+    assert "NOTA IMPORTANTE" not in cleaned
+    assert "álgebra matricial" in cleaned
+    pure_redirect = (
+        "<h3>NOTA IMPORTANTE</h3>"
+        "<p>La Universitat Politècnica de València se ha incorporado como miembro al consorcio edx.org.</p>"
+        "<p>Sí vuelves a acceder usando este enlace no verás este mensaje y serás redirigido directamente al curso en edx.org</p>"
+    )
+    assert _openedx_clean_description(pure_redirect) == ""
+    assert (
+        _openedx_access_type(upvx_html, course_id="course-v1:edxorg+algebra+v2")
+        is AccessType.free_audit_paid_certificate
+    )
+    assert (
+        _openedx_access_type(
+            "Curso abierto de derecho civil valenciano con certificado gratuito.",
+            course_id="course-v1:DerechoCivil+foral+2025",
+        )
+        is AccessType.free_with_certificate
+    )
+
+
+def test_netacad_strips_modality_banner_and_rejects_paid_graphql_service() -> None:
+    from providers.netacad import NetacadProvider
+    from schemas.models import AccessType
+
+    free_no_cert_meta = {
+        "getServiceBySlugCS": {
+            "data": {
+                "getServiceBySlugCS": {
+                    "attributes": [
+                        {
+                            "groupName": "default_grp",
+                            "attributes": {
+                                "price": "0",
+                                "hasCertificate": "false",
+                                "courseDuration": "12",
+                            },
+                        }
+                    ],
+                    "bundledTagTerms": [
+                        {"displayName": "Bahasa Indonesia (Indonesian)", "tagTypeName": "Course Language"},
+                        {"displayName": "Seguridad ofensiva", "tagTypeName": "Skills"},
+                    ],
+                    "marketingContents": [
+                        {
+                            "language": "es-XL",
+                            "displayName": "Hacker ético",
+                            "blocks": [
+                                {
+                                    "name": "description",
+                                    "value": (
+                                        "<p>Versión dirigida por un instructor Aprenda de un educador "
+                                        "para enriquecer y personalizar su experiencia de aprendizaje.</p>"
+                                        "<p>El panorama digital evoluciona rápidamente y requiere defensa activa.</p>"
+                                    ),
+                                }
+                            ],
+                        }
+                    ],
+                }
+            }
+        }
+    }
+    course = NetacadProvider._course_from_detail(
+        "",
+        "https://www.netacad.com/courses/ethical-hacker",
+        free_no_cert_meta,
+    )
+    assert course is not None
+    assert not (course.description or "").startswith("Versión dirigida")
+    assert "panorama digital" in (course.description or "")
+    assert course.access_type is AccessType.free_no_certificate
+    assert "Seguridad ofensiva" in (course.keywords or [])
+    assert all("Indonesian" not in kw for kw in (course.keywords or []))
+
+    paid_meta = {
+        "getServiceBySlugCS": {
+            "data": {
+                "getServiceBySlugCS": {
+                    "attributes": [
+                        {"groupName": "default_grp", "attributes": {"price": "199"}}
+                    ],
+                    "marketingContents": [
+                        {
+                            "language": "es-XL",
+                            "displayName": "Curso de pago",
+                            "shortDescription": "Descripción suficientemente larga de un curso comercial de pago.",
+                        }
+                    ],
+                }
+            }
+        }
+    }
+    assert (
+        NetacadProvider._course_from_detail(
+            "", "https://www.netacad.com/courses/paid-course", paid_meta
+        )
+        is None
+    )

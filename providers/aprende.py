@@ -19,7 +19,11 @@ from core.exceptions import NetworkError, ParsingError
 from core.extractor import detect_access_type
 from core.manifest import resolve_provider_access_type
 from core.quality import is_placeholder_course_title
-from schemas.models import Course, clean_text_field
+from schemas.models import (
+    AccessType,
+    Course,
+    clean_text_field,
+)
 from utils.logger import get_logger
 
 from .base import ProviderBase
@@ -27,6 +31,16 @@ from .base import ProviderBase
 logger = get_logger(__name__)
 
 DETAIL_CACHE_TTL_SECONDS = 30 * 24 * 3600
+_VOLATILE_CACHE_KEYS = frozenset(
+    {
+        "hitsAnonymousAprende",
+        "hitsAnonymousCapacitate",
+        "hitsAprende",
+        "hitsCapacitate",
+        "inscriptions",
+        "popularity",
+    }
+)
 _API_ROOT = "https://besvc.capacitateparaelempleo.org"
 _COURSES_URL = f"{_API_ROOT}/api/Courses?platformId=2"
 _API_HOSTS = ("besvc.capacitateparaelempleo.org",)
@@ -263,11 +277,7 @@ class AprendeProvider(ProviderBase):
                 in_language="es",
                 access_type=resolve_provider_access_type(
                     "aprende",
-                    detect_access_type(
-                        item.get("educationalCredentialAwarded")
-                        or item.get("credential")
-                        or item.get("certificate")
-                    ),
+                    AprendeProvider._detect_aprende_access(item),
                 ),
                 educational_level=level,
                 time_required=duration_value,
@@ -277,6 +287,33 @@ class AprendeProvider(ProviderBase):
         except (ValidationError, ValueError) as exc:
             logger.warning("Could not create Aprende Course for id=%s: %s", course_id, exc)
             return None
+
+    @staticmethod
+    def _detect_aprende_access(item: dict[str, Any]) -> AccessType | None:
+        if (
+            item.get("isFree") is False
+            or item.get("isAccessibleForFree") is False
+            or (
+                isinstance(item.get("price"), (int, float))
+                and not isinstance(item.get("price"), bool)
+                and float(item["price"]) > 0
+            )
+        ):
+            raise ValueError("El curso no es accesible gratuitamente.")
+        cred_signal = next(
+            (
+                item[k]
+                for k in (
+                    "educationalCredentialAwarded",
+                    "credential",
+                    "certificate",
+                    "hasCertificate",
+                )
+                if k in item and item[k] is not None
+            ),
+            None,
+        )
+        return detect_access_type(cred_signal) if cred_signal is not None else None
 
     def scrape(
         self,
@@ -326,15 +363,34 @@ class AprendeProvider(ProviderBase):
                         continue
                     seen_ids.add(id_key)
 
-                course = self._map_to_course(record)
-                if course is None:
-                    continue
-
-                needs_detail = (
-                    course.description is None
-                    or len(course.description) < 20
-                    or course.category == "Pendiente_Categoria"
+                raw_desc = record.get("description")
+                pre_desc = (
+                    _clean_aprende_description(raw_desc)
+                    if isinstance(raw_desc, str)
+                    else None
                 )
+                course: Course | None = None
+                if pre_desc is not None and len(pre_desc) >= 20:
+                    course = self._map_to_course(record)
+                    if course is None:
+                        continue
+                    needs_detail = (
+                        course.description is None
+                        or len(course.description) < 20
+                        or course.category == "Pendiente_Categoria"
+                    )
+                else:
+                    if self._is_non_course_item(record):
+                        logger.debug("Skipping Aprende non-course record id=%s", course_id)
+                        continue
+                    if not isinstance(raw_name, str) or not raw_name.strip():
+                        logger.warning("Skipping Aprende record with missing name (id=%s).", course_id)
+                        continue
+                    if not (isinstance(course_id, (int, str)) and str(course_id).isdigit()):
+                        logger.warning("Skipping Aprende record with invalid id (%s).", course_id)
+                        continue
+                    needs_detail = True
+
                 if needs_detail and isinstance(course_id, (int, str)):
                     detail = self._cached_detail(
                         crawler,
@@ -359,7 +415,12 @@ class AprendeProvider(ProviderBase):
                             continue
                         if self._sector_name(detail) is None:
                             merged["sector"] = record.get("sector")
-                        course = self._map_to_course(merged) or course
+                        course = self._map_to_course(merged) or course or self._map_to_course(record)
+                    elif course is None:
+                        course = self._map_to_course(record)
+
+                if course is None:
+                    continue
 
                 if is_placeholder_course_title(course.name):
                     logger.debug(
@@ -383,9 +444,14 @@ class AprendeProvider(ProviderBase):
     ) -> dict[str, Any] | None:
         cache_path: Path | None = None
         if cache_root is not None:
+            stable_record = {
+                key: value
+                for key, value in record.items()
+                if key not in _VOLATILE_CACHE_KEYS
+            }
             fingerprint = hashlib.sha256(
                 json.dumps(
-                    record,
+                    stable_record,
                     ensure_ascii=False,
                     sort_keys=True,
                     separators=(",", ":"),

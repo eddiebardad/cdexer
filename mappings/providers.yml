@@ -6,7 +6,7 @@ providers:
       - learn.microsoft.com
     default_language: es
     default_access_type: Gratis con certificado
-    access_type_mode: fixed
+    access_type_mode: detect
     recommended_limit: 100
     requires_browser: false
     datacenter_waf_sensitive: false
@@ -21,7 +21,7 @@ providers:
       - open.edu
     default_language: en
     default_access_type: Gratis con certificado
-    access_type_mode: fixed
+    access_type_mode: detect
     recommended_limit: 100
     requires_browser: true
     datacenter_waf_sensitive: true
@@ -40,7 +40,7 @@ providers:
       - www.aprende.org
     default_language: es
     default_access_type: Gratis con certificado
-    access_type_mode: fixed
+    access_type_mode: detect
     recommended_limit: 100
     requires_browser: false
     datacenter_waf_sensitive: false
@@ -55,7 +55,7 @@ providers:
       - freecodecamp.org
     default_language: es
     default_access_type: Gratis con certificado
-    access_type_mode: fixed
+    access_type_mode: detect
     recommended_limit: 13
     requires_browser: false
     datacenter_waf_sensitive: false
@@ -113,7 +113,7 @@ providers:
       - netacad.com
     default_language: en
     default_access_type: Gratis con certificado
-    access_type_mode: fixed
+    access_type_mode: detect
     recommended_limit: 100
     requires_browser: true
     datacenter_waf_sensitive: false
@@ -178,7 +178,7 @@ providers:
       - api-manager.universia.net
     default_language: es
     default_access_type: Gratis con certificado
-    access_type_mode: fixed
+    access_type_mode: detect
     recommended_limit: 100
     requires_browser: false
     datacenter_waf_sensitive: false
@@ -199,7 +199,10 @@ providers:
             description: description
             summary: summary
             learning_goals: learningGoals
+            category_hint: primaryCategory
             duration: duration
             educational_level: educationalLevel
+            image: image
             in_language: defaultLanguage
-          max_pages: 100
+            in_languages: languages
+          max_pages: 500

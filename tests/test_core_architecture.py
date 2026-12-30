@@ -82,7 +82,7 @@ def test_provider_manifest_is_valid_and_drivers_are_registered() -> None:
     assert manifest["netacad"].requires_browser is True
     assert all(
         definition.default_access_type is AccessType.free_with_certificate
-        and definition.access_type_mode == "fixed"
+        and definition.access_type_mode == "detect"
         for definition in (
             manifest["ms_learn"],
             manifest["openlearn"],
@@ -540,7 +540,9 @@ def test_strategy_runner_applies_fixed_provider_access_type_and_rehashes(
     monkeypatch: pytest.MonkeyPatch,
     provider_id: str,
 ) -> None:
-    provider = load_provider_manifest()[provider_id]
+    manifest_provider = load_provider_manifest()[provider_id]
+    assert manifest_provider.access_type_mode == "detect"
+    provider = manifest_provider.model_copy(update={"access_type_mode": "fixed"})
     original = Course(
         name="Course without explicit credential",
         url=f"https://{provider.allowed_hosts[0]}/course/fixed",
@@ -578,6 +580,14 @@ def test_strategy_runner_applies_fixed_provider_access_type_and_rehashes(
     assert course.educational_credential_awarded == "Gratis con certificado"
     assert course.content_hash == expected.content_hash
     assert course.content_hash != original.content_hash
+
+    detected_course = StrategyRunner({provider_id: manifest_provider}).run(
+        provider_id,
+        object(),
+        manifest_provider.base_url,
+    )[0]
+    assert detected_course.access_type is AccessType.free_no_certificate
+    assert detected_course.content_hash == original.content_hash
 
 
 @pytest.mark.parametrize("access_type", list(AccessType))

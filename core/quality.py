@@ -13,7 +13,12 @@ from pydantic import ValidationError
 
 from core.exceptions import QualityGateError
 from core.manifest import ProviderDefinition
-from schemas.models import MAX_COURSE_TITLE_LENGTH, Course, resolve_language
+from schemas.models import (
+    MAX_COURSE_TITLE_LENGTH,
+    Course,
+    compute_course_content_hash,
+    resolve_language,
+)
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -186,16 +191,42 @@ class BatchQualityGate:
         course: Course,
         provider: ProviderDefinition,
     ) -> Course:
+        target_language = course.in_language or provider.default_language
+        target_access_type = (
+            provider.default_access_type
+            if provider.access_type_mode == "fixed"
+            else course.access_type
+        )
+        if (
+            course.content_hash
+            and course.provider == provider.name
+            and course.in_language is not None
+            and course.in_language == target_language
+            and course.access_type == target_access_type
+            and "Idioma no identificado" not in course.review_notes
+            and course.content_hash
+            == compute_course_content_hash(
+                name=course.name,
+                provider=course.provider,
+                authors=course.authors,
+                category=course.category,
+                keywords=course.keywords,
+                access_type=course.access_type,
+                educational_level=course.educational_level,
+                time_required=course.time_required,
+                in_language=course.in_language,
+                description=course.description,
+                course_prerequisites=course.course_prerequisites,
+                in_languages=course.in_languages,
+            )
+        ):
+            return course
         return Course.model_validate(
             {
                 **course.model_dump(),
                 "provider": provider.name,
-                "in_language": course.in_language or provider.default_language,
-                "access_type": (
-                    provider.default_access_type
-                    if provider.access_type_mode == "fixed"
-                    else course.access_type
-                ),
+                "in_language": target_language,
+                "access_type": target_access_type,
             }
         )
 

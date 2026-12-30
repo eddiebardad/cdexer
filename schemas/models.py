@@ -70,24 +70,37 @@ def get_vocab_map() -> dict[str, Any]:
     vocab_path = Path(__file__).resolve().parent.parent / "mappings" / "vocab_map.yml"
     if not vocab_path.exists():
         raise FileNotFoundError(f"Archivo de vocabulario no encontrado en {vocab_path}")
+    loader_cls: Any = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
     with open(vocab_path, encoding="utf-8") as f:
-        data = yaml.safe_load(f)
+        data = yaml.load(f, Loader=loader_cls)
     return data or {}
 
 
 # ==============================================================================
 # Helpers de normalización de texto y matching con límites de palabra
 # ==============================================================================
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+_WHITESPACE_RE = re.compile(r"\s+")
+_DOTTED_ACRONYM_RE = re.compile(r"(?<![a-z0-9])(?:[a-z]\.\s*)+[a-z]\.?(?![a-z0-9])")
+_DOT_SPACE_RE = re.compile(r"[.\s]")
+_NON_MATCH_CHARS_RE = re.compile(r"[^a-z0-9+#&]+")
+
+
 def clean_text_field(text: str | None) -> str | None:
     """
     Limpia entidades HTML, retira etiquetas HTML y colapsa espacios en blanco.
     Devuelve None si el resultado está vacío.
     """
-    if not text or not str(text).strip():
+    if not text:
         return None
-    t = unicodedata.normalize("NFC", html.unescape(str(text)))
-    t = re.sub(r"<[^>]+>", " ", t)
-    t = re.sub(r"\s+", " ", t).strip()
+    raw = str(text)
+    if not raw.strip():
+        return None
+    unescaped = html.unescape(raw) if "&" in raw else raw
+    t = unescaped if unescaped.isascii() else unicodedata.normalize("NFC", unescaped)
+    if "<" in t:
+        t = _HTML_TAG_RE.sub(" ", t)
+    t = _WHITESPACE_RE.sub(" ", t).strip()
     return t if t else None
 
 
@@ -111,16 +124,21 @@ def clean_and_dedup_list(items: list[str] | None) -> list[str] | None:
     return deduped if deduped else None
 
 
+@functools.lru_cache(maxsize=8192)
 def normalize_text_for_matching(text: str) -> str:
     """Normalize accents, dotted initials, and punctuation for lexical matching."""
-    nfkd = unicodedata.normalize("NFKD", text.lower())
-    normalized = "".join(c for c in nfkd if not unicodedata.combining(c))
-    normalized = re.sub(
-        r"(?<![a-z0-9])(?:[a-z]\.\s*)+[a-z]\.?(?![a-z0-9])",
-        lambda match: re.sub(r"[.\s]", "", match.group()),
-        normalized,
-    )
-    return re.sub(r"[^a-z0-9+#&]+", " ", normalized).strip()
+    lowered = text.lower()
+    if lowered.isascii():
+        normalized = lowered
+    else:
+        nfkd = unicodedata.normalize("NFKD", lowered)
+        normalized = "".join(c for c in nfkd if not unicodedata.combining(c))
+    if "." in normalized:
+        normalized = _DOTTED_ACRONYM_RE.sub(
+            lambda match: _DOT_SPACE_RE.sub("", match.group()),
+            normalized,
+        )
+    return _NON_MATCH_CHARS_RE.sub(" ", normalized).strip()
 
 
 def match_synonym_boundary(synonym: str, text: str) -> bool:
@@ -134,19 +152,45 @@ def match_synonym_boundary(synonym: str, text: str) -> bool:
 
 
 @functools.lru_cache(maxsize=4096)
-def _compiled_synonym_pattern(synonym: str) -> re.Pattern[str]:
-    normalized = normalize_text_for_matching(synonym)
+def _compiled_normalized_pattern(normalized: str) -> re.Pattern[str]:
     return re.compile(rf"(?<![a-z0-9]){re.escape(normalized)}(?![a-z0-9])")
+
+
+@functools.lru_cache(maxsize=4096)
+def _compiled_synonym_pattern(synonym: str) -> re.Pattern[str]:
+    return _compiled_normalized_pattern(normalize_text_for_matching(synonym))
+
+
+class _LazySynonymPattern:
+    __slots__ = ("_compiled", "_normalized")
+
+    def __init__(self, normalized: str) -> None:
+        self._normalized = normalized
+        self._compiled: re.Pattern[str] | None = None
+
+    @property
+    def pattern(self) -> str:
+        return rf"(?<![a-z0-9]){re.escape(self._normalized)}(?![a-z0-9])"
+
+    def search(self, string: str) -> re.Match[str] | None:
+        compiled = self._compiled
+        if compiled is None:
+            compiled = _compiled_normalized_pattern(self._normalized)
+            self._compiled = compiled
+        return compiled.search(string)
+
+
+_SynonymPattern = re.Pattern[str] | _LazySynonymPattern
 
 
 def _category_match_index(
     vocab: dict[str, Any],
-) -> tuple[tuple[str, str, int, re.Pattern[str]], ...]:
+) -> tuple[tuple[str, str, int, _SynonymPattern], ...]:
     global _CATEGORY_INDEX_SOURCE, _CATEGORY_INDEX
     if _CATEGORY_INDEX_SOURCE is vocab:
         return _CATEGORY_INDEX
 
-    entries: list[tuple[str, str, int, re.Pattern[str]]] = []
+    entries: list[tuple[str, str, int, _SynonymPattern]] = []
     for category in vocab.get("categories", []):
         canonical = category.get("canonical")
         if not isinstance(canonical, str) or not canonical:
@@ -168,10 +212,9 @@ def _category_match_index(
                 continue
             normalized = normalize_text_for_matching(synonym)
             if normalized:
-                pattern = re.compile(
-                    rf"(?<![a-z0-9]){re.escape(normalized)}(?![a-z0-9])"
+                entries.append(
+                    (canonical, normalized, len(normalized), _LazySynonymPattern(normalized))
                 )
-                entries.append((canonical, normalized, len(normalized), pattern))
     _CATEGORY_INDEX_SOURCE = vocab
     _CATEGORY_INDEX = tuple(entries)
     return _CATEGORY_INDEX
@@ -179,13 +222,13 @@ def _category_match_index(
 
 def _category_token_index(
     vocab: dict[str, Any],
-) -> dict[str, tuple[tuple[str, str, int, re.Pattern[str], tuple[str, ...], int], ...]]:
+) -> dict[str, tuple[tuple[str, str, int, _SynonymPattern, tuple[str, ...], int], ...]]:
     global _CATEGORY_TOKEN_SOURCE, _CATEGORY_TOKEN_INDEX
     if _CATEGORY_TOKEN_SOURCE is vocab:
         return _CATEGORY_TOKEN_INDEX
 
     token_entries: dict[
-        str, list[tuple[str, str, int, re.Pattern[str], tuple[str, ...], int]]
+        str, list[tuple[str, str, int, _SynonymPattern, tuple[str, ...], int]]
     ] = {}
     for order, (canonical, normalized, specificity, pattern) in enumerate(
         _category_match_index(vocab)
@@ -203,33 +246,36 @@ def _category_token_index(
 
 
 _CATEGORY_INDEX_SOURCE: dict[str, Any] | None = None
-_CATEGORY_INDEX: tuple[tuple[str, str, int, re.Pattern[str]], ...] = ()
+_CATEGORY_INDEX: tuple[tuple[str, str, int, _SynonymPattern], ...] = ()
 _CATEGORY_TOKEN_SOURCE: dict[str, Any] | None = None
 _CATEGORY_TOKEN_INDEX: dict[
-    str, tuple[tuple[str, str, int, re.Pattern[str], tuple[str, ...], int], ...]
+    str, tuple[tuple[str, str, int, _SynonymPattern, tuple[str, ...], int], ...]
 ] = {}
 
 
-def _has_boundary_match(pattern: re.Pattern[str], normalized_text: str) -> bool:
+def _has_boundary_match(pattern: _SynonymPattern, normalized_text: str) -> bool:
     return bool(pattern.search(normalized_text))
 
 
 def _matching_category_entries(
     normalized_text: str,
     token_index: dict[
-        str, tuple[tuple[str, str, int, re.Pattern[str], tuple[str, ...], int], ...]
+        str, tuple[tuple[str, str, int, _SynonymPattern, tuple[str, ...], int], ...]
     ],
-) -> list[tuple[str, str, int, re.Pattern[str], tuple[str, ...], int]]:
-    text_tokens = normalized_text.split()
-    matches: list[tuple[str, str, int, re.Pattern[str], tuple[str, ...], int]] = []
+) -> list[tuple[str, str, int, _SynonymPattern, tuple[str, ...], int]]:
+    text_tokens = tuple(normalized_text.split())
+    matches: list[tuple[str, str, int, _SynonymPattern, tuple[str, ...], int]] = []
     seen_orders: set[int] = set()
     for start, first_token in enumerate(text_tokens):
-        for entry in token_index.get(first_token, ()):
+        candidates = token_index.get(first_token)
+        if not candidates:
+            continue
+        for entry in candidates:
             _, _, _, pattern, tokens, order = entry
             if order in seen_orders:
                 continue
             end = start + len(tokens)
-            if text_tokens[start:end] == list(tokens) and _has_boundary_match(
+            if text_tokens[start:end] == tokens and _has_boundary_match(
                 pattern,
                 normalized_text,
             ):

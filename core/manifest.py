@@ -104,7 +104,9 @@ class _SitemapJsonDetailParams(_SafePatternParams):
             "category_hint",
             "duration",
             "educational_level",
+            "image",
             "in_language",
+            "in_languages",
         }
         unknown = set(value) - supported_fields
         if unknown:

@@ -205,10 +205,29 @@ class MicrosoftLearnProvider(ProviderBase):
                 access_type=resolve_provider_access_type(
                     "ms_learn",
                     detect_access_type(
-                        item.get("educationalCredentialAwarded")
-                        or item.get("credential")
-                        or item.get("certificate")
+                        next(
+                            (
+                                item[k]
+                                for k in (
+                                    "educationalCredentialAwarded",
+                                    "credential",
+                                    "certificate",
+                                    "hasCertificate",
+                                )
+                                if k in item and item[k] is not None
+                            ),
+                            None,
+                        )
                     ),
+                ),
+                is_accessible_for_free=not (
+                    item.get("isFree") is False
+                    or item.get("isAccessibleForFree") is False
+                    or (
+                        isinstance(item.get("price"), (int, float))
+                        and not isinstance(item.get("price"), bool)
+                        and float(item["price"]) > 0
+                    )
                 ),
             )
         except ValueError as exc:

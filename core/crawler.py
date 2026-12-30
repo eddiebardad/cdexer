@@ -810,7 +810,8 @@ class Crawler:
             if remaining <= 0:
                 raise NetworkError(f"Request exceeded its time budget for {url}")
             self._validate_safe_url(current_url, allowed_hosts, reject_login_path)
-            self._wait_for_courtesy_delay(deadline)
+            if redirect_count == 0:
+                self._wait_for_courtesy_delay(deadline)
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise NetworkError(f"Request exceeded its time budget for {url}")

@@ -27,10 +27,12 @@ from core.exceptions import (
     WAFChallengeError,
 )
 from core.extractor import (
+    detect_access_type,
     detect_access_type_from_html,
     extract_course_candidates,
     extract_itemlist_entries,
     extract_json_catalog_urls,
+    get_parsed_html,
     is_usable_description_text,
     resolve_fallback_language,
 )
@@ -60,6 +62,8 @@ from utils.logger import get_logger
 logger = get_logger(__name__)
 MAX_SITEMAP_URLS = 50_000
 MAX_HTML_CATALOG_URLS = 5_000
+_DEFAULT_CRAWLER = Crawler
+_DEFAULT_CRAWLER_GET = Crawler.get
 
 Driver = Callable[
     [Any, str, ProviderDefinition, dict[str, Any], int, bool],
@@ -1109,6 +1113,58 @@ def _sitemap_json_detail(
                         keywords=[*keywords, *learning_goals],
                         title=name,
                     )
+                    explicit_free = True
+                    for free_key in ("isAccessibleForFree", "isFree", "free"):
+                        raw_flag = record.get(free_key)
+                        if raw_flag is False or (
+                            isinstance(raw_flag, str)
+                            and raw_flag.strip().casefold() in {"false", "0", "no"}
+                        ):
+                            explicit_free = False
+                    for price_key in ("price", "cost", "fee", "tuition"):
+                        raw_price = record.get(price_key)
+                        if isinstance(raw_price, (int, float)) and not isinstance(
+                            raw_price, bool
+                        ):
+                            if float(raw_price) > 0:
+                                explicit_free = False
+                        elif isinstance(raw_price, str) and re.fullmatch(
+                            r"\s*[1-9]\d*(?:[.,]\d+)?\s*", raw_price
+                        ):
+                            explicit_free = False
+                    if not explicit_free:
+                        logger.info(
+                            "sitemap_json_detail skipped paid course record url=%s",
+                            course_url,
+                        )
+                        continue
+                    cred_signal = next(
+                        (
+                            record[k]
+                            for k in (
+                                "educationalCredentialAwarded",
+                                "credential",
+                                "certificate",
+                                "hasCertificate",
+                            )
+                            if k in record and record[k] is not None
+                        ),
+                        None,
+                    )
+                    detected_json_access = (
+                        detect_access_type(cred_signal)
+                        if cred_signal is not None
+                        else detect_access_type(
+                            f"{_detail_text(record.get('summary')) or ''} {description or ''}"
+                        )
+                    )
+                    resolved_json_access = (
+                        provider.default_access_type
+                        if provider.access_type_mode == "fixed"
+                        or detected_json_access is None
+                        else detected_json_access
+                    )
+                    mapped_languages = _detail_text_list(mapped.get("in_languages"))
                     course_values: dict[str, Any] = {
                         "name": name,
                         "description": description,
@@ -1119,6 +1175,9 @@ def _sitemap_json_detail(
                         ),
                         "time_required": _detail_duration(mapped.get("duration")),
                         "in_language": _detail_text(mapped.get("in_language")),
+                        "in_languages": mapped_languages or None,
+                        "image": _detail_text(mapped.get("image")),
+                        "access_type": resolved_json_access,
                         "url": course_url,
                     }
                     course = CoursehoodGate.make_course(
@@ -1539,17 +1598,7 @@ def _html_catalog(
                                     )
                                     continue
                         if secondary_navigation_page and not used_browser_fallback:
-                            static_soup = Parser.parse_html(html)
-                            has_static_course = CoursehoodGate.parse_page(
-                                html,
-                                page_url,
-                                _course_defaults(provider),
-                                profile_params,
-                                allow_dom_fallback=bool(
-                                    params.get("allow_dom_fallback", True)
-                                ),
-                                card_hint=card_hint,
-                            )
+                            static_soup = get_parsed_html(html).soup
                             static_catalog_links = Parser.extract_catalog_links(
                                 static_soup,
                                 page_url,
@@ -1564,6 +1613,20 @@ def _html_catalog(
                                 or any(
                                     not _is_same_path_pagination_url(page_url, link)
                                     for link in static_catalog_links
+                                )
+                            )
+                            has_static_course = (
+                                None
+                                if has_static_links
+                                else CoursehoodGate.parse_page(
+                                    html,
+                                    page_url,
+                                    _course_defaults(provider),
+                                    profile_params,
+                                    allow_dom_fallback=bool(
+                                        params.get("allow_dom_fallback", True)
+                                    ),
+                                    card_hint=card_hint,
                                 )
                             )
                             if has_static_course is None and not has_static_links:
@@ -1591,20 +1654,30 @@ def _html_catalog(
                                         pagination_path_key
                                     )
                         profile_params = _fallback_profile_params(params, page_url)
-                        parsed = CoursehoodGate.parse_page(
-                            html,
-                            page_url,
-                            _course_defaults(provider),
-                            profile_params,
-                            allow_dom_fallback=bool(params.get("allow_dom_fallback", True)),
-                            card_hint=card_hint,
+                        matches_detail_profile = _matches_profile_url(page_url, profile_params)
+                        potential_info_fallback = (
+                            course_info_fallback_url(requested_url)
+                            if page_url == requested_url
+                            else None
+                        )
+                        parsed = (
+                            CoursehoodGate.parse_page(
+                                html,
+                                page_url,
+                                _course_defaults(provider),
+                                profile_params,
+                                allow_dom_fallback=bool(params.get("allow_dom_fallback", True)),
+                                card_hint=card_hint,
+                            )
+                            if (matches_detail_profile or potential_info_fallback is not None)
+                            else None
                         )
                         if (
                             parsed is None
-                            and page_url == requested_url
+                            and potential_info_fallback is not None
                             and CoursehoodGate._is_login_wall(html, requested_url)
                         ):
-                            fallback_url = course_info_fallback_url(requested_url)
+                            fallback_url = potential_info_fallback
                             if (
                                 fallback_url is not None
                                 and _safe_course_url(crawler, provider, fallback_url)
@@ -1645,7 +1718,7 @@ def _html_catalog(
                             continue
                         if depth >= 2:
                             continue
-                        soup = Parser.parse_html(html)
+                        soup = get_parsed_html(html).soup
                         for hint in Parser.extract_catalog_cards(
                             soup,
                             page_url,
@@ -2094,14 +2167,107 @@ def _parse_iso_datetime(value: object) -> datetime | None:
             return None
 
 
+_OPENEDX_INSTITUTIONAL_BLOCK_RE = re.compile(
+    r"\bNOTA\s+IMPORTANTE(?:\s+DEL\s+MOOC)?\b"
+    r"|Universitat\s+Polit[eéè]cnica\s+de\s+Val[eè]ncia\s+se\s+ha\s+incorporado"
+    r"|edici[oó]n\s+de\s+cursos\s+de\s+upvx\s+ser[aá]\s+en\s+edx\.org"
+    r"|Para\s+acceder\s+al\s+curso\s+pulsa\s+el\s+bot[oó]n\s+situado\s+arriba"
+    r"|Si\s+ya\s+te\s+hab[ií]as\s+registrado\s+en\s+la\s+plataforma\s+MOOC\s+upvx"
+    r"|pulsa\s+en\s+\W*Ver\s+curso\W*\s+e\s+inscr[ií]bete\s+en\s+edx"
+    r"|redirigido\s+directamente\s+al\s+curso\s+en\s+edx\.org"
+    r"|usando\s+este\s+enlace\s+no\s+ver[aá]s\s+este\s+mensaje",
+    re.IGNORECASE,
+)
+_OPENEDX_SHORT_META_TAG_RE = re.compile(r"##([^%#]+?)(?:%%(.+))?$", re.DOTALL)
+_OPENEDX_STUB_DESC_RE = re.compile(
+    r"^(?:MOOC\.?\s*)?(?:\d+(?:[.,]\d+)?\s*(?:semanas?|weeks?)\.?\s*)?"
+    r"(?:\d+(?:[.,]\d+)?\s*(?:horas?|hours?)(?:\s+equivalentes)?\.?\s*)?"
+    r"(?:Ver\s+detalles(?:\s+del\s+curso)?|See\s+details)\.?\s*$",
+    re.IGNORECASE,
+)
+
+
+def _openedx_media_image(payload: Any) -> str | None:
+    if not isinstance(payload, dict):
+        return None
+    media = payload.get("media")
+    if not isinstance(media, dict):
+        return None
+    image = media.get("image")
+    if not isinstance(image, dict):
+        return None
+    raw = image.get("raw")
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip()
+    return None
+
+
+def _openedx_extract_short_meta(raw_short: object) -> tuple[str, str | None]:
+    raw_text = str(raw_short or "").strip()
+    if not raw_text:
+        return "", None
+    subject: str | None = None
+    tag_match = _OPENEDX_SHORT_META_TAG_RE.search(raw_text)
+    if tag_match:
+        candidate_subj = clean_text_field(tag_match.group(1))
+        if candidate_subj:
+            subject = candidate_subj
+        raw_text = raw_text[: tag_match.start()].strip()
+    cleaned = _openedx_clean_description(raw_text)
+    if _OPENEDX_STUB_DESC_RE.fullmatch(cleaned):
+        return "", subject
+    return cleaned, subject
+
+
+def _openedx_extract_hours(short_raw: object, overview_text: str) -> str | None:
+    for blob in (str(short_raw or ""), overview_text):
+        if not blob:
+            continue
+        match = re.search(
+            r"\b(\d+(?:[.,]\d+)?)\s*(?:horas?|hours?)\s+"
+            r"(?:equivalentes|estimadas|de\s+trabajo|totales|de\s+estudio|en\s+total)\b"
+            r"|\b(?:duraci[oó]n(?:\s+estimada)?|carga\s+lectiva|workload|effort)"
+            r"\s*:?\s*(\d+(?:[.,]\d+)?)\s*(?:horas?|hours?)\b",
+            blob,
+            re.IGNORECASE,
+        )
+        if match:
+            raw_num = (match.group(1) or match.group(2) or "").replace(",", ".")
+            try:
+                hours = float(raw_num)
+            except ValueError:
+                continue
+            if 0 < hours <= 2000 and not re.search(
+                rf"{re.escape(raw_num)}\s*(?:horas?|hours?)\s*(?:por|a\s+la|/|per)\s*(?:semana|week)",
+                blob.replace(",", "."),
+                re.IGNORECASE,
+            ):
+                return format_iso_duration_minutes(int(round(hours * 60)))
+    return None
+
+
 def _openedx_clean_description(value: object) -> str:
-    text = str(value or "")
-    text = re.sub(r"<style\b[^>]*>.*?</style>", "", text, flags=re.I | re.S)
-    text = re.sub(r"<script\b[^>]*>.*?</script>", "", text, flags=re.I | re.S)
-    text = clean_text_field(text) or ""
+    raw = str(value or "")
+    raw = _OPENEDX_SHORT_META_TAG_RE.sub("", raw)
+    raw = re.sub(r"<style\b[^>]*>.*?</style>", "", raw, flags=re.I | re.S)
+    raw = re.sub(r"<script\b[^>]*>.*?</script>", "", raw, flags=re.I | re.S)
+
+    def _strip_institutional_tag(match: re.Match[str]) -> str:
+        plain = clean_text_field(match.group(0)) or ""
+        if len(plain) < 450 and _OPENEDX_INSTITUTIONAL_BLOCK_RE.search(plain):
+            return " "
+        return match.group(0)
+
+    raw = re.sub(
+        r"<(?:p|h[1-6])\b[^>]*>.*?</(?:p|h[1-6])>",
+        _strip_institutional_tag,
+        raw,
+        flags=re.I | re.S,
+    )
+    text = clean_text_field(raw) or ""
     institutional_markers = (
-        r"\bNOTA\s+IMPORTANTE\s+DEL\s+MOOC\b",
-        r"La\s+Universitat\s+Politécnica\s+de\s+València\s+se\s+ha\s+incorporado",
+        r"\bNOTA\s+IMPORTANTE(?:\s+DEL\s+MOOC)?\b",
+        r"La\s+Universitat\s+Polit[eéè]cnica\s+de\s+Val[eè]ncia\s+se\s+ha\s+incorporado",
         r"consorcio\s+edx\.org",
     )
     institutional_start = None
@@ -2113,8 +2279,9 @@ def _openedx_clean_description(value: object) -> str:
         prefix = text[:institutional_start].strip()
         suffix = text[institutional_start:]
         section_match = re.search(
-            r"(?is)(Sobre\s+este\s+Curso|Descripción\s+del\s+curso|"
-            r"About\s+this\s+course|Description\s+of\s+the\s+MOOC|Resumen|Objetivos)",
+            r"(?is)(Sobre\s+este\s+Curso|Descripci[oó]n(?:\s+del\s+curso)?|"
+            r"About\s+this\s+course|Description(?:\s+of\s+the\s+MOOC)?|"
+            r"Presentaci[oó]n|Introducci[oó]n|Resumen|Objetivos)",
             suffix,
         )
         if section_match:
@@ -2122,47 +2289,67 @@ def _openedx_clean_description(value: object) -> str:
                 f"{prefix}\n{suffix[section_match.start():]}"
             ) or ""
         else:
-            text = prefix
+            cleaned_suffix = re.sub(
+                r"^(?:NOTA\s+IMPORTANTE.*?(?:edx\.org[^.]*(?:\.|$)|arriba(?:\.|$)|upvx[^.]*(?:\.|$)))+\s*",
+                "",
+                suffix,
+                flags=re.I | re.S,
+            ).strip()
+            if _OPENEDX_INSTITUTIONAL_BLOCK_RE.search(cleaned_suffix) and len(cleaned_suffix) < 450:
+                cleaned_suffix = ""
+            text = clean_text_field(f"{prefix} {cleaned_suffix}".strip()) or prefix
     preambles = (
         r"^AVISO:\s*Este curso es de autoaprendizaje.*?(?:\n|$)",
         r"^Este curso no dispone de acreditaciones\.?.*(?:\n|$)",
         r"^Sobre este Curso\s*:?\s*",
-        r"^Descripción del curso\s*:?\s*",
+        r"^Descripci[oó]n(?:\s+del\s+curso)?\s*:?\s*",
         r"^About this course\s*:?\s*",
-        r"^Description of the MOOC\s*:?\s*",
+        r"^Description(?:\s+of\s+the\s+MOOC)?\s*:?\s*",
+        r"^Presentaci[oó]n\s*:?\s*",
     )
     for pattern in preambles:
         text = re.sub(pattern, "", text, count=1, flags=re.I | re.S)
-    return clean_text_field(text) or ""
+    final_text = clean_text_field(text) or ""
+    if _OPENEDX_STUB_DESC_RE.fullmatch(final_text):
+        return ""
+    return final_text
+
+
+_OPENEDX_ID_LANG_RE = re.compile(
+    r"(?:^|[_+])(EN|ENG|ES|ESP|SPA|IT|ITA|LI|LIT|RU|RUS|RO|RON|TR|TUR|"
+    r"DE|DEU|GER|DEN|FR|FRA|FRE|PT|POR|CA|CAT|VAL|GR|GRE|ELL|EL|AR|ARA|ZH|CHI)"
+    r"(?=[_+0-9-]|$)"
+)
+_OPENEDX_LANG_TOKENS = {
+    "en": "en", "eng": "en",
+    "es": "es", "esp": "es", "spa": "es",
+    "it": "it", "ita": "it",
+    "li": "lt", "lit": "lt",
+    "ru": "ru", "rus": "ru",
+    "ro": "ro", "ron": "ro",
+    "tr": "tr", "tur": "tr",
+    "de": "de", "deu": "de", "ger": "de", "den": "de",
+    "fr": "fr", "fra": "fr", "fre": "fr",
+    "pt": "pt", "por": "pt",
+    "ca": "ca", "cat": "ca", "val": "ca",
+    "gr": "el", "gre": "el", "ell": "el", "el": "el",
+    "ar": "ar", "ara": "ar",
+    "zh": "zh", "chi": "zh",
+}
+
+
+def _openedx_explicit_id_language(course_id: str) -> str | None:
+    for token in _OPENEDX_ID_LANG_RE.findall(course_id):
+        normalized = _OPENEDX_LANG_TOKENS.get(token.casefold())
+        if normalized:
+            return normalized
+    return None
 
 
 def _openedx_real_language(course_id: str, name: str, overview: str) -> str:
-    explicit_tokens = re.findall(
-        r"(?:^|[_+])(EN|ENG|ES|ESP|SPA|IT|ITA|LI|LIT|RU|RUS|RO|RON|TR|TUR|"
-        r"DE|DEU|GER|DEN|FR|FRA|FRE|PT|POR|CA|CAT|VAL|GR|GRE|ELL|EL|AR|ARA|ZH|CHI)"
-        r"(?=[_+0-9-]|$)",
-        course_id,
-    )
-    language_tokens = {
-        "en": "en", "eng": "en",
-        "es": "es", "esp": "es", "spa": "es",
-        "it": "it", "ita": "it",
-        "li": "lt", "lit": "lt",
-        "ru": "ru", "rus": "ru",
-        "ro": "ro", "ron": "ro",
-        "tr": "tr", "tur": "tr",
-        "de": "de", "deu": "de", "ger": "de", "den": "de",
-        "fr": "fr", "fra": "fr", "fre": "fr",
-        "pt": "pt", "por": "pt",
-        "ca": "ca", "cat": "ca", "val": "ca",
-        "gr": "el", "gre": "el", "ell": "el", "el": "el",
-        "ar": "ar", "ara": "ar",
-        "zh": "zh", "chi": "zh",
-    }
-    for token in explicit_tokens:
-        normalized = language_tokens[token.casefold()]
-        if normalized:
-            return normalized
+    explicit = _openedx_explicit_id_language(course_id)
+    if explicit is not None:
+        return explicit
 
     combined = _openedx_clean_description(f"{name}\n{overview}")
     if re.search(r"[\u0370-\u03ff]", combined):
@@ -2251,28 +2438,52 @@ def _openedx_real_language(course_id: str, name: str, overview: str) -> str:
     return "es"
 
 
-def _openedx_access_type(overview: str) -> AccessType:
+def _openedx_access_type(
+    overview: str,
+    *,
+    course_id: str = "",
+    default: AccessType = AccessType.free_audit_paid_certificate,
+) -> AccessType:
     lowered = overview.casefold()
     no_certificate = (
-        "no dispone de acreditaciones", "sin certificado", "no ofrece certificado",
-        "does not provide certificate", "does not offer certificate",
+        "no dispone de acreditaciones",
+        "sin certificado",
+        "no ofrece certificado",
+        "no otorga certificado",
+        "no se emite certificado",
+        "does not provide certificate",
+        "does not offer certificate",
     )
     if any(marker in lowered for marker in no_certificate):
         return AccessType.free_no_certificate
-    paid_certificate_listener = (
-        "verificable" in lowered and "gratuita" in lowered
-        or "certificate" in lowered and "free audit" in lowered
-        or "pago" in lowered and "certificado" in lowered
-    )
-    if paid_certificate_listener:
-        return AccessType.free_audit_paid_certificate
     free_certificate = (
-        "certificado gratuito", "certificate free", "free certificate",
+        "certificado gratuito",
+        "credencial gratuita",
+        "diploma gratuito",
+        "certificate free",
+        "free certificate",
         "gratuito el certificado",
     )
     if any(marker in lowered for marker in free_certificate):
         return AccessType.free_with_certificate
-    return AccessType.free_audit_paid_certificate
+    paid_certificate_listener = bool(
+        ("verificable" in lowered and ("gratuita" in lowered or "gratis" in lowered))
+        or ("certificate" in lowered and ("free audit" in lowered or "audit for free" in lowered))
+        or re.search(r"\binscribirse\s+como\s+oyente\b|\bmodo\s+oyente\b", lowered)
+        or re.search(
+            r"\b(?:certificado|credencial|acreditaci[oó]n)\b[^.!?\n]{0,65}"
+            r"\b(?:pago|cost[eo]|tasas?|euros?|\d+\s*€)\b"
+            r"|\b(?:pago|cost[eo]|tasas?)\b[^.!?\n]{0,55}"
+            r"\b(?:certificado|credencial|acreditaci[oó]n)\b",
+            lowered,
+        )
+        or "edx.org" in lowered
+        or "edxorg+" in course_id.casefold()
+    )
+    if paid_certificate_listener:
+        return AccessType.free_audit_paid_certificate
+    detected = detect_access_type(overview)
+    return detected if detected is not None else default
 
 
 def _openedx_weeks(overview: str) -> int | None:
@@ -2310,146 +2521,296 @@ def _openedx_courses_api(
     emitted = 0
     state = {"url_error_count": 0, "complete": True}
     kept: dict[tuple[str, str], tuple[Course, datetime | None]] = {}
+    host = urlsplit(provider.base_url).netloc
+    permitted_hosts = {h.casefold().rstrip(".") for h in provider.allowed_hosts}
+
+    def _host_permitted(candidate_host: str) -> bool:
+        norm = candidate_host.casefold().rstrip(".")
+        return bool(norm) and any(
+            norm == allowed or norm.endswith(f".{allowed}") for allowed in permitted_hosts
+        )
+
+    def _eligible_record(
+        record: Any,
+    ) -> tuple[str, str, str, datetime | None, str | None, str | None, str | None] | None:
+        if not isinstance(record, dict):
+            return None
+        if record.get("hidden") is True or record.get("invitation_only") is True:
+            return None
+        end = _parse_iso_datetime(record.get("end"))
+        enrollment_end = _parse_iso_datetime(record.get("enrollment_end"))
+        if (end and end.date() < today) or (enrollment_end and enrollment_end.date() < today):
+            return None
+        course_id = str(record.get("course_id") or record.get("id") or "").strip()
+        name = clean_text_field(record.get("name")) or ""
+        if not course_id or not name:
+            return None
+        folded_name = name.casefold()
+        if "pruebas" in folded_name or "guía audiovisual usuario" in folded_name:
+            return None
+        org = str(record.get("org") or "").casefold()
+        if org in exclude_orgs:
+            return None
+        explicit_lang = _openedx_explicit_id_language(course_id)
+        if explicit_lang is not None and explicit_lang not in allowed_languages:
+            return None
+        norm_title = re.sub(r"\W+", " ", folded_name).strip()
+        start = _parse_iso_datetime(record.get("start"))
+        raw_rec_short = record.get("short_description")
+        rec_short = raw_rec_short if isinstance(raw_rec_short, str) else None
+        rec_img = _openedx_media_image(record)
+        return course_id, name, norm_title, start, explicit_lang, rec_short, rec_img
 
     def iter_courses() -> Iterator[Course]:
         nonlocal emitted
-        with Crawler() as crawler:
-            page_url = f"https://{urlsplit(provider.base_url).netloc}/api/courses/v1/courses/?page_size=100"
-            while page_url:
-                try:
-                    payload_text = crawler.get(
-                        page_url,
-                        expected_format="json",
-                        allowed_hosts=provider.allowed_hosts,
-                        max_bytes=MAX_RESPONSE_BYTES,
+        api_host = host
+        isolated_detail_http_errors = 0
+        detail_attempts = 0
+
+        def _fetch_page(crawler: Crawler, target_page_url: str) -> Any:
+            nonlocal api_host
+            if (
+                type(crawler) is _DEFAULT_CRAWLER
+                and type(crawler).get is _DEFAULT_CRAWLER_GET
+                and "get" not in crawler.__dict__
+            ):
+                resp = crawler.get_response(
+                    target_page_url,
+                    expected_format="json",
+                    retries=1,
+                    allowed_hosts=provider.allowed_hosts,
+                    max_bytes=MAX_RESPONSE_BYTES,
+                )
+                final_host = urlsplit(str(resp.url)).netloc
+                if _host_permitted(final_host):
+                    api_host = final_host
+                return json.loads(resp.text)
+            payload_text = crawler.get(
+                target_page_url,
+                expected_format="json",
+                allowed_hosts=provider.allowed_hosts,
+                max_bytes=MAX_RESPONSE_BYTES,
+            )
+            return json.loads(payload_text)
+
+        def _fetch_and_keep(
+            crawler: Crawler,
+            course_id: str,
+            name: str,
+            norm_title: str,
+            start: datetime | None,
+            explicit_lang: str | None,
+            list_short_desc: str | None = None,
+            list_image: str | None = None,
+        ) -> bool:
+            nonlocal isolated_detail_http_errors, detail_attempts
+            if (
+                limit == 0
+                and explicit_lang is not None
+                and (norm_title, explicit_lang) in kept
+            ):
+                prev_start = kept[(norm_title, explicit_lang)][1]
+                if start is None or (prev_start is not None and start <= prev_start):
+                    return True
+
+            detail_url = (
+                f"https://{api_host}/api/courses/v1/courses/"
+                f"{quote(course_id, safe='')}/"
+            )
+            detail_attempts += 1
+            try:
+                detail_text = crawler.get(
+                    detail_url,
+                    expected_format="json",
+                    allowed_hosts=provider.allowed_hosts,
+                    max_bytes=MAX_RESPONSE_BYTES,
+                )
+                detail = json.loads(detail_text)
+            except HTTPStatusError as exc:
+                state["url_error_count"] += 1
+                if not exc.waf_blocked and (
+                    exc.status_code in {404, 410} or 500 <= exc.status_code <= 599
+                ):
+                    isolated_detail_http_errors += 1
+                    logger.warning(
+                        "Open edX course detail skipped url=%s status=%s",
+                        detail_url,
+                        exc.status_code,
                     )
-                    payload = json.loads(payload_text)
-                except (NetworkError, ParsingError, json.JSONDecodeError) as exc:
-                    state["url_error_count"] += 1
+                else:
                     state["complete"] = False
-                    logger.warning("Open edX page failed url=%s error=%s", page_url, exc)
-                    break
-                results = payload.get("results", []) if isinstance(payload, dict) else []
-                if not isinstance(results, list):
-                    break
-                for record in results:
-                    if not isinstance(record, dict):
-                        continue
-                    if record.get("hidden") is True or record.get("invitation_only") is True:
-                        continue
-                    end = _parse_iso_datetime(record.get("end"))
-                    enrollment_end = _parse_iso_datetime(record.get("enrollment_end"))
-                    if (end and end.date() < today) or (enrollment_end and enrollment_end.date() < today):
-                        continue
-                    course_id = str(record.get("course_id") or record.get("id") or "").strip()
-                    name = clean_text_field(record.get("name")) or ""
-                    if not course_id or not name:
-                        continue
-                    folded_name = name.casefold()
-                    if "pruebas" in folded_name or "guía audiovisual usuario" in folded_name:
-                        continue
-                    org = str(record.get("org") or "").casefold()
-                    if org in exclude_orgs:
-                        continue
-                    host = urlsplit(provider.base_url).netloc
-                    detail_url = (
-                        f"https://{host}/api/courses/v1/courses/"
-                        f"{quote(course_id, safe='')}/"
-                    )
+                return False
+            except (NetworkError, ParsingError, json.JSONDecodeError):
+                state["url_error_count"] += 1
+                state["complete"] = False
+                return False
+
+            overview = re.sub(
+                r"<style\b[^>]*>.*?</style>",
+                "",
+                str(detail.get("overview") or ""),
+                flags=re.I | re.S,
+            )
+            overview = re.sub(
+                r"<script\b[^>]*>.*?</script>",
+                "",
+                overview,
+                flags=re.I | re.S,
+            )
+            raw_overview_html = overview
+            overview = clean_text_field(overview) or ""
+            if detail.get("is_paid_only") is True:
+                return False
+            raw_short = detail.get("short_description") or list_short_desc
+            short_description, subject_tag = _openedx_extract_short_meta(raw_short)
+            language = _openedx_real_language(course_id, name, overview)
+            if language not in allowed_languages:
+                return False
+            detected_access = _openedx_access_type(
+                overview,
+                course_id=course_id,
+            )
+            access_type = (
+                provider.default_access_type
+                if provider.access_type_mode == "fixed"
+                else detected_access
+            )
+            effort = clean_text_field(detail.get("effort"))
+            time_required: str | None = None
+            if effort:
+                weekly = re.search(
+                    r"\b(?:por\s+semana|a\s+la\s+semana|semanal(?:es)?|per\s+week|/week|weekly)\b",
+                    effort.casefold(),
+                )
+                if weekly:
+                    hours_match = re.search(r"(\d+(?:[.,]\d+)?)", effort)
+                    weeks = _openedx_weeks(overview) or _openedx_weeks(str(raw_short or ""))
+                    if hours_match and weeks:
+                        hours = float(hours_match.group(1).replace(",", "."))
+                        minutes = int(round(hours * weeks * 60))
+                        time_required = format_iso_duration_minutes(minutes)
+                else:
+                    time_required, valid = parse_and_normalize_duration(effort)
+                    if not valid:
+                        time_required = None
+            if time_required is None:
+                time_required = _openedx_extract_hours(raw_short, overview)
+            cleaned_overview = _openedx_clean_description(raw_overview_html)
+            description = (
+                short_description
+                if short_description and len(short_description) >= 80
+                else (cleaned_overview or short_description)
+            )
+            image_url = _openedx_media_image(detail) or list_image
+            public_url = f"https://{host}/courses/{course_id}/about"
+            try:
+                course = Course(
+                    name=name,
+                    url=public_url,
+                    description=description or None,
+                    provider=provider.name,
+                    category=subject_tag,
+                    keywords=[subject_tag] if subject_tag else None,
+                    access_type=access_type,
+                    educational_level=None,
+                    time_required=time_required,
+                    image=image_url,
+                    in_language=language,
+                    in_languages=[language],
+                    is_accessible_for_free=True,
+                )
+            except (ValidationError, ValueError):
+                state["url_error_count"] += 1
+                return False
+            dedupe_key = (norm_title, language)
+            previous = kept.get(dedupe_key)
+            if dedupe_key not in kept or (
+                start is not None
+                and (
+                    previous is None
+                    or previous[1] is None
+                    or (isinstance(previous[1], datetime) and start > previous[1])
+                )
+            ):
+                kept[dedupe_key] = (course, start)
+            return True
+
+        with Crawler() as crawler:
+            page_url = f"https://{host}/api/courses/v1/courses/?page_size=100"
+            if limit > 0:
+                while page_url:
                     try:
-                        detail_text = crawler.get(
-                            detail_url,
-                            expected_format="json",
-                            allowed_hosts=provider.allowed_hosts,
-                            max_bytes=MAX_RESPONSE_BYTES,
-                        )
-                        detail = json.loads(detail_text)
-                    except (NetworkError, ParsingError, json.JSONDecodeError):
+                        payload = _fetch_page(crawler, page_url)
+                    except (NetworkError, ParsingError, json.JSONDecodeError) as exc:
                         state["url_error_count"] += 1
                         state["complete"] = False
-                        continue
-                    overview = re.sub(
-                        r"<style\b[^>]*>.*?</style>",
-                        "",
-                        str(detail.get("overview") or ""),
-                        flags=re.I | re.S,
-                    )
-                    overview = re.sub(
-                        r"<script\b[^>]*>.*?</script>",
-                        "",
-                        overview,
-                        flags=re.I | re.S,
-                    )
-                    overview = clean_text_field(overview) or ""
-                    short_description = _openedx_clean_description(
-                        detail.get("short_description")
-                    )
-                    language = _openedx_real_language(course_id, name, overview)
-                    if language not in allowed_languages:
-                        continue
-                    access_type = _openedx_access_type(overview)
-                    effort = clean_text_field(detail.get("effort"))
-                    time_required: str | None = None
-                    if effort:
-                        weekly = re.search(
-                            r"\b(?:por\s+semana|a\s+la\s+semana|semanal(?:es)?|per\s+week|/week|weekly)\b",
-                            effort.casefold(),
-                        )
-                        if weekly:
-                            hours_match = re.search(r"(\d+(?:[.,]\d+)?)", effort)
-                            weeks = _openedx_weeks(overview)
-                            if hours_match and weeks:
-                                hours = float(hours_match.group(1).replace(",", "."))
-                                minutes = int(round(hours * weeks * 60))
-                                time_required = format_iso_duration_minutes(minutes)
-                        else:
-                            time_required, valid = parse_and_normalize_duration(effort)
-                            if not valid:
-                                time_required = None
-                    description = (
-                        short_description
-                        if short_description and len(short_description) >= 80
-                        else _openedx_clean_description(overview)
-                    )
-                    public_url = f"https://{host}/courses/{course_id}/about"
-                    try:
-                        course = Course(
-                            name=name,
-                            url=public_url,
-                            description=description,
-                            provider=provider.name,
-                            category=None,
-                            keywords=None,
-                            access_type=access_type,
-                            educational_level=None,
-                            time_required=time_required,
-                            in_language=language,
-                            in_languages=[language],
-                            is_accessible_for_free=True,
-                        )
-                    except (ValidationError, ValueError):
-                        state["url_error_count"] += 1
-                        continue
-                    dedupe_key = (re.sub(r"\W+", " ", name.casefold()).strip(), language)
-                    start = _parse_iso_datetime(record.get("start"))
-                    previous = kept.get(dedupe_key)
-                    if dedupe_key not in kept or (
-                        start is not None
-                        and (
-                            previous is None
-                            or previous[1] is None
-                            or (isinstance(previous[1], datetime) and start > previous[1])
-                        )
-                    ):
-                        kept[dedupe_key] = (course, start)
-                    if limit > 0 and len(kept) >= limit:
+                        logger.warning("Open edX page failed url=%s error=%s", page_url, exc)
                         break
-                next_url = payload.get("pagination", {}).get("next") if isinstance(payload, dict) else None
-                if not isinstance(next_url, str) or not next_url:
-                    break
-                page_url = next_url if next_url.startswith("http") else f"https://{host}{next_url}"
-                if limit > 0 and len(kept) >= limit:
-                    break
+                    results = payload.get("results", []) if isinstance(payload, dict) else []
+                    if not isinstance(results, list):
+                        break
+                    for record in results:
+                        eligible = _eligible_record(record)
+                        if eligible is None:
+                            continue
+                        _fetch_and_keep(crawler, *eligible)
+                        if len(kept) >= limit:
+                            break
+                    next_url = payload.get("pagination", {}).get("next") if isinstance(payload, dict) else None
+                    if not isinstance(next_url, str) or not next_url or len(kept) >= limit:
+                        break
+                    page_url = next_url if next_url.startswith("http") else f"https://{api_host}{next_url}"
+            else:
+                staged_candidates: list[
+                    tuple[int, str, str, str, datetime | None, str | None, str | None, str | None]
+                ] = []
+                title_counts: dict[str, int] = {}
+                while page_url:
+                    try:
+                        payload = _fetch_page(crawler, page_url)
+                    except (NetworkError, ParsingError, json.JSONDecodeError) as exc:
+                        state["url_error_count"] += 1
+                        state["complete"] = False
+                        logger.warning("Open edX page failed url=%s error=%s", page_url, exc)
+                        break
+                    results = payload.get("results", []) if isinstance(payload, dict) else []
+                    if not isinstance(results, list):
+                        break
+                    for record in results:
+                        eligible = _eligible_record(record)
+                        if eligible is None:
+                            continue
+                        cid, nm, norm_t, st_dt, exp_lang, r_sd, r_im = eligible
+                        title_counts[norm_t] = title_counts.get(norm_t, 0) + 1
+                        staged_candidates.append(
+                            (len(staged_candidates), cid, nm, norm_t, st_dt, exp_lang, r_sd, r_im)
+                        )
+                    next_url = payload.get("pagination", {}).get("next") if isinstance(payload, dict) else None
+                    if not isinstance(next_url, str) or not next_url:
+                        break
+                    page_url = next_url if next_url.startswith("http") else f"https://{api_host}{next_url}"
+
+                staged_candidates.sort(
+                    key=lambda item: (
+                        item[0]
+                        if title_counts.get(item[3], 0) <= 1
+                        else -int(item[4].timestamp()) if item[4] is not None else item[0]
+                    )
+                )
+                satisfied_single_lang_titles: set[str] = set()
+                for _, cid, nm, norm_t, st_dt, exp_lang, r_sd, r_im in staged_candidates:
+                    if title_counts.get(norm_t, 0) > 1 and norm_t in satisfied_single_lang_titles:
+                        continue
+                    ok = _fetch_and_keep(
+                        crawler, cid, nm, norm_t, st_dt, exp_lang, r_sd, r_im
+                    )
+                    if ok and title_counts.get(norm_t, 0) > 1 and exp_lang is None:
+                        satisfied_single_lang_titles.add(norm_t)
+
+            if isolated_detail_http_errors > 0 and (
+                len(kept) == 0 or isolated_detail_http_errors * 10 > detail_attempts
+            ):
+                state["complete"] = False
 
             for course, _ in kept.values():
                 yield course

@@ -10,6 +10,7 @@ import unicodedata
 import urllib.parse
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator
+from datetime import datetime
 from typing import Any, TypedDict
 
 from bs4 import BeautifulSoup
@@ -21,13 +22,14 @@ from core.extractor import (
     enrich_course_candidate_from_html,
     extract_course_candidates,
     extract_ssr_json_candidates,
+    get_parsed_html,
     has_catalog_primary_type,
     is_usable_description_text,
     resolve_fallback_language,
 )
 from core.manifest import _compile_safe_pattern
 from core.quality import is_placeholder_course_title
-from schemas.models import Course, clean_text_field, resolve_category
+from schemas.models import AccessType, Course, clean_text_field, resolve_category
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -341,6 +343,10 @@ def course_info_fallback_url(url: str) -> str | None:
     )
 
 
+_PASSWORD_INPUT_RE = re.compile(r"password", re.I)
+_REGION_MAIN_ID_RE = re.compile("region-main", re.I)
+
+
 class Parser:
     @staticmethod
     def parse_html(html: str) -> BeautifulSoup:
@@ -406,6 +412,19 @@ class Parser:
         same_site: Callable[[str, str], bool] | None = None,
     ) -> list[str]:
         """Prioritize likely course/detail links while retaining query identifiers."""
+        cache_key: tuple[str, int, tuple[str, ...] | None] | None = None
+        if same_site is None:
+            norm_allowed = (
+                tuple(sorted({str(h).casefold().rstrip(".") for h in allowed_hosts}))
+                if allowed_hosts is not None
+                else None
+            )
+            cache_key = (base_url, max_results, norm_allowed)
+            soup_links: dict[tuple[str, int, tuple[str, ...] | None], list[str]] | None = (
+                soup.__dict__.get("_cdexer_links")
+            )
+            if soup_links is not None and cache_key in soup_links:
+                return list(soup_links[cache_key])
         base_host = (urllib.parse.urlsplit(base_url).hostname or "").casefold()
         permitted_hosts = {
             host.casefold().rstrip(".") for host in (allowed_hosts or ())
@@ -633,10 +652,17 @@ class Parser:
             if url not in pagination_url_set
         ]
         regular_limit = max(0, max_results - min(max_results, len(pagination_urls)))
-        return [
+        result_urls = [
             *ranked_urls[:regular_limit],
             *pagination_urls[:max_results],
         ]
+        if cache_key is not None:
+            links_store: dict[tuple[str, int, tuple[str, ...] | None], list[str]] = (
+                soup.__dict__.setdefault("_cdexer_links", {})
+            )
+            links_store[cache_key] = result_urls
+            return list(result_urls)
+        return result_urls
 
     @staticmethod
     def extract_catalog_cards(
@@ -647,6 +673,31 @@ class Parser:
         same_site: Callable[[str, str], bool] | None = None,
     ) -> list[CatalogCardHint]:
         """Return evidence from repeated course-card clusters in the main content."""
+        cards_key: tuple[str, tuple[str, ...] | None] | None = None
+        if same_site is None:
+            norm_allowed = (
+                tuple(sorted({str(h).casefold().rstrip(".") for h in allowed_hosts}))
+                if allowed_hosts is not None
+                else None
+            )
+            cards_key = (base_url, norm_allowed)
+            soup_cards: dict[tuple[str, tuple[str, ...] | None], list[CatalogCardHint]] | None = (
+                soup.__dict__.get("_cdexer_cards")
+            )
+            if soup_cards is not None and cards_key in soup_cards:
+                return [
+                    CatalogCardHint(
+                        url=item["url"],
+                        title=item["title"],
+                        summary=item["summary"],
+                        duration_hint=item["duration_hint"],
+                        level_hint=item["level_hint"],
+                        category_hint=item["category_hint"],
+                        cluster_verified=item["cluster_verified"],
+                        summary_unique=item["summary_unique"],
+                    )
+                    for item in soup_cards[cards_key]
+                ]
         base_host = (urllib.parse.urlsplit(base_url).hostname or "").casefold()
         permitted_hosts = {
             host.casefold().rstrip(".") for host in (allowed_hosts or ())
@@ -819,6 +870,24 @@ class Parser:
                         ),
                     }
                 )
+        if cards_key is not None:
+            cards_store: dict[tuple[str, tuple[str, ...] | None], list[CatalogCardHint]] = (
+                soup.__dict__.setdefault("_cdexer_cards", {})
+            )
+            cards_store[cards_key] = hints
+            return [
+                CatalogCardHint(
+                    url=item["url"],
+                    title=item["title"],
+                    summary=item["summary"],
+                    duration_hint=item["duration_hint"],
+                    level_hint=item["level_hint"],
+                    category_hint=item["category_hint"],
+                    cluster_verified=item["cluster_verified"],
+                    summary_unique=item["summary_unique"],
+                )
+                for item in hints
+            ]
         return hints
 
     @staticmethod
@@ -1040,9 +1109,12 @@ class CoursehoodGate:
         html: str,
         candidate: dict[str, Any] | Course | None = None,
     ) -> bool:
-        soup = BeautifulSoup(html, "html.parser")
-        main = soup.find(["main", "article"]) or soup.body or soup
-        if len(cls._curriculum_signal_hits(main.get_text(" ", strip=True))) >= 2:
+        doc = get_parsed_html(html)
+        if doc.curriculum_hits is None:
+            soup = doc.soup
+            main = soup.find(["main", "article"]) or soup.body or soup
+            doc.curriculum_hits = len(cls._curriculum_signal_hits(main.get_text(" ", strip=True)))
+        if doc.curriculum_hits >= 2:
             return True
         if isinstance(candidate, Course):
             candidate_url = candidate.url
@@ -1078,7 +1150,7 @@ class CoursehoodGate:
         url: str,
         candidate: dict[str, Any] | Course | None = None,
     ) -> bool:
-        soup = BeautifulSoup(html, "html.parser")
+        soup = get_parsed_html(html).soup
         title = (
             candidate.name if isinstance(candidate, Course)
             else candidate.get("name") if isinstance(candidate, dict)
@@ -1087,7 +1159,6 @@ class CoursehoodGate:
         if _is_generic_course_title(title):
             return True
 
-        has_individual_evidence = cls._has_individual_course_evidence(html, candidate)
         is_primary_catalog_type = has_catalog_primary_type(html)
         if is_primary_catalog_type:
             candidate_url = (
@@ -1095,7 +1166,9 @@ class CoursehoodGate:
                 else candidate.get("url") if isinstance(candidate, dict)
                 else None
             )
-            if not has_individual_evidence or not _same_resource(candidate_url, url):
+            if not _same_resource(candidate_url, url) or not cls._has_individual_course_evidence(
+                html, candidate
+            ):
                 return True
 
         links = Parser.extract_catalog_links(
@@ -1161,7 +1234,7 @@ class CoursehoodGate:
                 )
                 or (is_catalog_route and has_collection_cues)
                 or learning_path_listing
-                or not has_individual_evidence
+                or not cls._has_individual_course_evidence(html, candidate)
             ):
                 return True
         return False
@@ -1203,7 +1276,7 @@ class CoursehoodGate:
 
     @classmethod
     def _is_login_wall(cls, html: str, url: str | None = None) -> bool:
-        soup = BeautifulSoup(html, "html.parser")
+        soup = get_parsed_html(html).soup
         text = _normalized_page_text(soup.get_text(" ", strip=True))
         has_login_copy = bool(
             re.search(
@@ -1213,12 +1286,12 @@ class CoursehoodGate:
                 text,
             )
         )
-        has_password = soup.find("input", attrs={"type": re.compile(r"password", re.I)})
+        has_password = soup.find("input", attrs={"type": _PASSWORD_INPUT_RE})
         if not has_password and not has_login_copy:
             return False
         main = (
             soup.find(["main", "article"])
-            or soup.find(id=re.compile("region-main", re.I))
+            or soup.find(id=_REGION_MAIN_ID_RE)
         )
         title = _course_title_from_page(soup, url)
         paragraphs = (
@@ -1297,22 +1370,22 @@ class CoursehoodGate:
     ) -> tuple[Course, str] | None:
         if _is_institutional_about_path(urllib.parse.urlsplit(url).path):
             return None
-        for candidate in (
-            *extract_course_candidates(html, url),
-            *extract_ssr_json_candidates(html, url),
-        ):
-            if _is_generic_course_title(candidate.get("name")):
-                continue
-            if cls._is_catalog_page(html, url, candidate):
-                continue
-            enriched = enrich_course_candidate_from_html(candidate, html, url)
-            course = cls.make_course(
-                cls._apply_card_hint(enriched, card_hint),
-                url,
-                defaults,
-            )
-            if course is not None:
-                return course, "structured"
+        for extractor_fn in (extract_course_candidates, extract_ssr_json_candidates):
+            for candidate in extractor_fn(html, url):
+                if _is_generic_course_title(candidate.get("name")):
+                    continue
+                if cls._is_catalog_page(html, url, candidate):
+                    continue
+                enriched = enrich_course_candidate_from_html(candidate, html, url)
+                if enriched.get("is_accessible_for_free") is False:
+                    return None
+                course = cls.make_course(
+                    cls._apply_card_hint(enriched, card_hint),
+                    url,
+                    defaults,
+                )
+                if course is not None:
+                    return course, "structured"
 
         selectors = params.get("selectors")
         if isinstance(selectors, dict):
@@ -1338,6 +1411,8 @@ class CoursehoodGate:
                 card_hint,
             )
             if dom_course is not None:
+                if card_hint is None or not card_hint["cluster_verified"]:
+                    return dom_course, "dom"
                 values = cls._apply_card_hint(dom_course.model_dump(), card_hint)
                 parsed_course = cls.make_course(values, url, defaults)
                 if parsed_course is not None:
@@ -1380,7 +1455,7 @@ class CoursehoodGate:
         description_selector = selectors.get("description")
         if not isinstance(title_selector, str) or not isinstance(description_selector, str):
             return None
-        soup = BeautifulSoup(html, "html.parser")
+        soup = get_parsed_html(html).soup
         marker_selector = selectors.get("course_marker")
         if isinstance(marker_selector, str) and soup.select_one(marker_selector) is None:
             return None
@@ -1467,7 +1542,7 @@ class CoursehoodGate:
         if cls._is_login_wall(html, url):
             return None
 
-        soup = BeautifulSoup(html, "html.parser")
+        soup = get_parsed_html(html).soup
         title = _course_title_from_page(soup, url)
         if (
             title is None
@@ -1503,18 +1578,16 @@ class CoursehoodGate:
             and not _is_course_detail_path(url)
         ):
             return None
+        if enriched.get("is_accessible_for_free") is False:
+            return None
         image = Parser._meta_content(soup, property_name="og:image")
-        values = enrich_course_candidate_from_html(
-            {
-                **enriched,
-                "name": title,
-                "description": description,
-                "url": url,
-                "image": image,
-            },
-            html,
-            url,
-        )
+        values = {
+            **enriched,
+            "name": title,
+            "description": description,
+            "url": url,
+            "image": image or enriched.get("image"),
+        }
         if cls._is_catalog_page(html, url, values):
             return None
         return cls.make_course(values, url, defaults)
@@ -1529,6 +1602,23 @@ class CoursehoodGate:
         cls,
         records: Iterable[tuple[Course, str]],
     ) -> Iterator[Course]:
+        if isinstance(records, (list, tuple)):
+            if len(records) <= 1:
+                for course, _ in records:
+                    yield course
+                return
+            mem_counts: Counter[str] = Counter()
+            mem_fps: list[str] = []
+            for course, _ in records:
+                fp = cls._description_fingerprint(course)
+                mem_counts[fp] += 1
+                mem_fps.append(fp)
+            for (course, evidence), fp in zip(records, mem_fps, strict=True):
+                if evidence == "dom" and mem_counts[fp] > 1:
+                    continue
+                yield course
+            return
+
         counts: Counter[str] = Counter()
         with tempfile.TemporaryFile(mode="w+t", encoding="utf-8", newline="\n") as stage:
             for course, evidence in records:
@@ -1551,7 +1641,17 @@ class CoursehoodGate:
                 record = json.loads(line)
                 if record["evidence"] == "dom" and counts[record["description"]] > 1:
                     continue
-                yield Course.model_validate(record["course"])
+                course_data = record["course"]
+                access_val = course_data.get("access_type")
+                seen_val = course_data.get("last_seen_at")
+                if isinstance(access_val, str) and isinstance(seen_val, str):
+                    course_data["access_type"] = AccessType(access_val)
+                    course_data["last_seen_at"] = datetime.fromisoformat(
+                        seen_val.replace("Z", "+00:00")
+                    )
+                    yield Course.model_construct(**course_data)
+                else:
+                    yield Course.model_validate(course_data)
 
 
 def parse_course_page(

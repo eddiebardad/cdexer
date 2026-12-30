@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 import re
+import threading
 import unicodedata
 from collections.abc import Iterator
 from decimal import Decimal, InvalidOperation
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit
 
-import extruct
 from bs4 import BeautifulSoup
 from bs4.element import Tag
 
@@ -25,6 +26,22 @@ from schemas.models import (
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
+
+
+class _LazyExtructModule:
+    def __init__(self) -> None:
+        self._module: Any = None
+
+    def _load(self) -> Any:
+        if self._module is None:
+            self._module = importlib.import_module("extruct")
+        return self._module
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._load(), name)
+
+
+extruct: Any = _LazyExtructModule()
 
 _TEXT_KEYS = ("name", "targetName", "description", "@value", "alternateName", "headline")
 _SCHEMA_NAMESPACES = ("http://schema.org/", "https://schema.org/")
@@ -98,8 +115,14 @@ _LANGUAGE_MARKERS = {
 _DURATION_LABEL = re.compile(
     r"\b(?:duraci[oó]n|dura[cç][aã]o|duration|dur[eé]e|length|longueur|"
     r"tiempo estimado|temps estim[eé]|carga hor[aá]ria|workload|"
+    r"effort|esfuerzo|esfor[cç]o|dedicaci[oó]n|"
     r"estimated time|estimated duration|duraci[oó]n estimada|"
     r"dura[cç][aã]o estimada|horas|hours|heures|semanas|weeks)\b",
+    re.IGNORECASE,
+)
+_INLINE_EFFORT_DURATION = re.compile(
+    r"(?:^|\n)\s*(?:estimated\s+effort|effort|esfuerzo(?:\s+requerido|\s+estimado)?|"
+    r"esfor[cç]o(?:\s+estimado)?|dedicaci[oó]n(?:\s+estimada)?)\s*[:：\-]\s*([^\n|•·]{1,60})",
     re.IGNORECASE,
 )
 _LEVEL_LABEL = re.compile(
@@ -115,6 +138,54 @@ _TOPIC_LABEL = re.compile(
     r"\b(?:topic|subject(?:\s+area)?|theme|thematic area|tema|assunto|"
     r"sujet|th[eè]me|mati[eè]re)\b",
     re.IGNORECASE,
+)
+_PRICE_LABEL = re.compile(
+    r"^(?:price|course\s+price|cost|course\s+cost|tuition|fee|course\s+fee|"
+    r"precio|precio\s+del\s+curso|costo|coste|matr[ií]cula|tarifa|inversi[oó]n)$",
+    re.IGNORECASE,
+)
+_CERTIFICATE_LABEL = re.compile(
+    r"^(?:certificate|certificates|certification|credential|accreditation|badge|"
+    r"certificado|certificados|certificaci[oó]n|credencial|acreditaci[oó]n|"
+    r"diploma|constancia|insignia)$",
+    re.IGNORECASE,
+)
+_FREE_VALUE_RE = re.compile(
+    r"\b(?:gratis|gratuit[oa]s?|free|sin\s+cost[eo]|sin\s+cargo|acceso\s+libre|"
+    r"abiert[oa]|subvencionad[oa]|100\s*%\s*(?:gratis|becad[oa]|subvencionad[oa]))\b"
+    r"|^\s*(?:[$€£]\s*)?0(?:[.,]0+)?(?:\s*(?:[$€£]|usd|eur))?\s*$",
+    re.IGNORECASE,
+)
+_POSITIVE_CURRENCY_RE = re.compile(
+    r"(?:(?:usd|eur|gbp|mxn|cop|ars|clp|pen|us\$|[$€£])\s*([1-9]\d*(?:[.,]\d+)?))"
+    r"|(?:\b([1-9]\d*(?:[.,]\d+)?)\s*(?:usd|eur|gbp|euros?|d[oó]lares?|[$€£]))",
+    re.IGNORECASE,
+)
+_THEMATIC_PAYMENT_NOISE_RE = re.compile(
+    r"\bpago\s+de\s+(?:tus?\s+|las?\s+|los?\s+|sus?\s+)?"
+    r"(?:deudas?|impuestos?|n[oó]minas?|facturas?|proveedores|servicios|cuotas?|tasas?|tributos?)\b"
+    r"|\b(?:medios?|pasarelas?|sistemas?|formas?|m[eé]todos?|flujos?)\s+de\s+pago\b"
+    r"|\bpaid\s+(?:media|ads?|advertising|search|social|traffic|campaigns?|leave)\b"
+    r"|\bget\s+paid\b",
+    re.IGNORECASE,
+)
+_PREREQ_CERT_NOISE_RE = re.compile(
+    r"\b(?:no|sin|without)\s+(?:prior\s+|previous\s+|necesidad\s+de\s+)?"
+    r"(?:experience\s+or\s+)?(?:certificate|certification|certificado|titulaci[oó]n)"
+    r"\s+(?:is\s+)?(?:required|needed|necessary|previo|previa|requerid[oa])\b"
+    r"|\bno\s+(?:requiere|necesita|exige)\s+(?:experiencia\s+ni\s+)?certificado\b"
+    r"|\bno\s+es\s+una?\s+(?:acreditaci[oó]n|certificaci[oó]n)(?:\s+oficial)?\s+de\b"
+    r"|\bcertificados?\s+(?:ssl|tls|https|x\.?509|ra[ií]z|energ[eé]ticos?|m[eé]dicos?|"
+    r"electr[oó]nicos?\s+de\s+firma|digital(?:es)?\s+de\s+(?:persona|usuario|ciudadano|fnmt))\b",
+    re.IGNORECASE,
+)
+_STRUCTURED_ZERO_PRICE_RE = re.compile(
+    r'"isAccessibleForFree"\s*:\s*true'
+    r'|"price"\s*:\s*(?:"?(?:0(?:\.0+)?|free|gratis|gratuito)"?)\b',
+    re.IGNORECASE,
+)
+_EXCLUDED_ACCESS_TAGS = frozenset(
+    {"script", "style", "noscript", "nav", "footer", "aside"}
 )
 _IMAGE_CREDIT_PREFIX = re.compile(
     r"^(?:cover\s+image|image|photo(?:\s+credit)?|imagen(?:\s+de\s+portada)?|"
@@ -394,10 +465,153 @@ def resolve_fallback_language(
     return "und"
 
 
+_DEFAULT_EXTRUCT_EXTRACT = extruct.extract
+_REGION_MAIN_RE = re.compile("region-main", re.I)
+_COLON_PREFIX_RE = re.compile(r"^[^:\n]{1,48}:\s*\S")
+_SSR_QUICK_MARKERS = (
+    "__next_data__",
+    "__nuxt_data__",
+    "drupal-settings-json",
+    "application/json",
+    "self.__next_f.push",
+    "drupalsettings",
+    "drupal.settings",
+)
+_HTML_CACHE_LOCAL = threading.local()
+
+
+class _ParsedHtml:
+    __slots__ = (
+        "_html_lower",
+        "_inline_pairs",
+        "_labeled_pairs",
+        "_meta_topics",
+        "_soup",
+        "curriculum_hits",
+        "detected_access",
+        "explicit_lang",
+        "has_catalog_type",
+        "html",
+        "page_lang_by_url",
+    )
+
+    def __init__(self, html: str) -> None:
+        self.html = html
+        self._html_lower: str | None = None
+        self._soup: BeautifulSoup | None = None
+        self._labeled_pairs: list[tuple[str, str]] | None = None
+        self._inline_pairs: list[tuple[str, str]] | None = None
+        self._meta_topics: tuple[str | None, list[str]] | None = None
+        self.explicit_lang: tuple[bool, str | None] = (False, None)
+        self.has_catalog_type: bool | None = None
+        self.detected_access: tuple[bool, AccessType | None] = (False, None)
+        self.page_lang_by_url: dict[str, str | None] = {}
+        self.curriculum_hits: int | None = None
+
+    @property
+    def html_lower(self) -> str:
+        if self._html_lower is None:
+            self._html_lower = self.html.casefold()
+        return self._html_lower
+
+    @property
+    def soup(self) -> BeautifulSoup:
+        if self._soup is None:
+            self._soup = BeautifulSoup(self.html, "html.parser")
+        return self._soup
+
+    @property
+    def labeled_pairs(self) -> list[tuple[str, str]]:
+        if self._labeled_pairs is None:
+            self._labeled_pairs = _labeled_values(self.soup)
+        return self._labeled_pairs
+
+    @property
+    def inline_pairs(self) -> list[tuple[str, str]]:
+        if self._inline_pairs is None:
+            self._inline_pairs = _inline_labeled_values(self.soup)
+        return self._inline_pairs
+
+    @property
+    def meta_topics(self) -> tuple[str | None, list[str]]:
+        if self._meta_topics is None:
+            soup = self.soup
+            p_title = (
+                clean_text_field(soup.title.get_text(" ", strip=True))
+                if soup.title is not None
+                else None
+            )
+            m_kws: list[str] = []
+            for meta in soup.find_all("meta"):
+                key = str(meta.get("name") or meta.get("property") or "").casefold()
+                if key not in {"keywords", "article:section"}:
+                    continue
+                raw_content = meta.attrs.get("content")
+                value = clean_text_field(raw_content if isinstance(raw_content, str) else None)
+                if value:
+                    m_kws.extend(_split_delimited_values(value))
+            self._meta_topics = (p_title, m_kws)
+        return self._meta_topics
+
+
+def get_parsed_html(html: str) -> _ParsedHtml:
+    ring: list[_ParsedHtml] | None = getattr(_HTML_CACHE_LOCAL, "ring", None)
+    if ring is None:
+        ring = []
+        _HTML_CACHE_LOCAL.ring = ring
+    html_len = len(html)
+    for idx, entry in enumerate(ring):
+        if entry.html is html or (len(entry.html) == html_len and entry.html == html):
+            if idx > 0:
+                ring.insert(0, ring.pop(idx))
+            return entry
+    created = _ParsedHtml(html)
+    ring.insert(0, created)
+    if len(ring) > 2:
+        ring.pop()
+    return created
+
+
+def _bounded_tag_text(tag: Tag, max_chars: int = 96) -> str | None:
+    parts: list[str] = []
+    total = 0
+    for chunk in tag.stripped_strings:
+        total += len(chunk) + (1 if parts else 0)
+        if total > max_chars:
+            return None
+        parts.append(chunk)
+    return " ".join(parts)
+
+
+def _is_relevant_label(label_text: str) -> bool:
+    stripped = label_text.strip()
+    if not stripped:
+        return False
+    clean_key = stripped.rstrip(":：").strip()
+    return bool(
+        stripped in {"duration", "level"}
+        or _DURATION_LABEL.search(stripped)
+        or _LEVEL_LABEL.search(stripped)
+        or _TOPIC_LABEL.search(stripped)
+        or _LANGUAGE_LABEL.fullmatch(clean_key)
+        or _PRICE_LABEL.fullmatch(clean_key)
+        or _CERTIFICATE_LABEL.fullmatch(clean_key)
+    )
+
+
 def extract_page_language(html: str, url: str) -> str | None:
     """Prefer clear course-text language evidence over the LMS interface locale."""
-    soup = BeautifulSoup(html, "html.parser")
-    explicit_language = _explicit_labeled_language(soup)
+    doc = get_parsed_html(html)
+    if url in doc.page_lang_by_url:
+        return doc.page_lang_by_url[url]
+    computed = _extract_page_language_from_doc(doc, url)
+    doc.page_lang_by_url[url] = computed
+    return computed
+
+
+def _extract_page_language_from_doc(doc: _ParsedHtml, url: str) -> str | None:
+    soup = doc.soup
+    explicit_language = _explicit_labeled_language_from_doc(doc)
     if explicit_language is not None:
         return explicit_language
 
@@ -428,9 +642,7 @@ def extract_page_language(html: str, url: str) -> str | None:
                 break
     course_text = " ".join(value for value in (title, description) if value)
     if not description:
-        main = soup.find(["main", "article"]) or soup.find(
-            id=re.compile("region-main", re.I)
-        )
+        main = soup.find(["main", "article"]) or soup.find(id=_REGION_MAIN_RE)
         if isinstance(main, Tag):
             paragraphs = [
                 clean_text_field(paragraph.get_text(" ", strip=True))
@@ -480,6 +692,21 @@ def extract_page_language(html: str, url: str) -> str | None:
     return _infer_language_from_text(main.get_text(" ", strip=True))
 
 
+def _explicit_labeled_language_from_doc(doc: _ParsedHtml) -> str | None:
+    computed, cached = doc.explicit_lang
+    if computed:
+        return cached
+    result: str | None = None
+    for label, value in (*doc.labeled_pairs, *doc.inline_pairs):
+        if not _LANGUAGE_LABEL.fullmatch(label.strip().rstrip(":：")):
+            continue
+        if value.strip():
+            result = _normalize_language(value) or "und"
+            break
+    doc.explicit_lang = (True, result)
+    return result
+
+
 def _explicit_labeled_language(soup: BeautifulSoup) -> str | None:
     for label, value in [*_labeled_values(soup), *_inline_labeled_values(soup)]:
         if not _LANGUAGE_LABEL.fullmatch(label.strip().rstrip(":：")):
@@ -504,7 +731,7 @@ def _labeled_values(soup: BeautifulSoup) -> list[tuple[str, str]]:
                 sibling_classes: Any = sibling.attrs.get("class", [])
                 if (
                     not sibling_text.strip(" :-\u2013—")
-                    or re.match(r"^[^:\n]{1,48}:\s*\S", sibling_text)
+                    or _COLON_PREFIX_RE.match(sibling_text)
                     or (
                         isinstance(sibling_classes, list)
                         and any("separator" in str(name).casefold() for name in sibling_classes)
@@ -516,81 +743,83 @@ def _labeled_values(soup: BeautifulSoup) -> list[tuple[str, str]]:
         return None
 
     for definition in soup.find_all("dt"):
+        def_text = definition.get_text(" ", strip=True)
+        if not _is_relevant_label(def_text):
+            continue
         value_element = definition.find_next_sibling("dd")
         if value_element is not None:
-            pairs.append(
-                (
-                    definition.get_text(" ", strip=True),
-                    value_element.get_text(" ", strip=True),
-                )
-            )
+            pairs.append((def_text, value_element.get_text(" ", strip=True)))
     for row in soup.find_all("tr"):
         cells = row.find_all(["th", "td"], recursive=False)
         if len(cells) >= 2:
-            pairs.append((cells[0].get_text(" ", strip=True), cells[1].get_text(" ", strip=True)))
-    for item in soup.find_all(["li", "div"]):
+            cell_label = cells[0].get_text(" ", strip=True)
+            if _is_relevant_label(cell_label):
+                pairs.append((cell_label, cells[1].get_text(" ", strip=True)))
+    for item in soup.find_all(["li", "div", "p"]):
         label_element = item.find(["strong", "b", "label"])
         if label_element is not None:
-            item_text = item.get_text(" ", strip=True)
             label_text = label_element.get_text(" ", strip=True)
+            if not _is_relevant_label(label_text):
+                continue
+            item_text = item.get_text(" ", strip=True)
+            if item.name == "p" and (
+                not item_text.startswith(label_text)
+                or len(item_text) > 160
+                or not (
+                    label_text.rstrip().endswith((":", "："))
+                    or item_text[len(label_text) :].lstrip().startswith((":", "："))
+                )
+            ):
+                continue
             remainder = item_text.replace(label_text, "", 1).strip(" :-\u2013")
             if remainder:
                 pairs.append((label_text, remainder))
         elif item.name == "li":
             text = item.get_text(" ", strip=True)
             label_text, separator, raw_value = text.partition(":")
-            if separator:
+            if separator and _is_relevant_label(label_text):
                 pairs.append((label_text, raw_value.strip()))
     for label in soup.find_all(["h2", "h3", "h4"]):
-        value_element = adjacent_value(label)
-        if value_element is not None:
-            pairs.append(
-                (
-                    label.get_text(" ", strip=True),
-                    value_element.get_text(" ", strip=True),
-                )
-            )
-    for label in soup.find_all(["strong", "span"]):
-        label_text = label.get_text(" ", strip=True)
-        if not (
-            _DURATION_LABEL.search(label_text)
-            or _LEVEL_LABEL.search(label_text)
-            or _LANGUAGE_LABEL.fullmatch(label_text.strip().rstrip(":："))
-            or _TOPIC_LABEL.search(label_text)
-        ):
+        h_text = label.get_text(" ", strip=True)
+        if not _is_relevant_label(h_text):
             continue
         value_element = adjacent_value(label)
         if value_element is not None:
-            pairs.append(
-                (label_text, value_element.get_text(" ", strip=True))
-            )
+            pairs.append((h_text, value_element.get_text(" ", strip=True)))
+    for label in soup.find_all(["strong", "span"]):
+        short_text = _bounded_tag_text(label, 96)
+        if short_text is None or not _is_relevant_label(short_text):
+            continue
+        value_element = adjacent_value(label)
+        if value_element is not None:
+            pairs.append((short_text, value_element.get_text(" ", strip=True)))
     for label in soup.find_all(True):
-        label_text = label.get_text(" ", strip=True).strip().rstrip(":：")
-        if _LANGUAGE_LABEL.fullmatch(label_text):
-            value_element = adjacent_value(label)
-            if value_element is not None:
-                pairs.append(
-                    (label_text, value_element.get_text(" ", strip=True))
-                )
+        short_lang = _bounded_tag_text(label, 64)
+        if short_lang is not None:
+            stripped_lang = short_lang.strip().rstrip(":：")
+            if _LANGUAGE_LABEL.fullmatch(stripped_lang):
+                value_element = adjacent_value(label)
+                if value_element is not None:
+                    pairs.append((stripped_lang, value_element.get_text(" ", strip=True)))
         classes: list[str] | str = label.attrs.get("class", [])
+        if not classes:
+            continue
         class_names = classes if isinstance(classes, list) else [classes]
         if not any("label" in str(name).casefold() for name in class_names):
             continue
+        cls_label_text = label.get_text(" ", strip=True)
+        if not _is_relevant_label(cls_label_text):
+            continue
         value_element = adjacent_value(label)
         if value_element is not None:
-            pairs.append(
-                (
-                    label.get_text(" ", strip=True),
-                    value_element.get_text(" ", strip=True),
-                )
-            )
+            pairs.append((cls_label_text, value_element.get_text(" ", strip=True)))
     return pairs
 
 
 def _inline_labeled_values(soup: BeautifulSoup) -> list[tuple[str, str]]:
     scope = (
         soup.find(["main", "article"])
-        or soup.find(id=re.compile("region-main", re.I))
+        or soup.find(id=_REGION_MAIN_RE)
         or soup.body
         or soup
     )
@@ -599,6 +828,10 @@ def _inline_labeled_values(soup: BeautifulSoup) -> list[tuple[str, str]]:
         ("duration", match.group(1).strip())
         for match in _INLINE_DURATION.finditer(text)
     ]
+    values.extend(
+        ("duration", match.group(1).strip())
+        for match in _INLINE_EFFORT_DURATION.finditer(text)
+    )
     values.extend(
         ("duration", match.group("duration").strip())
         for match in _PROSE_DURATION.finditer(text)
@@ -799,22 +1032,29 @@ def _page_keywords_and_category(
     title: str | None,
     existing_keywords: list[str] | None,
     existing_category: str | None,
+    *,
+    doc: _ParsedHtml | None = None,
 ) -> tuple[list[str] | None, str | None]:
     keywords = _normalize_keywords(existing_keywords) or []
-    page_title = (
-        clean_text_field(soup.title.get_text(" ", strip=True))
-        if soup.title is not None
-        else None
-    )
-    for meta in soup.find_all("meta"):
-        key = str(meta.get("name") or meta.get("property") or "").casefold()
-        raw_content = meta.attrs.get("content")
-        value = clean_text_field(raw_content if isinstance(raw_content, str) else None)
-        if not value:
-            continue
-        if key in {"keywords", "article:section"}:
-            keywords.extend(_split_delimited_values(value))
-    pairs = _labeled_values(soup)
+    if doc is not None:
+        page_title, meta_kws = doc.meta_topics
+        keywords.extend(meta_kws)
+        pairs = doc.labeled_pairs
+    else:
+        page_title = (
+            clean_text_field(soup.title.get_text(" ", strip=True))
+            if soup.title is not None
+            else None
+        )
+        for meta in soup.find_all("meta"):
+            key = str(meta.get("name") or meta.get("property") or "").casefold()
+            raw_content = meta.attrs.get("content")
+            value = clean_text_field(raw_content if isinstance(raw_content, str) else None)
+            if not value:
+                continue
+            if key in {"keywords", "article:section"}:
+                keywords.extend(_split_delimited_values(value))
+        pairs = _labeled_values(soup)
     keywords.extend(
         part
         for label, value in pairs
@@ -848,8 +1088,9 @@ def enrich_course_candidate_from_html(
 ) -> dict[str, Any]:
     """Enrich candidates with clean detail summaries and explicit labeled values."""
     enriched = dict(candidate)
-    soup = BeautifulSoup(html, "html.parser")
-    explicit_language = _explicit_labeled_language(soup)
+    doc = get_parsed_html(html)
+    soup = doc.soup
+    explicit_language = _explicit_labeled_language_from_doc(doc)
     if explicit_language is not None:
         enriched["in_language"] = explicit_language
     elif not enriched.get("in_language"):
@@ -857,7 +1098,7 @@ def enrich_course_candidate_from_html(
         if language:
             enriched["in_language"] = language
 
-    pairs = [*_labeled_values(soup), *_inline_labeled_values(soup)]
+    pairs = [*doc.labeled_pairs, *doc.inline_pairs]
     if not enriched.get("time_required"):
         for label, value in pairs:
             if label == "duration" or _DURATION_LABEL.search(label):
@@ -881,6 +1122,17 @@ def enrich_course_candidate_from_html(
     if contextual_keywords:
         enriched["keywords"] = [*(enriched.get("keywords") or []), *contextual_keywords]
 
+    is_free_from_pairs, access_from_pairs = _evaluate_labeled_access_and_price(pairs)
+    if is_free_from_pairs is False and not _STRUCTURED_ZERO_PRICE_RE.search(html):
+        enriched["is_accessible_for_free"] = False
+    if not enriched.get("access_type"):
+        if access_from_pairs is not None:
+            enriched["access_type"] = access_from_pairs
+        else:
+            detected_html_access = detect_access_type_from_html(html)
+            if detected_html_access is not None:
+                enriched["access_type"] = detected_html_access
+
     description = clean_text_field(enriched.get("description"))
     invalid_description = bool(
         description
@@ -893,7 +1145,7 @@ def enrich_course_candidate_from_html(
         description = None
     main = (
         soup.find(["main", "article"])
-        or soup.find(id=re.compile("region-main", re.I))
+        or soup.find(id=_REGION_MAIN_RE)
         or soup.body
         or soup
     )
@@ -923,6 +1175,7 @@ def enrich_course_candidate_from_html(
         enriched.get("name"),
         enriched.get("keywords"),
         enriched.get("category"),
+        doc=doc,
     )
     if keywords:
         enriched["keywords"] = keywords
@@ -935,7 +1188,18 @@ def enrich_course_candidate_from_html(
 
 def has_catalog_primary_type(html: str) -> bool:
     """Detect page-level JSON-LD types that describe indexes rather than a course."""
-    soup = BeautifulSoup(html, "html.parser")
+    doc = get_parsed_html(html)
+    if doc.has_catalog_type is not None:
+        return doc.has_catalog_type
+    if "ld+json" not in doc.html_lower:
+        doc.has_catalog_type = False
+        return False
+    computed = _compute_has_catalog_primary_type(doc.soup)
+    doc.has_catalog_type = computed
+    return computed
+
+
+def _compute_has_catalog_primary_type(soup: BeautifulSoup) -> bool:
     for script in soup.find_all("script", type="application/ld+json"):
         raw = script.string or script.get_text()
         if not raw:
@@ -1074,32 +1338,147 @@ def _access_type(data: dict[str, Any]) -> AccessType | None:
     return None
 
 
+def _iter_content_text(node: Tag) -> Iterator[str]:
+    for child in node.children:
+        if isinstance(child, Tag):
+            if child.name not in _EXCLUDED_ACCESS_TAGS:
+                yield from _iter_content_text(child)
+        else:
+            chunk = str(child).strip()
+            if chunk:
+                yield chunk
+
+
+def _evaluate_labeled_access_and_price(
+    pairs: list[tuple[str, str]],
+) -> tuple[bool | None, AccessType | None]:
+    is_free: bool | None = None
+    access_type: AccessType | None = None
+    for raw_label, raw_val in pairs:
+        clean_key = raw_label.rstrip(":：").strip()
+        val = (raw_val or "").strip()
+        if not clean_key or not val:
+            continue
+        lowered = val.casefold()
+        if _PRICE_LABEL.fullmatch(clean_key):
+            has_free_word = bool(_FREE_VALUE_RE.search(val))
+            has_cert_word = bool(
+                re.search(
+                    r"\b(?:certificad[oa]s?|certificate|diploma|credencial|opcional|optional)\b",
+                    lowered,
+                )
+            )
+            has_pos_price = bool(
+                any(p > 0 for p in _offer_prices({"price": val}))
+                or _POSITIVE_CURRENCY_RE.search(val)
+                or re.search(
+                    r"^(?:de\s+pago|paid|paid\s+only|requiere\s+suscripci[oó]n|subscription\s+required)$",
+                    lowered,
+                )
+            )
+            if has_free_word:
+                is_free = True
+                if has_pos_price and has_cert_word and access_type is None:
+                    access_type = AccessType.free_audit_paid_certificate
+            elif re.search(r"\b(?:oyente|audit)\b", lowered) and has_pos_price:
+                is_free = True
+                access_type = AccessType.free_audit_paid_certificate
+            elif (
+                has_pos_price
+                and not has_cert_word
+                and "valorado" not in lowered
+                and "beca" not in lowered
+                and is_free is not True
+            ):
+                is_free = False
+        elif _CERTIFICATE_LABEL.fullmatch(clean_key):
+            if re.search(
+                r"^(?:no|none|sin\s+certificado|no\s+disponible|no\s+incluido|"
+                r"not\s+(?:offered|included|provided|available)|no\s+certificate\s+offered)$",
+                lowered,
+            ):
+                access_type = AccessType.free_no_certificate
+            elif (
+                any(p > 0 for p in _offer_prices({"price": val}))
+                or _POSITIVE_CURRENCY_RE.search(val)
+                or re.search(
+                    r"\b(?:de\s+pago|previo\s+pago|for\s+a\s+fee|paid|opcional\s+de\s+pago|cost[eo])\b",
+                    lowered,
+                )
+            ):
+                access_type = AccessType.free_audit_paid_certificate
+            elif re.search(
+                r"\b(?:s[ií]|yes|included|incluido|offered|disponible|gratuit[oa]|free|"
+                r"digital|badge|insignia|constancia|diploma|certificate\s+offered)\b",
+                lowered,
+            ):
+                if access_type is None:
+                    access_type = AccessType.free_with_certificate
+            else:
+                inferred = detect_access_type(val)
+                if inferred is not None and access_type is None:
+                    access_type = inferred
+    return is_free, access_type
+
+
 def detect_access_type(value: Any) -> AccessType | None:
     """Infer a credential type only when the supplied text contains explicit evidence."""
     if value is False:
         return AccessType.free_no_certificate
-    text = " ".join(_text_values(value)).casefold()
-    if not text:
+    raw_text = " ".join(_text_values(value)).casefold()
+    if not raw_text:
         return None
+    text = _THEMATIC_PAYMENT_NOISE_RE.sub(" ", raw_text)
+    text = _PREREQ_CERT_NOISE_RE.sub(" ", text)
 
     credential = (
         r"(?:certificate|certificates|certificado|certificados|badge|insignia|"
         r"statement of participation|constancia de participaci[oó]n|"
+        r"diploma\s+de\s+(?:este\s+)?curso|"
         r"credential\s+(?:is\s+)?(?:awarded|provided|included|available))"
     )
-    if re.search(
-        r"\b(?:paid|for a fee|requires? payment|payment required|chargeable)\b"
-        r"|(?:certificate|certificado).{0,40}\b(?:fee|payment|pago|cost)\b",
-        text,
-    ) and re.search(rf"\b{credential}\b", text):
+    fee_terms = (
+        r"(?:for\s+a\s+fee|requires?\s+payment|payment\s+required|chargeable|"
+        r"optional\s+paid|paid\s+verified|de\s+pago|con\s+cost[eo]|previo\s+pago|"
+        r"opcional\s+de\s+pago|verificable\s+de\s+pago|verificad[oa]\s+de\s+pago)"
+    )
+    if (
+        re.search(
+            rf"\b{credential}\b[^.!?\n]{{0,75}}\b(?:{fee_terms}|fee|payment|pago|cost[eo]|paid)\b",
+            text,
+        )
+        or re.search(
+            rf"\b(?:{fee_terms}|paid)\b[^.!?\n]{{0,55}}\b{credential}\b",
+            text,
+        )
+        or re.search(
+            rf"\b(?:free\s+(?:to\s+)?audit|audit\s+for\s+free|"
+            rf"matricularse\s+gratis\s+como\s+oyente|inscribirse\s+como\s+oyente)\b"
+            rf"[^.!?\n]{{0,90}}\b{credential}\b",
+            text,
+        )
+    ):
         return AccessType.free_audit_paid_certificate
     if re.search(
-        r"(?:\bno\b|\bwithout\b|\bsin\b|\bnot\s+(?:included|provided|awarded|available)\b)"
-        r".{0,40}\b(?:certificate|certificates|certificado|certificados|badge|insignia)\b"
+        r"\b(?:no\s+certificate\s+offered|no\s+dispone\s+de\s+acreditaciones)\b"
+        r"|\bsin\s+(?:opci[oó]n\s+(?:a|de)\s+|emisi[oó]n\s+de\s+|derecho\s+a\s+)?"
+        r"(?:certificados?|acreditaci[oó]n|constancia|diploma|insignia)\b"
+        r"|\bwithout\s+(?:a\s+|an\s+|any\s+|course\s+)?"
+        r"(?:certificates?|certification|credential|badge)\b"
+        r"|\bno\s+(?:course\s+|completion\s+)?(?:certificates?|badges?|credentials?)"
+        r"(?:\s+(?:is|are|will\s+be))?\s+(?:offered|provided|included|awarded|available|issued)\b"
+        r"|^\s*no\s+(?:certificates?|badges?)\s*$"
+        r"|\b(?:does\s+not|doesn't|do\s+not|will\s+not|won't)\s+"
+        r"(?:provide|offer|include|award|issue)\s+(?:a\s+|an\s+|any\s+)?"
+        r"(?:certificates?|certification|credential|badge)\b"
+        r"|\bno\s+(?:se\s+)?(?:incluye|proporciona|otorga|emite|ofrece|entrega|expide)\s+"
+        r"(?:ning[uú]n\s+|un\s+|el\s+)?(?:certificados?|acreditaci[oó]n|constancia|diploma|insignia)\b"
+        r"|\b(?:not\s+(?:included|provided|awarded|available|offered))\s*[:\-]?\s*"
+        r"(?:certificates?|certificados?|badge|insignia)\b"
         r"|\b(?:certificate|certificates|certificado|certificados|badge|insignia)\b"
-        r".{0,40}\b(?:not\s+(?:included|provided|awarded|available)|unavailable|"
-        r"no\s+(?:incluido|proporcionado|otorgado|disponible)|"
-        r"no\s+se\s+(?:incluye|proporciona|otorga|emite))\b",
+        r"[^.!?\n]{0,40}\b(?:not\s+(?:included|provided|awarded|available|offered)|unavailable|"
+        r"no\s+(?:incluido|proporcionado|otorgado|disponible|ofrecido)|"
+        r"no\s+se\s+(?:incluye|proporciona|otorga|emite|ofrece))\b",
         text,
     ):
         return AccessType.free_no_certificate
@@ -1109,8 +1488,22 @@ def detect_access_type(value: Any) -> AccessType | None:
 
 
 def detect_access_type_from_html(html: str) -> AccessType | None:
-    """Inspect visible page text for explicit credential evidence."""
-    return detect_access_type(BeautifulSoup(html, "html.parser").get_text(" ", strip=True))
+    """Inspect labeled metadata and visible content text for explicit credential evidence."""
+    doc = get_parsed_html(html)
+    computed, cached = doc.detected_access
+    if computed:
+        return cached
+    _, pair_access = _evaluate_labeled_access_and_price(
+        [*doc.labeled_pairs, *doc.inline_pairs]
+    )
+    if pair_access is not None:
+        doc.detected_access = (True, pair_access)
+        return pair_access
+    chunks = list(_iter_content_text(doc.soup))
+    content_text = " ".join(chunks) if chunks else doc.soup.get_text(" ", strip=True)
+    result = detect_access_type(content_text)
+    doc.detected_access = (True, result)
+    return result
 
 
 def _candidate_to_course_data(candidate: dict[str, Any], base_url: str) -> dict[str, Any]:
@@ -1257,40 +1650,54 @@ def _enrich_with_open_graph(
 
 def extract_course_candidates(html: str, base_url: str) -> list[dict[str, Any]]:
     """Extract Schema.org Course records, preferring JSON-LD to Microdata."""
-    try:
-        extracted = extruct.extract(
-            html,
-            base_url=base_url,
-            syntaxes=["microdata", "opengraph"],
-            uniform=False,
-            errors="ignore",
-        )
-    except Exception as exc:
-        logger.debug("extruct failed for %s: %s", base_url, exc)
-        return []
+    doc = get_parsed_html(html)
+    syntaxes: list[str]
+    if extruct.extract is not _DEFAULT_EXTRUCT_EXTRACT:
+        syntaxes = ["microdata", "opengraph"]
+    else:
+        lower = doc.html_lower
+        syntaxes = []
+        if "itemscope" in lower:
+            syntaxes.append("microdata")
+        if "og:" in lower or "opengraph" in lower:
+            syntaxes.append("opengraph")
 
-    og_properties = _open_graph_properties(extracted.get("opengraph", []))
-    result: list[dict[str, Any]] = []
-    soup = BeautifulSoup(html, "html.parser")
-    for script in soup.find_all("script"):
-        script_type = str(script.get("type", "")).split(";", 1)[0].strip().casefold()
-        if script_type != "application/ld+json":
-            continue
+    extracted: dict[str, Any] = {}
+    if syntaxes:
         try:
-            jsonld = extruct.extract(
-                str(script),
+            extracted = extruct.extract(
+                html,
                 base_url=base_url,
-                syntaxes=["json-ld"],
+                syntaxes=syntaxes,
                 uniform=False,
                 errors="ignore",
             )
         except Exception as exc:
-            logger.debug("JSON-LD extraction failed for %s: %s", base_url, exc)
-            continue
-        for candidate in _iter_course_objects(jsonld.get("json-ld", [])):
-            enriched = _enrich_with_open_graph(candidate, og_properties)
-            course_data = _candidate_to_course_data(enriched, base_url)
-            result.append(enrich_course_candidate_from_html(course_data, html, base_url))
+            logger.debug("extruct failed for %s: %s", base_url, exc)
+            return []
+
+    og_properties = _open_graph_properties(extracted.get("opengraph", []))
+    result: list[dict[str, Any]] = []
+    if extruct.extract is not _DEFAULT_EXTRUCT_EXTRACT or "ld+json" in doc.html_lower:
+        for script in doc.soup.find_all("script"):
+            script_type = str(script.get("type", "")).split(";", 1)[0].strip().casefold()
+            if script_type != "application/ld+json":
+                continue
+            try:
+                jsonld = extruct.extract(
+                    str(script),
+                    base_url=base_url,
+                    syntaxes=["json-ld"],
+                    uniform=False,
+                    errors="ignore",
+                )
+            except Exception as exc:
+                logger.debug("JSON-LD extraction failed for %s: %s", base_url, exc)
+                continue
+            for candidate in _iter_course_objects(jsonld.get("json-ld", [])):
+                enriched = _enrich_with_open_graph(candidate, og_properties)
+                course_data = _candidate_to_course_data(enriched, base_url)
+                result.append(enrich_course_candidate_from_html(course_data, html, base_url))
 
     for candidate in _iter_course_objects(extracted.get("microdata", [])):
         enriched = _enrich_with_open_graph(candidate, og_properties)
@@ -1394,9 +1801,12 @@ def _next_flight_json_roots(raw: str) -> Iterator[Any]:
 
 def extract_ssr_json_candidates(html: str, base_url: str) -> list[dict[str, Any]]:
     """Extract explicitly scoped course objects from common hydration JSON scripts."""
-    soup = BeautifulSoup(html, "html.parser")
+    doc = get_parsed_html(html)
+    lower = doc.html_lower
+    if not any(marker in lower for marker in _SSR_QUICK_MARKERS):
+        return []
     candidates: list[dict[str, Any]] = []
-    scripts = soup.find_all("script", limit=MAX_SSR_JSON_SCRIPTS)
+    scripts = doc.soup.find_all("script", limit=MAX_SSR_JSON_SCRIPTS)
     for script in scripts:
         script_id = str(script.get("id", "")).casefold()
         script_type = str(script.get("type", "")).split(";", 1)[0].strip().casefold()
@@ -1416,7 +1826,7 @@ def extract_ssr_json_candidates(html: str, base_url: str) -> list[dict[str, Any]
             course_data = _candidate_to_course_data(candidate, base_url)
             candidates.append(enrich_course_candidate_from_html(course_data, html, base_url))
 
-    for script in soup.find_all("script", limit=MAX_SSR_JSON_SCRIPTS):
+    for script in scripts:
         raw = script.string or script.get_text()
         if not raw or len(raw) > MAX_SSR_JSON_BYTES or "self.__next_f.push" not in raw:
             continue
@@ -1425,7 +1835,7 @@ def extract_ssr_json_candidates(html: str, base_url: str) -> list[dict[str, Any]
                 course_data = _candidate_to_course_data(candidate, base_url)
                 candidates.append(enrich_course_candidate_from_html(course_data, html, base_url))
 
-    for script in soup.find_all("script", limit=MAX_SSR_JSON_SCRIPTS):
+    for script in scripts:
         raw = script.string or script.get_text()
         if not raw or len(raw) > MAX_SSR_JSON_BYTES:
             continue
@@ -1487,28 +1897,31 @@ def extract_itemlist_entries(
     """Return full Course items and linked detail URLs from Schema.org ItemLists."""
     if max_entries < 1:
         raise ValueError("max_entries must be positive")
-    soup = BeautifulSoup(html, "html.parser")
+    doc = get_parsed_html(html)
+    soup = doc.soup
     roots: list[Any] = []
-    for script in soup.find_all("script", type="application/ld+json"):
-        raw = script.string or script.get_text()
-        if not raw:
-            continue
+    if "ld+json" in doc.html_lower:
+        for script in soup.find_all("script", type="application/ld+json"):
+            raw = script.string or script.get_text()
+            if not raw:
+                continue
+            try:
+                roots.append(json.loads(raw))
+            except json.JSONDecodeError:
+                continue
+    if extruct.extract is not _DEFAULT_EXTRUCT_EXTRACT or "itemscope" in doc.html_lower:
         try:
-            roots.append(json.loads(raw))
-        except json.JSONDecodeError:
-            continue
-    try:
-        microdata = extruct.extract(
-            html,
-            base_url=base_url,
-            syntaxes=["microdata"],
-            uniform=False,
-            errors="ignore",
-        )
-    except Exception as exc:
-        logger.debug("Microdata ItemList extraction failed for %s: %s", base_url, exc)
-    else:
-        roots.append(microdata.get("microdata", []))
+            microdata = extruct.extract(
+                html,
+                base_url=base_url,
+                syntaxes=["microdata"],
+                uniform=False,
+                errors="ignore",
+            )
+        except Exception as exc:
+            logger.debug("Microdata ItemList extraction failed for %s: %s", base_url, exc)
+        else:
+            roots.append(microdata.get("microdata", []))
 
     entries: list[tuple[dict[str, Any] | None, str | None]] = []
     seen: set[str] = set()
