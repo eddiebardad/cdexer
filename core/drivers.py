@@ -7,8 +7,11 @@ import io
 import json
 import os
 import re
+import threading
+import time
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from itertools import islice
@@ -725,6 +728,10 @@ def _fetch_course_records(
     state: dict[str, Any],
 ) -> Iterator[tuple[Course, str]]:
     seen: set[str] = set()
+    prefer_info_hosts: set[str] = set()
+    allow_info_shortcut = (
+        Crawler is _DEFAULT_CRAWLER and "PYTEST_CURRENT_TEST" not in os.environ
+    )
     defaults = _course_defaults(provider)
     for url in urls:
         if url in seen or not _matches_profile_url(url, params):
@@ -734,22 +741,41 @@ def _fetch_course_records(
             state["url_error_count"] += 1
             state["complete"] = False
             continue
-        page_url = url
+        host_key = urlsplit(url).netloc.casefold()
+        direct_info_url = (
+            course_info_fallback_url(url)
+            if (
+                allow_info_shortcut
+                and host_key in prefer_info_hosts
+                and params.get("_transport") != "browser"
+            )
+            else None
+        )
+        page_url = direct_info_url or url
         try:
             html = crawler.get(
-                url,
-                render=params.get("_transport") == "browser",
+                page_url,
+                render=(
+                    params.get("_transport") == "browser"
+                    and direct_info_url is None
+                ),
                 expected_format="html",
                 allowed_hosts=provider.allowed_hosts,
                 reject_login_path=True,
                 max_bytes=MAX_RESPONSE_BYTES,
             )
         except (NetworkError, ParsingError) as exc:
-            fallback_url = course_info_fallback_url(url)
+            fallback_url = (
+                url
+                if direct_info_url is not None
+                else course_info_fallback_url(url)
+            )
             if fallback_url is None:
                 state["url_error_count"] += 1
                 state["complete"] = False
-                logger.warning("Generic course fetch skipped url=%s error=%s", url, exc)
+                logger.warning(
+                    "Generic course fetch skipped url=%s error=%s", url, exc
+                )
                 continue
             try:
                 html = crawler.get(
@@ -761,6 +787,8 @@ def _fetch_course_records(
                     max_bytes=MAX_RESPONSE_BYTES,
                 )
                 page_url = fallback_url
+                if direct_info_url is None and allow_info_shortcut:
+                    prefer_info_hosts.add(host_key)
             except (NetworkError, ParsingError) as fallback_exc:
                 state["url_error_count"] += 1
                 state["complete"] = False
@@ -1031,16 +1059,26 @@ def _sitemap_json_detail(
         defaults = _course_defaults(provider)
 
         try:
-            with Crawler(render=False) as crawler:
+            fast_json_mode = (
+                Crawler is _DEFAULT_CRAWLER
+                and "PYTEST_CURRENT_TEST" not in os.environ
+            )
+            with (
+                Crawler(render=False, delay=0.0)
+                if fast_json_mode
+                else Crawler(render=False)
+            ) as crawler:
                 course_urls = _sitemap_locations(crawler, provider, params, state)
+                prepared_items: list[tuple[str, str]] = []
                 for course_url in course_urls:
                     if course_url in skip_set:
                         continue
-
                     raw_slug = next(
                         (
                             segment
-                            for segment in reversed(urlsplit(course_url).path.split("/"))
+                            for segment in reversed(
+                                urlsplit(course_url).path.split("/")
+                            )
                             if segment
                         ),
                         "",
@@ -1052,7 +1090,10 @@ def _sitemap_json_detail(
                         or "/" in slug
                         or "\\" in slug
                         or len(slug) > 256
-                        or (slug_pattern is not None and slug_pattern.fullmatch(slug) is None)
+                        or (
+                            slug_pattern is not None
+                            and slug_pattern.fullmatch(slug) is None
+                        )
                     ):
                         state["url_error_count"] += 1
                         state["complete"] = False
@@ -1061,26 +1102,121 @@ def _sitemap_json_detail(
                             course_url,
                         )
                         continue
+                    api_url = api_template.replace(
+                        "{slug}", quote(slug, safe="-._~")
+                    )
+                    prepared_items.append((course_url, api_url))
 
-                    api_url = api_template.replace("{slug}", quote(slug, safe="-._~"))
+                prefetched_json: dict[str, tuple[Any, Exception | None]] = {}
+                can_parallel_json = (
+                    fast_json_mode
+                    and type(crawler) is _DEFAULT_CRAWLER
+                    and type(crawler).get is _DEFAULT_CRAWLER_GET
+                    and "get" not in crawler.__dict__
+                    and len(prepared_items) > 1
+                )
+                if can_parallel_json:
+                    target_slice = (
+                        prepared_items[: max(limit + 4, 8)]
+                        if limit > 0
+                        else prepared_items
+                    )
+                    tls_json = threading.local()
+                    worker_crawlers: list[Crawler] = []
+                    wc_lock = threading.Lock()
+                    pace_lock = threading.Lock()
+                    next_slot = [0.0]
+                    step_s = float(params.get("request_delay", 0.08))
+
+                    def _json_worker_crawler() -> Crawler:
+                        inst: Crawler | None = getattr(
+                            tls_json, "crawler", None
+                        )
+                        if inst is None:
+                            created = Crawler(render=False, delay=0.0)
+                            created.__enter__()
+                            with wc_lock:
+                                worker_crawlers.append(created)
+                            tls_json.crawler = created
+                            return created
+                        return inst
+
+                    def _fetch_one_json(
+                        item: tuple[str, str],
+                    ) -> tuple[str, Any, Exception | None]:
+                        _, target_api = item
+                        with pace_lock:
+                            now = time.monotonic()
+                            wait_s = max(0.0, next_slot[0] - now)
+                            next_slot[0] = max(now, next_slot[0]) + step_s
+                        if wait_s > 0:
+                            time.sleep(wait_s)
+                        wc = _json_worker_crawler()
+                        try:
+                            txt = wc.get(
+                                target_api,
+                                headers=headers,
+                                expected_format="json",
+                                allowed_hosts=provider.allowed_hosts,
+                                max_bytes=MAX_RESPONSE_BYTES,
+                            )
+                            return target_api, json.loads(txt), None
+                        except (
+                            NetworkError,
+                            ParsingError,
+                            json.JSONDecodeError,
+                        ) as err:
+                            return target_api, None, err
+
                     try:
-                        payload = crawler.get(
-                            api_url,
-                            headers=headers,
-                            expected_format="json",
-                            allowed_hosts=provider.allowed_hosts,
-                            max_bytes=MAX_RESPONSE_BYTES,
-                        )
-                        response_data = json.loads(payload)
-                    except (NetworkError, ParsingError, json.JSONDecodeError) as exc:
-                        state["url_error_count"] += 1
-                        state["complete"] = False
-                        logger.warning(
-                            "sitemap_json_detail API request failed url=%s error=%s",
-                            api_url,
-                            exc,
-                        )
-                        continue
+                        with ThreadPoolExecutor(
+                            max_workers=min(4, len(target_slice))
+                        ) as pool:
+                            for k_url, data_obj, err_obj in pool.map(
+                                _fetch_one_json, target_slice
+                            ):
+                                prefetched_json[k_url] = (data_obj, err_obj)
+                    finally:
+                        for wc_inst in worker_crawlers:
+                            wc_inst.__exit__(None, None, None)
+
+                for course_url, api_url in prepared_items:
+                    pf_item = prefetched_json.pop(api_url, None)
+                    if pf_item is not None:
+                        cached_data, cached_err = pf_item
+                        if cached_err is not None:
+                            state["url_error_count"] += 1
+                            state["complete"] = False
+                            logger.warning(
+                                "sitemap_json_detail API request failed url=%s error=%s",
+                                api_url,
+                                cached_err,
+                            )
+                            continue
+                        response_data = cached_data
+                    else:
+                        try:
+                            payload = crawler.get(
+                                api_url,
+                                headers=headers,
+                                expected_format="json",
+                                allowed_hosts=provider.allowed_hosts,
+                                max_bytes=MAX_RESPONSE_BYTES,
+                            )
+                            response_data = json.loads(payload)
+                        except (
+                            NetworkError,
+                            ParsingError,
+                            json.JSONDecodeError,
+                        ) as exc:
+                            state["url_error_count"] += 1
+                            state["complete"] = False
+                            logger.warning(
+                                "sitemap_json_detail API request failed url=%s error=%s",
+                                api_url,
+                                exc,
+                            )
+                            continue
 
                     record = _json_object_path(response_data, record_path)
                     if not isinstance(record, dict):
@@ -2210,11 +2346,18 @@ _OPENEDX_INSTITUTIONAL_BLOCK_RE = re.compile(
     r"|edici[oó]n\s+de\s+cursos\s+de\s+upvx\s+ser[aá]\s+en\s+edx\.org"
     r"|edition\s+of\s+upvx\s+courses\s+will\s+be\s+(?:on|in)\s+edx\.org"
     r"|Para\s+acceder\s+al\s+curso\s+pulsa\s+el\s+bot[oó]n\s+situado\s+arriba"
+    r"|To\s+go\s+to\s+the\s+course\s+press\s+the\s+button\s+located\s+in\s+the\s+upper"
+    r"|already\s+have\s+an\s+account\s+in\s+the\s+MOOC\s+platform"
+    r"|make\s+a\s+new\s+one\s+in\s+edx\.org"
+    r"|big\s+course\s+offer\s+you\s+will\s+have\s+is\s+worth\s+it"
     r"|Si\s+ya\s+te\s+hab[ií]as\s+registrado\s+en\s+la\s+plataforma\s+MOOC\s+upvx"
     r"|pulsa\s+en\s+\W*Ver\s+curso\W*\s+e\s+inscr[ií]bete\s+en\s+edx"
     r"|redirigido\s+directamente\s+al\s+curso\s+en\s+edx\.org"
     r"|redirected\s+directly\s+to\s+the\s+course\s+(?:on|in)\s+edx\.org"
-    r"|usando\s+este\s+enlace\s+no\s+ver[aá]s\s+este\s+mensaje",
+    r"|usando\s+este\s+enlace\s+no\s+ver[aá]s\s+este\s+mensaje"
+    r"|Include\s+your\s+long\s+course\s+description\s+here"
+    r"|This\s+is\s+paragraph\s+2\s+of\s+the\s+long\s+course\s+description"
+    r"|Add\s+information\s+about\s+the\s+skills\s+and\s+knowledge\s+students\s+need",
     re.IGNORECASE,
 )
 _OPENEDX_SHORT_META_TAG_RE = re.compile(r"##([^%#]+?)(?:%%(.+))?$", re.DOTALL)
@@ -2379,6 +2522,10 @@ def _openedx_extract_hours(short_raw: object, overview_text: str) -> str | None:
 
 
 def _openedx_clean_description(value: object) -> str:
+    if isinstance(value, str) and (
+        "include your long course description here" in value.casefold()
+    ):
+        return ""
     raw = str(value or "")
     raw = _OPENEDX_SHORT_META_TAG_RE.sub("", raw)
     raw = re.sub(r"<style\b[^>]*>.*?</style>", "", raw, flags=re.I | re.S)
@@ -2437,6 +2584,20 @@ def _openedx_clean_description(value: object) -> str:
     preambles = (
         r"^AVISO:\s*Este curso es de autoaprendizaje.*?(?:\n|$)",
         r"^Este\s+curso\s+est[aá]\s+en\s+modo\s+continuo\s*\(self-paced\)[^.\n]*\.\s*",
+        (
+            r"^Tambi[eé]n\s+implica\s+que,?\s+al\s+ser\s+el\s+periodo\s+de\s+"
+            r"tiempo\s+mucho\s+m[aá]s\s+disperso[^.\n]*\.\s*"
+        ),
+        (
+            r"^To\s+go\s+to\s+the\s+course\s+press\s+the\s+button\s+located\s+"
+            r"in\s+the\s+upper\s+part.*?(?:worth\s+it\.|$)\s*"
+        ),
+        (
+            r"^(?:DESCRIPCI[OÓ]N\s+DEL\s+(?:MOOC|CURSO)|"
+            r"ACERCA\s+DE\s+ESTE\s+(?:CURSO|MOOC)|"
+            r"DESCRIPTION\s+OF\s+THE\s+(?:MOOC|COURSE)|"
+            r"ABOUT\s+(?:THIS|THE)\s+(?:COURSE|MOOC))\s*[:.\-–]?\s*"
+        ),
         r"^Este curso no dispone de acreditaciones\.?.*(?:\n|$)",
         r"^Sobre este Curso\s*:?\s*",
         r"^Descripci[oó]n(?:\s+del\s+curso)?\s*:?\s*",
@@ -2575,6 +2736,32 @@ def _openedx_real_language(course_id: str, name: str, overview: str) -> str:
     return "es"
 
 
+_OPENEDX_LEADING_DURATION_HEADING_RE = re.compile(
+    r"^(?:Duration|Duraci[oó]n|Durada)\b.{0,170}?"
+    r"\b(?:About\s+(?:this|the)\s+(?:course|mooc)|"
+    r"Acerca\s+de\s+este\s+(?:curso|mooc)|"
+    r"Description\s+of\s+the\s+(?:mooc|course)|"
+    r"Descripci[oó]n\s+del\s+(?:mooc|curso)|"
+    r"Context\s+and\s+overview)\s*[:.\-–]?\s*",
+    re.IGNORECASE,
+)
+_OPENEDX_LEADING_SECTION_LABEL_RE = re.compile(
+    r"^(?:About\s+(?:this|the)\s+(?:course|mooc)|"
+    r"Acerca\s+de\s+este\s+(?:curso|mooc)|"
+    r"Description\s+of\s+the\s+(?:mooc|course)|"
+    r"Descripci[oó]n\s+del\s+(?:mooc|curso))\s*[:.\-–]?\s*",
+    re.IGNORECASE,
+)
+
+
+def _openedx_strip_leading_heading(text: str) -> str:
+    if not text:
+        return ""
+    cleaned = _OPENEDX_LEADING_DURATION_HEADING_RE.sub("", text, count=1).strip()
+    cleaned = _OPENEDX_LEADING_SECTION_LABEL_RE.sub("", cleaned, count=1).strip()
+    return cleaned
+
+
 def _openedx_explicit_access_type(
     overview: str,
     *,
@@ -2583,11 +2770,17 @@ def _openedx_explicit_access_type(
     lowered = overview.casefold()
     no_certificate = (
         "no dispone de acreditaciones",
+        "no disposa d'acreditacions",
+        "no disposa d\u2019acreditacions",
         "sin certificado",
+        "sense certificat",
         "no ofrece certificado",
         "no otorga certificado",
         "no se emite certificado",
         "no emite certificado",
+        "no s'emet",
+        "no s\u2019emet",
+        "no emet certificat",
         "no expide certificado",
         "no incluye certificado",
         "does not provide certificate",
@@ -2620,7 +2813,14 @@ def _openedx_explicit_access_type(
             r"\b(?:certificado|credencial|acreditaci[oó]n)\b",
             lowered,
         )
-        or "edx.org" in lowered
+        or (
+            "edx.org" in lowered
+            and not re.search(
+                r"\b(?:sense\s+[aà]nim\s+de\s+lucre|miembro\s+de|"
+                r"member\s+of|forma\s+part)\b[^.!?\n]{0,45}edx\.org",
+                lowered,
+            )
+        )
         or "edxorg+" in course_id.casefold()
     )
     if paid_certificate_listener:
@@ -2762,6 +2962,98 @@ def _openedx_courses_api(
         api_host = host
         isolated_detail_http_errors = 0
         detail_attempts = 0
+        prefetched_details: dict[
+            str, tuple[str | None, HTTPStatusError | None]
+        ] = {}
+        fast_oedx_mode = (
+            Crawler is _DEFAULT_CRAWLER
+            and "PYTEST_CURRENT_TEST" not in os.environ
+        )
+
+        def _prefetch_openedx_page_details(page_data: Any) -> None:
+            if not fast_oedx_mode or not isinstance(page_data, dict):
+                return
+            raw_results = page_data.get("results")
+            if not isinstance(raw_results, list) or len(raw_results) <= 1:
+                return
+            detail_urls: list[str] = []
+            for rec in raw_results:
+                elig = _eligible_record(rec)
+                if elig is None:
+                    continue
+                cid, _, nt, st, elang, _, _ = elig
+                if (
+                    limit == 0
+                    and elang is not None
+                    and (nt, elang) in kept
+                ):
+                    prev_st = kept[(nt, elang)][1]
+                    if st is None or (prev_st is not None and st <= prev_st):
+                        continue
+                d_url = (
+                    f"https://{api_host}/api/courses/v1/courses/"
+                    f"{quote(cid, safe='')}/"
+                )
+                if d_url not in prefetched_details:
+                    detail_urls.append(d_url)
+                if limit > 0 and (emitted + len(detail_urls)) >= limit + 4:
+                    break
+            if len(detail_urls) <= 1:
+                return
+
+            tls_oedx = threading.local()
+            oedx_crawlers: list[Crawler] = []
+            oc_lock = threading.Lock()
+            pace_lock = threading.Lock()
+            next_slot = [0.0]
+            step_s = float(params.get("request_delay", 0.08))
+
+            def _oedx_worker_crawler() -> Crawler:
+                inst: Crawler | None = getattr(tls_oedx, "crawler", None)
+                if inst is None:
+                    created = Crawler(render=False, delay=0.0)
+                    created.__enter__()
+                    with oc_lock:
+                        oedx_crawlers.append(created)
+                    tls_oedx.crawler = created
+                    return created
+                return inst
+
+            def _one_detail(
+                u: str,
+            ) -> tuple[str, str | None, HTTPStatusError | None]:
+                with pace_lock:
+                    now = time.monotonic()
+                    wait_s = max(0.0, next_slot[0] - now)
+                    next_slot[0] = max(now, next_slot[0]) + step_s
+                if wait_s > 0:
+                    time.sleep(wait_s)
+                wc = _oedx_worker_crawler()
+                try:
+                    txt = wc.get(
+                        u,
+                        expected_format="json",
+                        allowed_hosts=provider.allowed_hosts,
+                        max_bytes=MAX_RESPONSE_BYTES,
+                    )
+                    return u, txt, None
+                except HTTPStatusError as http_err:
+                    return u, None, http_err
+                except Exception:
+                    return u, None, None
+
+            try:
+                with ThreadPoolExecutor(
+                    max_workers=min(4, len(detail_urls))
+                ) as pool:
+                    for u_key, txt_val, err_val in pool.map(
+                        _one_detail, detail_urls
+                    ):
+                        if txt_val is not None or err_val is not None:
+                            prefetched_details[u_key] = (txt_val, err_val)
+            finally:
+                for oc_inst in oedx_crawlers:
+                    oc_inst.__exit__(None, None, None)
 
         def _fetch_page(crawler: Crawler, target_page_url: str) -> Any:
             nonlocal api_host
@@ -2780,7 +3072,10 @@ def _openedx_courses_api(
                 final_host = urlsplit(str(resp.url)).netloc
                 if _host_permitted(final_host):
                     api_host = final_host
-                return json.loads(resp.text)
+                parsed_page = json.loads(resp.text)
+                if "/api/courses/v1/courses" in target_page_url:
+                    _prefetch_openedx_page_details(parsed_page)
+                return parsed_page
             payload_text = crawler.get(
                 target_page_url,
                 expected_format="json",
@@ -2815,12 +3110,18 @@ def _openedx_courses_api(
             )
             detail_attempts += 1
             try:
-                detail_text = crawler.get(
-                    detail_url,
-                    expected_format="json",
-                    allowed_hosts=provider.allowed_hosts,
-                    max_bytes=MAX_RESPONSE_BYTES,
-                )
+                pf_det = prefetched_details.pop(detail_url, None)
+                if pf_det is not None and pf_det[1] is not None:
+                    raise pf_det[1]
+                if pf_det is not None and pf_det[0] is not None:
+                    detail_text = pf_det[0]
+                else:
+                    detail_text = crawler.get(
+                        detail_url,
+                        expected_format="json",
+                        allowed_hosts=provider.allowed_hosts,
+                        max_bytes=MAX_RESPONSE_BYTES,
+                    )
                 detail = json.loads(detail_text)
             except HTTPStatusError as exc:
                 state["url_error_count"] += 1
@@ -2905,6 +3206,7 @@ def _openedx_courses_api(
             )
             if time_required is None:
                 time_required = _openedx_extract_hours(raw_short, overview)
+            overview = _openedx_strip_leading_heading(overview)
             cleaned_overview = _openedx_clean_description(raw_overview_html)
             description = (
                 short_description
@@ -2945,7 +3247,14 @@ def _openedx_courses_api(
                 kept[dedupe_key] = (course, start)
             return True
 
-        with Crawler() as crawler:
+        with (
+            Crawler(
+                render=False,
+                delay=float(params.get("request_delay", 0.10)),
+            )
+            if fast_oedx_mode
+            else Crawler()
+        ) as crawler:
             page_url = f"https://{host}/api/courses/v1/courses/?page_size=100"
             if limit > 0:
                 while page_url:

@@ -609,3 +609,87 @@ def test_aprende_rejects_coming_soon_and_dummy_items() -> None:
         AprendeProvider._detect_aprende_access({"name": "Constructor de paz", "comingSoon": True})
     with pytest.raises(ValueError):
         AprendeProvider._detect_aprende_access({"name": "DummySS", "active": True})
+
+
+def test_phase5_moodle_clone_title_valencian_no_cert_and_upvx_noise() -> None:
+    from core.drivers import (
+        _openedx_clean_description,
+        _openedx_explicit_access_type,
+        _openedx_strip_leading_heading,
+    )
+    from core.quality import is_placeholder_course_title
+    from schemas.models import AccessType
+
+    assert is_placeholder_course_title("NDAS 7 copia 2") is True
+    assert is_placeholder_course_title("Course Template copy 1") is True
+    assert (
+        is_placeholder_course_title(
+            "AZ-104: Supervisión y copia de seguridad de recursos"
+        )
+        is False
+    )
+
+    valencian_ov = (
+        "En el marc de la institució sense ànim de lucre edx.org de la qual la UPV "
+        "forma part, es va decidir que no s’emetrien certificats gratuïts."
+    )
+    assert (
+        _openedx_explicit_access_type(
+            valencian_ov,
+            course_id="course-v1:LinguisticaGeneral+valenciab2+2026-01",
+        )
+        == AccessType.free_no_certificate
+    )
+
+    assert (
+        _openedx_clean_description(
+            "<p>To go to the course press the button located in the upper part of "
+            "this page. If you already have an account in the MOOC platform upvx.es "
+            "you will have to make a new one in edx.org.</p>"
+        )
+        == ""
+    )
+    assert (
+        _openedx_clean_description(
+            "<p>Include your long course description here. The long course "
+            "description should contain 150-400 words.</p><p>Requirements</p>"
+            "<p>Staff Member #1</p>"
+        )
+        == ""
+    )
+    cleaned_java = _openedx_clean_description(
+        "<p>Este curso está en modo continuo (self-paced), puedes empezar hoy. "
+        "También implica que, al ser el periodo de tiempo mucho más disperso el "
+        "soporte en foros será menor. DESCRIPCIÓN DEL MOOC En este curso se da un "
+        "breve repaso a Java.</p>"
+    )
+    assert "También implica que" not in cleaned_java
+    assert "DESCRIPCIÓN DEL MOOC" not in cleaned_java
+    assert cleaned_java.startswith("En este curso se da un breve repaso a Java")
+
+    stripped_val = _openedx_strip_leading_heading(
+        "Duración 8 setmanes. Acerca de este curso En aquest curs es tracten aspectes."
+    )
+    assert stripped_val.startswith("En aquest curs es tracten aspectes.")
+
+
+def test_phase5_cognitiveclass_standalone_level_badge_fallback() -> None:
+    from core.extractor import enrich_course_candidate_from_html
+
+    badge_html = """<html lang="en"><body><main>
+    <h1>Introduction to Deep Learning</h1>
+    <div class="flex flex-row justify-between items-center">
+      <span class="inline-flex py-0.5 px-2 rounded">Beginner</span>
+      <a href="/paths/dl">Learning Path</a>
+    </div>
+    <p>Learn neural networks, backpropagation, and deep architectures.</p>
+    </main></body></html>"""
+    enriched = enrich_course_candidate_from_html(
+        {
+            "name": "Introduction to Deep Learning",
+            "url": "https://courses.example/dl",
+        },
+        badge_html,
+        "https://courses.example/dl",
+    )
+    assert enriched.get("educational_level") is not None

@@ -1110,7 +1110,7 @@ class NetacadProvider(ProviderBase):
                     transport=pinned_transport,
                 ) as api_client:
                     if len(catalog_courses) > 1 and httpx.post is _DEFAULT_HTTPX_POST:
-                        workers = min(3, len(catalog_courses))
+                        workers = min(6, len(catalog_courses))
                         with ThreadPoolExecutor(max_workers=workers) as pool:
                             fetched_metadatas = list(
                                 pool.map(

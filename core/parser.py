@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import re
 import tempfile
@@ -31,6 +32,10 @@ from core.manifest import _compile_safe_pattern
 from core.quality import is_placeholder_course_title
 from schemas.models import AccessType, Course, clean_text_field, resolve_category
 from utils.logger import get_logger
+
+_HTML_TREE_PARSER = (
+    "lxml" if importlib.util.find_spec("lxml") is not None else "html.parser"
+)
 
 logger = get_logger(__name__)
 
@@ -350,7 +355,7 @@ _REGION_MAIN_ID_RE = re.compile("region-main", re.I)
 class Parser:
     @staticmethod
     def parse_html(html: str) -> BeautifulSoup:
-        return BeautifulSoup(html, "html.parser")
+        return BeautifulSoup(html, _HTML_TREE_PARSER)
 
     @staticmethod
     def extract_json_ld(soup: BeautifulSoup) -> list[dict[str, Any]]:

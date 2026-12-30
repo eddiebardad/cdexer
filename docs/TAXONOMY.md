@@ -216,7 +216,7 @@ Ciencia e ingeniería de datos, análisis y analítica, minería de datos, Big D
 | `visualizador de datos` | `proyectos bi` | `soluciones bi` | `integrador de soluciones bi` |
 | `comunicar y presentar datos` | `presentar datos` | `manejo etico de la informacion y datos` | `uso de informacion y datos` |
 | `conceptos sobre los datos` | `mineria de procesos` | `process mining` | `data wrangler` |
-| `plataforma de datos` | `data platform` |  |  |
+| `plataforma de datos` | `data platform`, `data skills`, `artificial vision` |  |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -283,7 +283,7 @@ Redes, administración de sistemas, cloud computing, ciberseguridad, seguridad d
 | `seguridad y privacidad` | `control de accesos` | `tecnico en seguridad` | `conexion a internet` |
 | `protocolos de red` | `tecnologias 4k y ott` | `cableado estructurado` | `cables de cobre` |
 | `planta telefonica` | `telefonia e internet` | `linux essentials` | `linux unhatched` |
-| `maquinas virtuales linux`, `powershell` |  |  |  |
+| `maquinas virtuales linux`, `powershell`, `internet of things`, `evolved-5g`, `5g network`, `tecnologia 5g` |  |  |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -387,7 +387,7 @@ Marketing digital, comercio electrónico, posicionamiento, publicidad en platafo
 | `copywriting` | `crm` | `hubspot` | `ventas digitales` |
 | `publicidad digital` | `marketing estrategico` | `mkt estrategica` | `marketing sales` |
 | `comercio digital` | `redes sociales para negocios` | `mercadotecnia digital` | `mercadotecnia` |
-| `desarrollador de contenido digital` | `contenido digital` | `gestor de imagen web` | `agente de ventas digital` |
+| `desarrollador de contenido digital` | `contenido digital` | `gestor de imagen web` | `agente de ventas digital`, `neuromarketing` |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -435,7 +435,7 @@ Alfabetización digital, uso básico y productivo de Internet, ofimática, hojas
 | `dispositivos moviles` | `ser digital` | `digitalizate` | `desarrollo multimedia` |
 | `computo basico` | `transformacion digital` | `banca en linea` | `funcionamiento codi` |
 | `ergonometria digital` | `interaccion digital` | `informacion erronea` | `aplicaciones de emergencia` |
-| `codigo qr` | `codigos qr`, `buscar en internet`, `busqueda en internet` |  |  |
+| `codigo qr` | `codigos qr`, `buscar en internet`, `busqueda en internet`, `searching on the internet` |  |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -548,7 +548,7 @@ Administración, gestión empresarial, emprendimiento, finanzas, contabilidad, e
 | `delegacion de tareas` | `evaluador de procesos` | `indicadores clave` | `kpi` |
 | `plan de produccion` | `supervisor de operaciones` | `auxiliar operativo` | `manejo de riesgos` |
 | `responsabilidad social` | `normalidad laboral` | `curriculum` | `embalado` |
-| `embalador` | `empaquetado` | `empaquetador` | `suministro`, `administraciones publicas`, `modernizacion del estado`, `proteccion de datos personales`, `conflictos de intereses`, `derecho civil`, `patrimonio cultural`, `identificacion de talento` |
+| `embalador` | `empaquetado` | `empaquetador` | `suministro`, `administraciones publicas`, `modernizacion del estado`, `proteccion de datos personales`, `conflictos de intereses`, `derecho civil`, `patrimonio cultural`, `identificacion de talento`, `inversion bursatil`, `valoracion de activos`, `metodos multicriterio`, `innovation at the workplace` |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -604,7 +604,7 @@ Ingeniería mecánica, eléctrica, electrónica, civil, industrial y química; r
 | `tejados` | `techos verdes` | `produccion de litio` | `jefe de mantenimiento` |
 | `excavadora` | `operador de excavadora` | `pintor` | `plomeros` |
 | `fontaneros` | `instaladores de tuberia` | `seguridad e higiene` | `detectores de gas` |
-| `ingenieria petrolera` | `mc petroleo`, `obra civil`, `encofrados`, `cimbras`, `diques`, `rompeolas`, `cubipodos`, `radiocomunicaciones`, `comunicaciones opticas`, `propio robot`, `dynamics and control`, `codificacion de audio`, `ingenieria textil`, `polimeros`, `oxicortador` |  |  |
+| `ingenieria petrolera` | `mc petroleo`, `obra civil`, `encofrados`, `cimbras`, `diques`, `rompeolas`, `cubipodos`, `radiocomunicaciones`, `comunicaciones opticas`, `propio robot`, `dynamics and control`, `codificacion de audio`, `ingenieria textil`, `polimeros`, `oxicortador`, `materiales polimericos`, `microcapsulas`, `sistemas embebidos`, `sonido espacial`, `teoria de circuitos`, `corriente continua`, `viscoelasticidad`, `textile and fashion industry`, `textile quality control` |  |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -644,7 +644,7 @@ Matemáticas, cálculo, álgebra, geometría, probabilidad, estadística, físic
 | `algebra` | `geometria` | `probabilidad` | `ciencias naturales` |
 | `ciencias fisicas` | `fisica cuantica` | `introduccion a la fisica` | `introduction to physics` |
 | `genomica` | `biotecnologia` | `circulos matematicos` | `teoria de numeros` |
-| `metagenomics`, `reacciones quimicas`, `acidos y bases`, `enlace quimico`, `interacciones moleculares`, `compuestos quimicos`, `formulacion quimica`, `bioquimica`, `bioquimicos`, `celulas y tejidos`, `biologia celular`, `inmunologia`, `respuesta inmunitaria`, `inmunitaria`, `antigenos`, `teoria de grafos` |  |  |  |
+| `metagenomics`, `reacciones quimicas`, `acidos y bases`, `enlace quimico`, `interacciones moleculares`, `compuestos quimicos`, `formulacion quimica`, `bioquimica`, `bioquimicos`, `celulas y tejidos`, `biologia celular`, `inmunologia`, `respuesta inmunitaria`, `inmunitaria`, `antigenos`, `teoria de grafos`, `estructura de la materia`, `termodinamica`, `oxidacion-reduccion`, `tecnicas cuantitativas`, `metodo ahp` |  |  |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -700,7 +700,7 @@ Sostenibilidad y desarrollo sostenible; cambio climático, ecología, biodiversi
 | `sustentabilidad` | `energia` | `mario molina premio nobel` | `cultivo de vegetales` |
 | `vegetales organicos` | `cultivos vegetales` | `productor de grillos` | `productor de traspatio` |
 | `autoconsumo` | `mejora tu suelo` | `cosecha de agua` | `cultivo de agua` |
-| `cultura ambiental` | `embalajes sostenibles` | `florista` | `ecos de la naturaleza`, `impacto ambiental`, `evaluacion ambiental`, `geothermal`, `geotermica`, `energia geotermica`, `decarbonisation`, `descarbonizacion`, `energy communities`, `comunidades energeticas`, `riesgo de desastres`, `ambiental y social` |
+| `cultura ambiental` | `embalajes sostenibles` | `florista` | `ecos de la naturaleza`, `impacto ambiental`, `evaluacion ambiental`, `geothermal`, `geotermica`, `energia geotermica`, `decarbonisation`, `descarbonizacion`, `energy communities`, `comunidades energeticas`, `riesgo de desastres`, `ambiental y social`, `environmental and social`, `indigenous peoples` |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -885,7 +885,7 @@ Ciencias sociales, sociología, ciencia política, relaciones internacionales, a
 | `cultura de paz` | `prevencion de la violencia` | `prevengo la violencia` | `derechos humanos` |
 | `derechos de las ninas` | `gobernanza` | `participacion ciudadana` | `inclusion social` |
 | `discapacidad intelectual` | `sociedad global` | `voz para medios` | `videoblog` |
-| `citas y referencias bibliograficas` | `political and social change` | `vida libre de violencia` | `ver para prever`, `radio para internet` |
+| `citas y referencias bibliograficas` | `political and social change` | `vida libre de violencia` | `ver para prever`, `radio para internet`, `accion social`, `democracia`, `neoliberalismo`, `trata de personas`, `trafficking in persons` |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -933,7 +933,7 @@ Aprendizaje y adquisición de lenguas extranjeras, vocabulario y gramática prá
 | `italian` | `portugues` | `portuguese` | `chino` |
 | `chinese` | `japones` | `japanese` | `traduccion` |
 | `translation` | `interpretacion` | `gramatica` | `vocabulario` |
-| `pronunciacion` |  |  |  |
+| `pronunciacion`, `nivell b2`, `nivell c1`, `nivell c2` |  |  |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 

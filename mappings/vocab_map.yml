@@ -86,6 +86,8 @@ categories:
       - "data wrangler"
       - "plataforma de datos"
       - "data platform"
+      - "data skills"
+      - "artificial vision"
     lead_in_terms:
       es:
         - "ciencia de datos aplicada"
@@ -233,6 +235,10 @@ categories:
       - "linux unhatched"
       - "maquinas virtuales linux"
       - "powershell"
+      - "internet of things"
+      - "evolved-5g"
+      - "5g network"
+      - "tecnologia 5g"
     lead_in_terms:
       es:
         - "seguridad de redes informáticas"
@@ -428,6 +434,7 @@ categories:
       - "contenido digital"
       - "gestor de imagen web"
       - "agente de ventas digital"
+      - "neuromarketing"
     lead_in_terms:
       es:
         - "publicidad en línea"
@@ -513,6 +520,7 @@ categories:
       - "codigos qr"
       - "buscar en internet"
       - "busqueda en internet"
+      - "searching on the internet"
     lead_in_terms:
       es:
         - "alfabetización mediática digital"
@@ -747,6 +755,10 @@ categories:
       - "derecho civil"
       - "patrimonio cultural"
       - "identificacion de talento"
+      - "inversion bursatil"
+      - "valoracion de activos"
+      - "metodos multicriterio"
+      - "innovation at the workplace"
     lead_in_terms:
       es:
         - "auditoría contable"
@@ -904,6 +916,15 @@ categories:
       - "ingenieria textil"
       - "polimeros"
       - "oxicortador"
+      - "materiales polimericos"
+      - "microcapsulas"
+      - "sistemas embebidos"
+      - "sonido espacial"
+      - "teoria de circuitos"
+      - "corriente continua"
+      - "viscoelasticidad"
+      - "textile and fashion industry"
+      - "textile quality control"
     lead_in_terms:
       es:
         - "construcción civil"
@@ -969,6 +990,11 @@ categories:
       - "inmunitaria"
       - "antigenos"
       - "teoria de grafos"
+      - "estructura de la materia"
+      - "termodinamica"
+      - "oxidacion-reduccion"
+      - "tecnicas cuantitativas"
+      - "metodo ahp"
     lead_in_terms:
       es:
         - "física aplicada"
@@ -1097,6 +1123,8 @@ categories:
       - "comunidades energeticas"
       - "riesgo de desastres"
       - "ambiental y social"
+      - "environmental and social"
+      - "indigenous peoples"
     lead_in_terms:
       es:
         - "gestión ambiental"
@@ -1421,6 +1449,11 @@ categories:
       - "vida libre de violencia"
       - "ver para prever"
       - "radio para internet"
+      - "accion social"
+      - "democracia"
+      - "neoliberalismo"
+      - "trata de personas"
+      - "trafficking in persons"
     lead_in_terms:
       es:
         - "políticas públicas"
@@ -1507,6 +1540,9 @@ categories:
       - "gramatica"
       - "vocabulario"
       - "pronunciacion"
+      - "nivell b2"
+      - "nivell c1"
+      - "nivell c2"
     lead_in_terms:
       es:
         - "enseñanza de idiomas"

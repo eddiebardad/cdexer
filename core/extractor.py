@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import importlib.util
 import json
 import re
 import threading
@@ -148,6 +149,23 @@ _CERTIFICATE_LABEL = re.compile(
     r"^(?:certificate|certificates|certification|credential|accreditation|badge|"
     r"certificado|certificados|certificaci[oó]n|credencial|acreditaci[oó]n|"
     r"diploma|constancia|insignia)$",
+    re.IGNORECASE,
+)
+_HTML_TREE_PARSER = (
+    "lxml" if importlib.util.find_spec("lxml") is not None else "html.parser"
+)
+_STANDALONE_LEVEL_BADGE_VALUES = frozenset(
+    {
+        "beginner",
+        "intermediate",
+        "advanced",
+        "principiante",
+        "intermedio",
+        "avanzado",
+    }
+)
+_LEVEL_BADGE_CLASS_RE = re.compile(
+    r"(?:badge|pill|chip|tag|level|difficulty|rounded|inline-flex)",
     re.IGNORECASE,
 )
 _STANDALONE_P_LABEL_RE = re.compile(
@@ -526,7 +544,7 @@ class _ParsedHtml:
     @property
     def soup(self) -> BeautifulSoup:
         if self._soup is None:
-            self._soup = BeautifulSoup(self.html, "html.parser")
+            self._soup = BeautifulSoup(self.html, _HTML_TREE_PARSER)
         return self._soup
 
     @property
@@ -816,6 +834,54 @@ def _labeled_values(soup: BeautifulSoup) -> list[tuple[str, str]]:
                 sib_text.strip().rstrip(":：").strip()
             ):
                 pairs.append((clean_p, sib_text))
+    if not any(_LEVEL_LABEL.search(lbl) for lbl, _ in pairs):
+        badge_scope = (
+            soup.find(["main", "article"])
+            or soup.find(id=_REGION_MAIN_RE)
+            or soup.body
+            or soup
+        )
+        found_badges: dict[str, str] = {}
+        if isinstance(badge_scope, Tag):
+            excluded_ancestors = [
+                "p",
+                "li",
+                "h1",
+                "h2",
+                "h3",
+                "h4",
+                "h5",
+                "h6",
+                "nav",
+                "header",
+                "footer",
+                "form",
+                "aside",
+                "table",
+                "ul",
+                "ol",
+                "select",
+                "button",
+            ]
+            for sp in badge_scope.find_all("span"):
+                if not isinstance(sp, Tag) or sp.find_parent(excluded_ancestors):
+                    continue
+                raw_cls: Any = sp.attrs.get("class", [])
+                cls_items = (
+                    raw_cls if isinstance(raw_cls, list) else [raw_cls]
+                )
+                sp_cls = " ".join(str(c) for c in cls_items)
+                if not _LEVEL_BADGE_CLASS_RE.search(sp_cls):
+                    continue
+                sp_txt = _bounded_tag_text(sp, 32)
+                if sp_txt is None:
+                    continue
+                cleaned_lvl = sp_txt.strip()
+                folded_lvl = cleaned_lvl.casefold()
+                if folded_lvl in _STANDALONE_LEVEL_BADGE_VALUES:
+                    found_badges.setdefault(folded_lvl, cleaned_lvl)
+        if len(found_badges) == 1:
+            pairs.append(("level", next(iter(found_badges.values()))))
     for label in soup.find_all(True):
         short_lang = _bounded_tag_text(label, 64)
         if short_lang is not None:

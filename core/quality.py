@@ -59,8 +59,18 @@ _PLACEHOLDER_TITLE_PATTERNS = (
 )
 
 
+_LMS_CLONE_SUFFIX_RE = re.compile(
+    r"\b(?:copia|copy)\s+\d+\s*$",
+    re.IGNORECASE,
+)
+
+
 def is_placeholder_course_title(title: str) -> bool:
     """Identify exact internal/test titles without matching legitimate course names."""
+    if isinstance(title, str) and _LMS_CLONE_SUFFIX_RE.search(
+        title.strip()
+    ):
+        return True
     if not title or len(title) > MAX_COURSE_TITLE_LENGTH:
         return False
     normalized = re.sub(r"\s+", " ", title).strip()
