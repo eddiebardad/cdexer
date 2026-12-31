@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html as _html_lib
 import importlib
 import importlib.util
 import json
@@ -12,6 +13,18 @@ from collections.abc import Iterator
 from decimal import Decimal, InvalidOperation
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit
+from urllib.parse import (
+    quote as _url_quote,
+)
+from urllib.parse import (
+    unquote as _url_unquote,
+)
+from urllib.parse import (
+    urljoin as _url_join,
+)
+from urllib.parse import (
+    urlsplit as _url_split,
+)
 
 from bs4 import BeautifulSoup
 from bs4.element import Tag
@@ -122,8 +135,23 @@ _DURATION_LABEL = re.compile(
     re.IGNORECASE,
 )
 _INLINE_EFFORT_DURATION = re.compile(
-    r"(?:^|\n)\s*(?:estimated\s+effort|effort|esfuerzo(?:\s+requerido|\s+estimado)?|"
-    r"esfor[cç]o(?:\s+estimado)?|dedicaci[oó]n(?:\s+estimada)?)\s*[:：\-]\s*([^\n|•·]{1,60})",
+    r"(?:^|\n)\s*(?:required\s+effort|estimated\s+effort|effort|"
+    r"esfuerzo(?:\s+requerido|\s+estimado)?|"
+    r"esfor[cç]o(?:\s+necess[aá]rio|\s+requerido|\s+estimado)?|"
+    r"dedicaci[oó]n(?:\s+estimada)?)\s*[:：\-]\s*([^\n|•·]{1,60})",
+    re.IGNORECASE,
+)
+_EXPLICIT_INLINE_EFFORT_FALLBACK_RE = re.compile(
+    r"\b(?:esfuerzo\s+(?:requerido|estimado)|required\s+effort|estimated\s+effort|"
+    r"esfor[cç]o\s+(?:necess[aá]rio|requerido|estimado)|duraci[oó]n\s+estimada|"
+    r"dedicaci[oó]n\s+estimada)\s*[:：\-]\s*"
+    r"(\d{1,3}(?:[.,]\d+)?\s*(?:horas?|hours?|hrs?|minutos?|minutes?|mins?))\b",
+    re.IGNORECASE,
+)
+_MOODLE_OVERVIEWFILE_IMAGE_RE = re.compile(
+    r"((?:https?://[^/\"'()<>\s]+)?/pluginfile\.php/\d+/"
+    r"(?:course/overviewfiles|course/section|coursecat)/"
+    r"[^\"'()<>\r\n;]+?\.(?:png|jpe?g|webp|gif|svg)(?:\?[^\s\"'();<>]+)?)",
     re.IGNORECASE,
 )
 _LEVEL_LABEL = re.compile(
@@ -1242,6 +1270,45 @@ def enrich_course_candidate_from_html(
         jld_dur = _jsonld_course_duration_fallback(doc.soup)
         if jld_dur is not None:
             enriched["time_required"] = jld_dur
+
+    if not enriched.get("time_required"):
+        m_eff = _EXPLICIT_INLINE_EFFORT_FALLBACK_RE.search(
+            soup.get_text(" ", strip=True)
+        )
+        if m_eff:
+            eff_dur, eff_ok = parse_and_normalize_duration(m_eff.group(1))
+            if eff_ok and eff_dur:
+                enriched["time_required"] = eff_dur
+
+    if not enriched.get("image") and "pluginfile.php/" in doc.html_lower:
+        m_ov_img = _MOODLE_OVERVIEWFILE_IMAGE_RE.search(_html_lib.unescape(html))
+        if m_ov_img:
+            abs_img = _url_join(base_url, m_ov_img.group(1).strip())
+            sp_img = _url_split(abs_img)
+            base_host = (
+                (_url_split(base_url).hostname or "")
+                .casefold()
+                .removeprefix("www.")
+            )
+            img_host = (sp_img.hostname or "").casefold().removeprefix("www.")
+            if (
+                sp_img.scheme in {"http", "https"}
+                and img_host
+                and (
+                    not base_host
+                    or img_host == base_host
+                    or img_host.endswith(f".{base_host}")
+                )
+            ):
+                norm_img_path = _url_quote(
+                    _url_unquote(sp_img.path),
+                    safe="/:@!$&'()*+,;=-._~",
+                )
+                query_suffix = f"?{sp_img.query}" if sp_img.query else ""
+                enriched["image"] = (
+                    f"{sp_img.scheme}://{sp_img.netloc}"
+                    f"{norm_img_path}{query_suffix}"
+                )
 
     is_free_from_pairs, access_from_pairs = _evaluate_labeled_access_and_price(pairs)
     if (

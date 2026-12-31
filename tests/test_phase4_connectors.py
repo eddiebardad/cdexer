@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from pathlib import Path
+
+import pytest
+
 from core.drivers import (
     _FREECODECAMP_SUPERBLOCKS,
     _openedx_access_type,
@@ -1394,3 +1398,149 @@ def test_phase57_quoted_html_tag_cleanup_aprende_paragraphs_openlearn_hidecourse
     }
     for title_str, exp_cat in expected_57.items():
         assert resolve_category(title=title_str) == exp_cat, f"Fallo en {title_str!r}"
+
+
+def test_phase58_moodle_overviewfiles_image_inline_required_effort_and_redirect_cache(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    import httpx
+
+    from core.crawler import Crawler, HTTPStatusError
+    from core.drivers import _StaticHtmlPrefetcher
+    from core.extractor import enrich_course_candidate_from_html
+    from core.parser import CoursehoodGate
+    from schemas.models import AccessType
+
+    assert Path(tmp_path).is_dir()
+    assert isinstance(monkeypatch, pytest.MonkeyPatch)
+
+    moodle_url = "https://aulavirtual.iadb.org/course/info.php?id=4065"
+    moodle_desc = (
+        "Este curso autoformativo presenta metodologías prácticas para liderar "
+        "procesos de transformación y salud digital en América Latina."
+    )
+    moodle_html = (
+        '<!doctype html><html lang="es"><head><title>Curso BID</title></head>'
+        "<body><main><h1>Gestión del Cambio en Salud Digital</h1>"
+        '<div class="header-banner" style="background-image: url(&#039;'
+        "https://aulavirtual.iadb.org/pluginfile.php/1479601/course/overviewfiles/"
+        'Curso_ Gestión del Cambio.png&#039;);"></div>'
+        '<div class="meta-bar"><span>Tipo de inscripción : Abierta</span> '
+        "<span>Costo : Gratis</span> <span>Esfuerzo requerido : 35 hrs</span></div>"
+        f'<div class="course-summary"><div class="bidl-summary"><p>{moodle_desc}</p></div></div>'
+        "</main></body></html>"
+    )
+    enriched = enrich_course_candidate_from_html(
+        {
+            "name": "Gestión del Cambio en Salud Digital",
+            "description": moodle_desc,
+            "url": moodle_url,
+        },
+        moodle_html,
+        moodle_url,
+    )
+    expected_banner = (
+        "https://aulavirtual.iadb.org/pluginfile.php/1479601/course/overviewfiles/"
+        "Curso_%20Gesti%C3%B3n%20del%20Cambio.png"
+    )
+    assert enriched["time_required"] == "PT35H"
+    assert enriched["image"] == expected_banner
+
+    parsed_moodle = CoursehoodGate.parse_page(
+        moodle_html,
+        moodle_url,
+        {
+            "provider": "AcademiaBID",
+            "in_language": "es",
+            "access_type": AccessType.free_with_certificate,
+        },
+        {
+            "url_include": [
+                r"^https://aulavirtual\.iadb\.org/course/view\.php\?id=",
+                r"^https://aulavirtual\.iadb\.org/course/info\.php\?id=",
+            ]
+        },
+        allow_dom_fallback=True,
+    )
+    assert parsed_moodle is not None
+    assert parsed_moodle[0].time_required == "PT35H"
+    assert str(parsed_moodle[0].image) == expected_banner
+
+    en_effort = enrich_course_candidate_from_html(
+        {
+            "name": "Impact Measurement",
+            "description": (
+                "Learn practical impact measurement frameworks for development "
+                "projects across the region."
+            ),
+        },
+        "<html><body><div>Cost : Free Required effort : 8 hrs</div></body></html>",
+        "https://aulavirtual.iadb.org/course/info.php?id=5001",
+    )
+    assert en_effort["time_required"] == "PT8H"
+
+    requested_urls: list[str] = []
+    src_u = "https://courses.example/courses/course-v1:Org+PY101+v3"
+    slug_v1 = "https://courses.example/courses/python-for-data-science"
+    slug_v2 = "https://courses.example/courses/python-for-data-science-v2"
+    stale_mode = {"active": False}
+
+    def fake_get_response(
+        self: Crawler,
+        url: str,
+        **kwargs: object,
+    ) -> httpx.Response:
+        _ = (self, kwargs)
+        requested_urls.append(url)
+        req = httpx.Request("GET", url)
+        if url == src_u:
+            dest = slug_v2 if stale_mode["active"] else slug_v1
+            r301 = httpx.Response(301, headers={"Location": dest}, request=req)
+            return httpx.Response(
+                200,
+                text="<html><body>OK</body></html>",
+                request=httpx.Request("GET", dest),
+                history=[r301],
+            )
+        if url == slug_v1 and stale_mode["active"]:
+            raise HTTPStatusError(404, url)
+        return httpx.Response(
+            200,
+            text="<html><body>DIRECT</body></html>",
+            request=req,
+        )
+
+    monkeypatch.setattr(Crawler, "get_response", fake_get_response)
+
+    with _StaticHtmlPrefetcher(
+        ["courses.example"],
+        delay=0.0,
+        max_workers=2,
+        cache_dir=tmp_path,
+    ) as pf1:
+        assert pf1.fetch_batch([(src_u, True)])[src_u] == "<html><body>OK</body></html>"
+    assert requested_urls == [src_u]
+    assert (tmp_path / "html_redirects" / "permanent_redirects.json").is_file()
+
+    requested_urls.clear()
+    with _StaticHtmlPrefetcher(
+        ["courses.example"],
+        delay=0.0,
+        max_workers=2,
+        cache_dir=tmp_path,
+    ) as pf2:
+        res2 = pf2.fetch_batch([(src_u, True)])[src_u]
+        assert res2 == "<html><body>DIRECT</body></html>"
+    assert requested_urls == [slug_v1]
+
+    requested_urls.clear()
+    stale_mode["active"] = True
+    with _StaticHtmlPrefetcher(
+        ["courses.example"],
+        delay=0.0,
+        max_workers=2,
+        cache_dir=tmp_path,
+    ) as pf3:
+        assert pf3.fetch_batch([(src_u, True)])[src_u] == "<html><body>OK</body></html>"
+    assert requested_urls == [slug_v1, src_u]

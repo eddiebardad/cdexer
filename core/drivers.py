@@ -1590,6 +1590,10 @@ _ORIGIN_BADGES_NAV_RE = re.compile(
 )
 
 
+_HTML_REDIRECT_CACHE_TTL_SECONDS = 7 * 24 * 3600
+_HTML_REDIRECT_CACHE_MAX_ENTRIES = 5000
+
+
 class _StaticHtmlPrefetcher:
     """Persistent thread-safe pool of DNS-pinned Crawler clients reusing TLS sockets."""
 
@@ -1599,13 +1603,102 @@ class _StaticHtmlPrefetcher:
         *,
         delay: float = 0.04,
         max_workers: int = 6,
+        cache_dir: Path | None = None,
     ) -> None:
         self._allowed_hosts = allowed_hosts
         self._delay = max(0.0, delay)
         self._local = threading.local()
         self._lock = threading.Lock()
+        self._redir_lock = threading.Lock()
         self._stack = ExitStack()
         self._pool = ThreadPoolExecutor(max_workers=max(1, max_workers))
+        self._cache_file = (
+            cache_dir / "html_redirects" / "permanent_redirects.json"
+            if cache_dir is not None
+            else None
+        )
+        self._redirects: dict[str, tuple[str, float]] = {}
+        self._redirects_dirty = False
+        self._load_redirects()
+
+    def _load_redirects(self) -> None:
+        if self._cache_file is None or not self._cache_file.is_file():
+            return
+        try:
+            raw = json.loads(self._cache_file.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return
+        if not isinstance(raw, dict):
+            return
+        now = time.time()
+        for src_u, entry in raw.items():
+            if not isinstance(src_u, str) or not isinstance(entry, dict):
+                continue
+            dst_u = entry.get("target")
+            ts = entry.get("ts")
+            if (
+                isinstance(dst_u, str)
+                and dst_u.startswith(("http://", "https://"))
+                and isinstance(ts, (int, float))
+                and not isinstance(ts, bool)
+                and (now - float(ts)) <= _HTML_REDIRECT_CACHE_TTL_SECONDS
+            ):
+                self._redirects[src_u] = (dst_u, float(ts))
+
+    def _save_redirects(self) -> None:
+        if not self._redirects_dirty or self._cache_file is None:
+            return
+        with self._redir_lock:
+            items = sorted(
+                self._redirects.items(),
+                key=lambda kv: kv[1][1],
+                reverse=True,
+            )[:_HTML_REDIRECT_CACHE_MAX_ENTRIES]
+            payload = {
+                src_u: {"target": dst_u, "ts": round(ts, 1)}
+                for src_u, (dst_u, ts) in items
+            }
+            self._redirects_dirty = False
+        try:
+            self._cache_file.parent.mkdir(parents=True, exist_ok=True)
+            tmp_f = self._cache_file.with_suffix(f".{os.getpid()}.tmp")
+            tmp_f.write_text(
+                json.dumps(payload, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            os.replace(tmp_f, self._cache_file)
+        except OSError:
+            pass
+
+    def _cached_redirect_for(self, url: str) -> str | None:
+        if self._cache_file is None:
+            return None
+        with self._redir_lock:
+            hit = self._redirects.get(url)
+            if hit is None:
+                return None
+            dst_u, ts = hit
+            if (time.time() - ts) > _HTML_REDIRECT_CACHE_TTL_SECONDS:
+                self._redirects.pop(url, None)
+                self._redirects_dirty = True
+                return None
+            return dst_u
+
+    def _record_permanent_redirect(self, src_url: str, dst_url: str) -> None:
+        if self._cache_file is None or not dst_url or dst_url == src_url:
+            return
+        with self._redir_lock:
+            prev = self._redirects.get(src_url)
+            if prev is None or prev[0] != dst_url:
+                self._redirects[src_url] = (dst_url, time.time())
+                self._redirects_dirty = True
+
+    def _invalidate_redirect(self, src_url: str) -> None:
+        if self._cache_file is None:
+            return
+        with self._redir_lock:
+            if self._redirects.pop(src_url, None) is not None:
+                self._redirects_dirty = True
 
     def __enter__(self) -> _StaticHtmlPrefetcher:
         return self
@@ -1622,6 +1715,7 @@ class _StaticHtmlPrefetcher:
         self._pool.shutdown(wait=True, cancel_futures=True)
         with self._lock:
             self._stack.close()
+        self._save_redirects()
 
     def _fetch(
         self,
@@ -1635,6 +1729,51 @@ class _StaticHtmlPrefetcher:
                     Crawler(render=False, delay=self._delay)
                 )
             self._local.crawler = wc
+        can_use_response_api = (
+            type(wc) is _DEFAULT_CRAWLER
+            and type(wc).get is _DEFAULT_CRAWLER_GET
+            and "get" not in wc.__dict__
+        )
+        if can_use_response_api:
+            cached_dst = self._cached_redirect_for(target_url)
+            if cached_dst is not None:
+                try:
+                    resp_cached = wc.get_response(
+                        cached_dst,
+                        expected_format="html",
+                        allowed_hosts=self._allowed_hosts,
+                        reject_login_path=reject_login,
+                    )
+                    fin_cached = str(resp_cached.url)
+                    if (
+                        resp_cached.history
+                        and all(
+                            h.status_code in {301, 308}
+                            for h in resp_cached.history
+                        )
+                        and fin_cached != cached_dst
+                    ):
+                        self._record_permanent_redirect(target_url, fin_cached)
+                    return resp_cached.text
+                except (NetworkError, ParsingError):
+                    self._invalidate_redirect(target_url)
+            try:
+                resp = wc.get_response(
+                    target_url,
+                    expected_format="html",
+                    allowed_hosts=self._allowed_hosts,
+                    reject_login_path=reject_login,
+                )
+                fin_u = str(resp.url)
+                if (
+                    resp.history
+                    and all(h.status_code in {301, 308} for h in resp.history)
+                    and fin_u != target_url
+                ):
+                    self._record_permanent_redirect(target_url, fin_u)
+                return resp.text
+            except (NetworkError, ParsingError) as exc:
+                return exc
         try:
             return wc.get(
                 target_url,
@@ -1934,10 +2073,11 @@ def _html_catalog(
                         _StaticHtmlPrefetcher(
                             provider.allowed_hosts,
                             delay=min(
-                                0.04,
+                                0.025,
                                 float(params.get("request_delay", 0.25)),
                             ),
-                            max_workers=6,
+                            max_workers=10,
+                            cache_dir=cache_root,
                         )
                     )
                     if fast_html_catalog
@@ -1955,13 +2095,13 @@ def _html_catalog(
                             and limit == 0
                             and bool(navigation_queue)
                             and navigation_pages < max_pages
-                            and len(detail_queue) < 24
+                            and len(detail_queue) < 96
                         )
                         if prefetcher is not None:
                             window_cap = (
                                 max(1, min(32, limit - emitted))
                                 if limit > 0
-                                else 32
+                                else 48
                             )
                             candidate_queues = (
                                 (navigation_queue, detail_queue)
