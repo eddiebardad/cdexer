@@ -10,8 +10,9 @@ import re
 import threading
 import time
 from collections import deque
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from datetime import UTC, date, datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from itertools import islice
@@ -1566,6 +1567,159 @@ def _is_course_info_fallback_host(url: str, params: dict[str, Any]) -> bool:
     return host in {fallback_host.casefold() for fallback_host in fallback_hosts}
 
 
+_SIDEBAR_COURSE_CODE_RE = re.compile(
+    r"Course\s+Code\s*</p>\s*<p[^>]*>\s*([A-Za-z0-9_-]+)\s*</p>",
+    re.IGNORECASE,
+)
+_CANONICAL_LINK_RE = re.compile(
+    r"<link\b[^>]*\brel=[\"']canonical[\"'][^>]*\bhref=[\"']([^\"']+)[\"']"
+    r"|<link\b[^>]*\bhref=[\"']([^\"']+)[\"'][^>]*\brel=[\"']canonical[\"']",
+    re.IGNORECASE,
+)
+_ORIGIN_BADGES_NAV_RE = re.compile(
+    r"href=[\"'](?:/badges/?|https?://[^\"']+/badges/?)[\"']",
+    re.IGNORECASE,
+)
+
+
+def _prefetch_static_html_batch(
+    urls: list[tuple[str, bool]],
+    allowed_hosts: Collection[str],
+    delay: float = 0.05,
+    max_workers: int = 6,
+) -> dict[str, str | NetworkError | ParsingError]:
+    if not urls:
+        return {}
+    local_ctx = threading.local()
+    lock = threading.Lock()
+    workers = max(1, min(max_workers, len(urls)))
+    with ExitStack() as stack:
+
+        def fetch_one(
+            item: tuple[str, bool],
+        ) -> tuple[str, str | NetworkError | ParsingError]:
+            target_url, reject_login = item
+            wc: Crawler | None = getattr(local_ctx, "crawler", None)
+            if wc is None:
+                with lock:
+                    wc = stack.enter_context(Crawler(render=False, delay=delay))
+                local_ctx.crawler = wc
+            try:
+                body = wc.get(
+                    target_url,
+                    render=False,
+                    expected_format="html",
+                    allowed_hosts=allowed_hosts,
+                    reject_login_path=reject_login,
+                )
+                return target_url, body
+            except (NetworkError, ParsingError) as exc:
+                return target_url, exc
+
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            return dict(pool.map(fetch_one, urls))
+
+
+def _load_origin_badge_index(
+    base_origin: str,
+    allowed_hosts: Collection[str],
+) -> tuple[set[str], set[str]]:
+    origin = base_origin.rstrip("/")
+    origin_lower = origin.casefold()
+    slugs: set[str] = set()
+    codes: set[str] = set()
+    badge_urls: set[str] = set()
+    try:
+        with Crawler(render=False, delay=0.05) as idx_crawler:
+            for page_no in range(1, 8):
+                idx_url = (
+                    f"{origin}/badges"
+                    if page_no == 1
+                    else f"{origin}/badges?page={page_no}"
+                )
+                try:
+                    idx_html = idx_crawler.get(
+                        idx_url,
+                        render=False,
+                        expected_format="html",
+                        allowed_hosts=allowed_hosts,
+                        reject_login_path=True,
+                    )
+                except (NetworkError, ParsingError):
+                    break
+                soup = get_parsed_html(idx_html).soup
+                found_on_page: set[str] = set()
+                for anchor in soup.find_all("a", href=True):
+                    full = (
+                        urljoin(idx_url, str(anchor["href"]))
+                        .split("?")[0]
+                        .split("#")[0]
+                        .rstrip("/")
+                    )
+                    parsed_full = urlsplit(full)
+                    cand_origin = f"{parsed_full.scheme}://{parsed_full.netloc}".casefold()
+                    if cand_origin == origin_lower and re.fullmatch(
+                        r"/badges/[a-z0-9][a-z0-9_-]*",
+                        parsed_full.path,
+                        re.IGNORECASE,
+                    ):
+                        found_on_page.add(full)
+                new_links = found_on_page - badge_urls
+                if not new_links:
+                    break
+                badge_urls.update(new_links)
+    except (NetworkError, ParsingError, OSError):
+        return slugs, codes
+
+    if not badge_urls:
+        return slugs, codes
+
+    badge_pages = _prefetch_static_html_batch(
+        [(u, True) for u in sorted(badge_urls)],
+        allowed_hosts,
+    )
+    linked_course_urls: set[str] = set()
+    courses_prefix = f"{origin_lower}/courses/"
+    for b_url, b_body in badge_pages.items():
+        if not isinstance(b_body, str):
+            continue
+        bsoup = get_parsed_html(b_body).soup
+        for anchor in bsoup.find_all("a", href=True):
+            cu = (
+                urljoin(b_url, str(anchor["href"]))
+                .split("?")[0]
+                .split("#")[0]
+                .rstrip("/")
+            )
+            if cu.casefold().startswith(courses_prefix):
+                cslug = urlsplit(cu).path.rstrip("/").rsplit("/", 1)[-1].casefold()
+                if cslug:
+                    slugs.add(cslug)
+                    linked_course_urls.add(cu)
+
+    if linked_course_urls:
+        course_pages = _prefetch_static_html_batch(
+            [(cu, True) for cu in sorted(linked_course_urls)],
+            allowed_hosts,
+        )
+        for c_body in course_pages.values():
+            if not isinstance(c_body, str):
+                continue
+            m_code = _SIDEBAR_COURSE_CODE_RE.search(c_body)
+            if m_code:
+                codes.add(m_code.group(1).strip().upper())
+            m_canon = _CANONICAL_LINK_RE.search(c_body)
+            if m_canon:
+                c_href = (
+                    (m_canon.group(1) or m_canon.group(2) or "")
+                    .split("?")[0]
+                    .rstrip("/")
+                )
+                if "/courses/" in c_href:
+                    slugs.add(c_href.rsplit("/", 1)[-1].casefold())
+    return slugs, codes
+
+
 @register_driver("html_catalog")
 def _html_catalog(
     adapter: Any,
@@ -1616,6 +1770,8 @@ def _html_catalog(
             and "PYTEST_CURRENT_TEST" not in os.environ
         )
         prefer_info_hosts: set[str] = set()
+        prefetched_html: dict[str, str | NetworkError | ParsingError] = {}
+        origin_badge_index: dict[str, tuple[set[str], set[str]]] = {}
 
         def _remember_info_fallback(candidate_url: str) -> str | None:
             fb_url = course_info_fallback_url(candidate_url)
@@ -1643,6 +1799,54 @@ def _html_catalog(
                         if len(visited) >= max_queued_urls:
                             state["complete"] = False
                             return
+                        if (
+                            fast_html_catalog
+                            and len(detail_queue) >= 2
+                            and not prefetched_html
+                        ):
+                            batch_cap = (
+                                max(1, min(24, limit - emitted))
+                                if limit > 0
+                                else 24
+                            )
+                            to_prefetch: list[tuple[str, bool]] = []
+                            seen_pf: set[str] = set()
+                            for cand_u, _ in detail_queue:
+                                if len(to_prefetch) >= batch_cap:
+                                    break
+                                eff_u = _preferred_course_info_url(cand_u, params)
+                                if (
+                                    eff_u is None
+                                    and urlsplit(cand_u).netloc.casefold()
+                                    in prefer_info_hosts
+                                ):
+                                    eff_u = course_info_fallback_url(cand_u)
+                                target_u = eff_u or cand_u
+                                if (
+                                    target_u in visited
+                                    or cand_u in visited
+                                    or target_u in seen_pf
+                                ):
+                                    continue
+                                if not _safe_course_url(crawler, provider, target_u):
+                                    continue
+                                has_hint = (
+                                    card_hints_by_url.get(cand_u) is not None
+                                    or card_hints_by_url.get(target_u) is not None
+                                )
+                                to_prefetch.append((target_u, not has_hint))
+                                seen_pf.add(target_u)
+                            if len(to_prefetch) >= 2:
+                                prefetched_html.update(
+                                    _prefetch_static_html_batch(
+                                        to_prefetch,
+                                        provider.allowed_hosts,
+                                        delay=min(
+                                            0.08,
+                                            float(params.get("request_delay", 0.25)),
+                                        ),
+                                    )
+                                )
                         queue = detail_queue if detail_queue else navigation_queue
                         page_url, depth = queue.popleft()
                         requested_url = page_url
@@ -1726,13 +1930,19 @@ def _html_catalog(
                         )
                         used_browser_fallback = render_page
                         try:
-                            html = crawler.get(
-                                page_url,
-                                render=render_page,
-                                expected_format="html",
-                                allowed_hosts=provider.allowed_hosts,
-                                reject_login_path=card_hint is None,
-                            )
+                            if not render_page and page_url in prefetched_html:
+                                cached_res = prefetched_html.pop(page_url)
+                                if isinstance(cached_res, (NetworkError, ParsingError)):
+                                    raise cached_res
+                                html = cached_res
+                            else:
+                                html = crawler.get(
+                                    page_url,
+                                    render=render_page,
+                                    expected_format="html",
+                                    allowed_hosts=provider.allowed_hosts,
+                                    reject_login_path=card_hint is None,
+                                )
                         except (NetworkError, ParsingError) as exc:
                             if secondary_navigation_page:
                                 try:
@@ -1856,13 +2066,62 @@ def _html_catalog(
                             if page_url == requested_url
                             else None
                         )
+                        html_for_parse = html
+                        if (
+                            (matches_detail_profile or potential_info_fallback is not None)
+                            and fast_html_catalog
+                            and "no certificate offered" in html.casefold()
+                            and _ORIGIN_BADGES_NAV_RE.search(html)
+                        ):
+                            page_origin = (
+                                f"{parsed_page_url.scheme}://{parsed_page_url.netloc}"
+                            )
+                            origin_key = page_origin.casefold()
+                            if origin_key not in origin_badge_index:
+                                origin_badge_index[origin_key] = _load_origin_badge_index(
+                                    page_origin,
+                                    provider.allowed_hosts,
+                                )
+                            b_slugs, b_codes = origin_badge_index[origin_key]
+                            req_slug = (
+                                urlsplit(requested_url)
+                                .path.rstrip("/")
+                                .rsplit("/", 1)[-1]
+                                .casefold()
+                            )
+                            m_canon = _CANONICAL_LINK_RE.search(html)
+                            canon_href = (
+                                (m_canon.group(1) or m_canon.group(2) or "")
+                                if m_canon
+                                else ""
+                            )
+                            canon_slug = (
+                                urlsplit(canon_href)
+                                .path.rstrip("/")
+                                .rsplit("/", 1)[-1]
+                                .casefold()
+                                if canon_href
+                                else ""
+                            )
+                            m_cc = _SIDEBAR_COURSE_CODE_RE.search(html)
+                            c_code = m_cc.group(1).strip().upper() if m_cc else ""
+                            if (
+                                req_slug in b_slugs
+                                or (canon_slug and canon_slug in b_slugs)
+                                or (c_code and c_code in b_codes)
+                            ):
+                                html_for_parse = (
+                                    f'{html}<a href="/badges/verified-course-badge"></a>'
+                                )
                         parsed = (
                             CoursehoodGate.parse_page(
-                                html,
+                                html_for_parse,
                                 page_url,
                                 _course_defaults(provider),
                                 profile_params,
-                                allow_dom_fallback=bool(params.get("allow_dom_fallback", True)),
+                                allow_dom_fallback=bool(
+                                    params.get("allow_dom_fallback", True)
+                                ),
                                 card_hint=card_hint,
                             )
                             if (matches_detail_profile or potential_info_fallback is not None)
@@ -2404,9 +2663,13 @@ _OPENEDX_INSTITUTIONAL_BLOCK_RE = re.compile(
 )
 _OPENEDX_SHORT_META_TAG_RE = re.compile(r"##([^%#]+?)(?:%%(.+))?$", re.DOTALL)
 _OPENEDX_STUB_DESC_RE = re.compile(
-    r"^(?:MOOC\.?\s*)?(?:\d+(?:[.,]\d+)?\s*(?:semanas?|weeks?)\.?\s*)?"
-    r"(?:\d+(?:[.,]\d+)?\s*(?:horas?|hours?)(?:\s+equivalentes)?\.?\s*)?"
-    r"(?:Ver\s+detalles(?:\s+del\s+curso)?|See\s+details)\.?\s*$",
+    r"^(?:MOOC\.+\s*|MOOC\s+)?"
+    r"(?:\d+(?:[.,]\d+)?\s*(?:semanas?|weeks?)\.{0,3}\s*)?"
+    r"(?:\d+(?:[.,]\d+)?\s*(?:horas?|hours?)(?:\s+equivalentes)?\.{0,3}\s*)?"
+    r"(?:Ver\s+detalles(?:\s+del\s+curso)?|"
+    r"See\s+(?:course\s+)?details(?:\s+of\s+the\s+course)?)\.{0,3}"
+    r"(?:\s*(?:No\s+ofrece\s+certificado(?:\s+en\s+edX)?|"
+    r"No\s+certificate\s+offered)\.?)?\s*$",
     re.IGNORECASE,
 )
 
@@ -2584,6 +2847,21 @@ def _openedx_clean_description(value: object) -> str:
         plain = clean_text_field(match.group(0)) or ""
         if len(plain) < 450 and _OPENEDX_INSTITUTIONAL_BLOCK_RE.search(plain):
             return " "
+        if (
+            len(plain) < 550
+            and re.match(
+                r"^This\s+course\s+is\s+currently\s+in\s+self-paced\s+mode\b",
+                plain,
+                flags=re.I,
+            )
+            and not re.search(
+                r"\b(?:description|about\s+this\s+course|learning\s+objectives|"
+                r"objectives|what\s+will\s+you\s+learn|syllabus)\b",
+                plain,
+                flags=re.I,
+            )
+        ):
+            return " "
         return match.group(0)
 
     raw = re.sub(
@@ -2633,6 +2911,9 @@ def _openedx_clean_description(value: object) -> str:
     preambles = (
         r"^AVISO:\s*Este curso es de autoaprendizaje.*?(?:\n|$)",
         r"^Este\s+curso\s+est[aá]\s+en\s+modo\s+continuo\s*\(self-paced\)[^.\n]*\.\s*",
+        r"^This\s+course\s+is\s+currently\s+in\s+self-paced\s+mode[^.\n]*\.\s*",
+        r"^This\s+means\s+you\s+can\s+start\s+it\s+whenever\s+you\s+want[^.\n]*\.\s*",
+        r"^It\s+also\s+(?:means|implies)\s+that[^.\n]*\.\s*",
         (
             r"^Tambi[eé]n\s+implica\s+que,?\s+al\s+ser\s+el\s+periodo\s+de\s+"
             r"tiempo\s+mucho\s+m[aá]s\s+disperso[^.\n]*\.\s*"

@@ -6,9 +6,12 @@ import hashlib
 import json
 import os
 import re
+import threading
 import time
 import urllib.parse
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -29,6 +32,7 @@ from utils.logger import get_logger
 from .base import ProviderBase
 
 logger = get_logger(__name__)
+_DEFAULT_CRAWLER = Crawler
 
 DETAIL_CACHE_TTL_SECONDS = 30 * 24 * 3600
 _VOLATILE_CACHE_KEYS = frozenset(
@@ -289,7 +293,7 @@ class AprendeProvider(ProviderBase):
             return None
 
     @staticmethod
-    def _detect_aprende_access(item: dict[str, Any]) -> AccessType | None:
+    def _unpublished_or_paid_reason(item: dict[str, Any]) -> str | None:
         if (
             item.get("comingSoon") is True
             or item.get("hide") is True
@@ -297,7 +301,7 @@ class AprendeProvider(ProviderBase):
             or str(item.get("name") or "").strip().casefold()
             in {"dummyss", "aprende assets"}
         ):
-            raise ValueError("Curso de Aprende no publicado o inactivo.")
+            return "Curso de Aprende no publicado o inactivo."
         if (
             item.get("isFree") is False
             or item.get("isAccessibleForFree") is False
@@ -307,7 +311,14 @@ class AprendeProvider(ProviderBase):
                 and float(item["price"]) > 0
             )
         ):
-            raise ValueError("El curso no es accesible gratuitamente.")
+            return "El curso no es accesible gratuitamente."
+        return None
+
+    @staticmethod
+    def _detect_aprende_access(item: dict[str, Any]) -> AccessType | None:
+        reason = AprendeProvider._unpublished_or_paid_reason(item)
+        if reason is not None:
+            raise ValueError(reason)
         cred_signal = next(
             (
                 item[k]
@@ -350,9 +361,16 @@ class AprendeProvider(ProviderBase):
                 _COURSES_URL,
             )
 
+            catalog_items = self._catalog_records(data)
+            prepared: list[tuple[dict[str, Any], Course | None, bool]] = []
             seen_ids: set[str] = set()
-            emitted = 0
-            for record in self._catalog_records(data):
+            for record in catalog_items:
+                if self._unpublished_or_paid_reason(record) is not None:
+                    logger.debug(
+                        "Skipping unpublished or non-free Aprende record id=%s",
+                        record.get("id"),
+                    )
+                    continue
                 raw_name = record.get("name")
                 if isinstance(raw_name, str) and is_placeholder_course_title(raw_name):
                     logger.debug("Skipping Aprende placeholder title=%r", raw_name)
@@ -377,35 +395,76 @@ class AprendeProvider(ProviderBase):
                     if isinstance(raw_desc, str)
                     else None
                 )
-                course: Course | None = None
+                pre_course: Course | None = None
                 if pre_desc is not None and len(pre_desc) >= 20:
-                    course = self._map_to_course(record)
-                    if course is None:
+                    pre_course = self._map_to_course(record)
+                    if pre_course is None:
                         continue
                     needs_detail = (
-                        course.description is None
-                        or len(course.description) < 20
-                        or course.category == "Pendiente_Categoria"
+                        pre_course.description is None
+                        or len(pre_course.description) < 20
+                        or pre_course.category == "Pendiente_Categoria"
                     )
                 else:
                     if self._is_non_course_item(record):
-                        logger.debug("Skipping Aprende non-course record id=%s", course_id)
+                        logger.debug(
+                            "Skipping Aprende non-course record id=%s",
+                            course_id,
+                        )
                         continue
                     if not isinstance(raw_name, str) or not raw_name.strip():
-                        logger.warning("Skipping Aprende record with missing name (id=%s).", course_id)
+                        logger.warning(
+                            "Skipping Aprende record with missing name (id=%s).",
+                            course_id,
+                        )
                         continue
-                    if not (isinstance(course_id, (int, str)) and str(course_id).isdigit()):
-                        logger.warning("Skipping Aprende record with invalid id (%s).", course_id)
+                    if not (
+                        isinstance(course_id, (int, str))
+                        and str(course_id).isdigit()
+                    ):
+                        logger.warning(
+                            "Skipping Aprende record with invalid id (%s).",
+                            course_id,
+                        )
                         continue
                     needs_detail = True
+                prepared.append((record, pre_course, needs_detail))
 
-                if needs_detail and isinstance(course_id, (int, str)):
-                    detail = self._cached_detail(
-                        crawler,
-                        course_id,
-                        record,
+            prefetched_details: dict[str, dict[str, Any] | None] = {}
+            if (
+                limit == 0
+                and Crawler is _DEFAULT_CRAWLER
+                and "PYTEST_CURRENT_TEST" not in os.environ
+            ):
+                uncached_pairs: list[tuple[int | str, dict[str, Any]]] = []
+                for rec, _, need_det in prepared:
+                    cid = rec.get("id")
+                    if (
+                        need_det
+                        and isinstance(cid, (int, str))
+                        and not self._has_fresh_cache(cid, rec, cache_root)
+                    ):
+                        uncached_pairs.append((cid, rec))
+                if len(uncached_pairs) > 1:
+                    prefetched_details = self._prefetch_uncached_details(
+                        uncached_pairs,
                         cache_root,
                     )
+
+            emitted = 0
+            for record, course, needs_detail in prepared:
+                course_id = record.get("id")
+                if needs_detail and isinstance(course_id, (int, str)):
+                    id_str = str(course_id)
+                    if id_str in prefetched_details:
+                        detail = prefetched_details[id_str]
+                    else:
+                        detail = self._cached_detail(
+                            crawler,
+                            course_id,
+                            record,
+                            cache_root,
+                        )
                     if detail is not None:
                         merged = {
                             **record,
@@ -442,6 +501,72 @@ class AprendeProvider(ProviderBase):
                     logger.info("Aprende progress: %d courses emitted", emitted)
                 if limit > 0 and emitted >= limit:
                     return
+
+    @staticmethod
+    def _detail_cache_path(
+        course_id: int | str,
+        record: dict[str, Any],
+        cache_root: Path | None,
+    ) -> Path | None:
+        if cache_root is None:
+            return None
+        stable_record = {
+            key: value
+            for key, value in record.items()
+            if key not in _VOLATILE_CACHE_KEYS
+        }
+        fingerprint = hashlib.sha256(
+            json.dumps(
+                stable_record,
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+        return cache_root / f"aprende-{course_id}-{fingerprint}.json"
+
+    @classmethod
+    def _has_fresh_cache(
+        cls,
+        course_id: int | str,
+        record: dict[str, Any],
+        cache_root: Path | None,
+    ) -> bool:
+        cpath = cls._detail_cache_path(course_id, record, cache_root)
+        if cpath is None or not cpath.is_file():
+            return False
+        try:
+            age = time.time() - cpath.stat().st_mtime
+            return age <= DETAIL_CACHE_TTL_SECONDS
+        except OSError:
+            return False
+
+    def _prefetch_uncached_details(
+        self,
+        pending: list[tuple[int | str, dict[str, Any]]],
+        cache_root: Path | None,
+        max_workers: int = 6,
+    ) -> dict[str, dict[str, Any] | None]:
+        local_ctx = threading.local()
+        lock = threading.Lock()
+        workers = max(1, min(max_workers, len(pending)))
+        with ExitStack() as stack:
+
+            def fetch_one(
+                pair: tuple[int | str, dict[str, Any]],
+            ) -> tuple[str, dict[str, Any] | None]:
+                cid, rec = pair
+                wc: Crawler | None = getattr(local_ctx, "crawler", None)
+                if wc is None:
+                    with lock:
+                        wc = stack.enter_context(
+                            Crawler(render=False, delay=0.05)
+                        )
+                    local_ctx.crawler = wc
+                return str(cid), self._cached_detail(wc, cid, rec, cache_root)
+
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                return dict(pool.map(fetch_one, pending))
 
     def _cached_detail(
         self,

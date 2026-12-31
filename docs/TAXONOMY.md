@@ -216,7 +216,7 @@ Ciencia e ingeniería de datos, análisis y analítica, minería de datos, Big D
 | `visualizador de datos` | `proyectos bi` | `soluciones bi` | `integrador de soluciones bi` |
 | `comunicar y presentar datos` | `presentar datos` | `manejo etico de la informacion y datos` | `uso de informacion y datos` |
 | `conceptos sobre los datos` | `mineria de procesos` | `process mining` | `data wrangler` |
-| `plataforma de datos` | `data platform`, `data skills`, `artificial vision` |  |  |
+| `plataforma de datos` | `data platform`, `data skills`, `artificial vision`, `data visualization`, `agentic ai`, `ia agentica`, `watsonx`, `ai powered` |  |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -283,7 +283,7 @@ Redes, administración de sistemas, cloud computing, ciberseguridad, seguridad d
 | `seguridad y privacidad` | `control de accesos` | `tecnico en seguridad` | `conexion a internet` |
 | `protocolos de red` | `tecnologias 4k y ott` | `cableado estructurado` | `cables de cobre` |
 | `planta telefonica` | `telefonia e internet` | `linux essentials` | `linux unhatched` |
-| `maquinas virtuales linux`, `powershell`, `internet of things`, `evolved-5g`, `5g network`, `tecnologia 5g` |  |  |  |
+| `maquinas virtuales linux`, `powershell`, `internet of things`, `evolved-5g`, `5g network`, `tecnologia 5g`, `ransomware`, `amenazas ciberneticas`, `cyber threats`, `seguridad de terminales`, `endpoint security`, `proteccion de la informacion`, `information protection`, `az-305`, `az-400`, `sc-400`, `sc-900` |  |  |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -346,7 +346,7 @@ Programación, ingeniería y desarrollo de software, desarrollo web/backend/fron
 | `desarrollador de sitios web` | `disenador de sitios web` | `interactivos web` | `desarrollador de videojuegos` |
 | `estructura de datos` | `portafolio como desarrollador` | `lenguaje ensamblador` | `orientado a objetos` |
 | `programador de microcontroladores` | `microcontroladores` | `programador de microordenadores` | `microordenadores` |
-| `tester` |  |  |  |
+| `tester`, `microservices`, `microservicios`, `reactive systems`, `reactive microservices`, `domain driven design`, `event sourcing`, `cqrs`, `assembler language`, `machine instructions` |  |  |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -387,7 +387,7 @@ Marketing digital, comercio electrónico, posicionamiento, publicidad en platafo
 | `copywriting` | `crm` | `hubspot` | `ventas digitales` |
 | `publicidad digital` | `marketing estrategico` | `mkt estrategica` | `marketing sales` |
 | `comercio digital` | `redes sociales para negocios` | `mercadotecnia digital` | `mercadotecnia` |
-| `desarrollador de contenido digital` | `contenido digital` | `gestor de imagen web` | `agente de ventas digital`, `neuromarketing` |
+| `desarrollador de contenido digital` | `contenido digital` | `gestor de imagen web` | `agente de ventas digital`, `neuromarketing`, `marketing automation`, `automatizacion de marketing` |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -486,7 +486,7 @@ Fundamentos de informática, computación, tecnologías de información, sistema
 | `realidad aumentada` | `hololens` | `blockchain` | `usabilidad` |
 | `reparacion de celulares` | `reparacion de computadoras` | `dispositivos electronicos` | `computadores` |
 | `equipo de computo` | `reparacion de equipo de computo` | `instalacion y reparacion de equipo de computo` | `reparacion de laptops` |
-| `reparador de celulares` | `celulares y tablets` | `reparador de tv` |  |
+| `reparador de celulares` | `celulares y tablets` | `reparador de tv`, `ibm z resiliency`, `ibm z` |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -794,7 +794,7 @@ Educación, pedagogía, didáctica, docencia, formación docente, diseño curric
 | `ciencia y los ninos` | `k-12 educator` | `higher ed educator` | `school leader` |
 | `teach access` | `lengua de senas` | `docentes vintage` | `maestro innovador` |
 | `que es aprender` | `learning how to learn` | `study skills` | `atrevete a saber` |
-| `centro escolar` | `cuidador de ninos` | `jugar para crecer`, `clil`, `clilstore`, `bilingual education`, `programas educativos bilingues`, `collaborative learning`, `aprendizaje colaborativo`, `virtual exchange`, `telecollaboration` |  |
+| `centro escolar` | `cuidador de ninos` | `jugar para crecer`, `clil`, `clilstore`, `bilingual education`, `programas educativos bilingues`, `collaborative learning`, `aprendizaje colaborativo`, `virtual exchange`, `telecollaboration`, `diseno del aprendizaje`, `aprendizaje hibrido`, `transformacion educativa`, `academia de educadores` |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -933,7 +933,7 @@ Aprendizaje y adquisición de lenguas extranjeras, vocabulario y gramática prá
 | `italian` | `portugues` | `portuguese` | `chino` |
 | `chinese` | `japones` | `japanese` | `traduccion` |
 | `translation` | `interpretacion` | `gramatica` | `vocabulario` |
-| `pronunciacion`, `nivell b2`, `nivell c1`, `nivell c2` |  |  |  |
+| `pronunciacion`, `nivell b2`, `nivell c1`, `nivell c2`, `use of verbs`, `uso de verbos`, `common expressions`, `expresiones comunes`, `ingles para entrevistas`, `english for interviews` |  |  |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -984,7 +984,7 @@ Desarrollo y productividad personal, gestión del tiempo, liderazgo personal, in
 | `engaging stakeholders` | `compelling reports` | `aprender a aprender` | `adaptacion al cambio` |
 | `autoconocimiento` | `solucionar problemas` | `integridad` | `manejo de contingencias` |
 | `merito` | `podcast asume` | `relaciones personales` | `solidaridad` |
-| `versatilidad` |  |  |  |
+| `versatilidad`, `gestionar tu tiempo`, `escritura efectiva`, `escritura persuasiva`, `autoconciencia emocional`, `liderar equipos`, `habilidades humanas` |  |  |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 

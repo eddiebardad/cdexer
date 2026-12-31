@@ -366,6 +366,58 @@ def resolve_category(
             )
             for _, normalized_source in sources
         }
+        negated_programming_contexts = {
+            normalized_source: any(
+                _has_boundary_match(
+                    _compiled_synonym_pattern(context),
+                    normalized_source,
+                )
+                for context in (
+                    "without programming",
+                    "without coding",
+                    "no programming",
+                    "sin programar",
+                    "sin programacion",
+                    "sin saber programar",
+                )
+            )
+            for _, normalized_source in sources
+        }
+        career_networking_contexts = {
+            normalized_source: any(
+                _has_boundary_match(
+                    _compiled_synonym_pattern(context),
+                    normalized_source,
+                )
+                for context in (
+                    "entrevista",
+                    "entrevistas",
+                    "interview",
+                    "interviews",
+                    "ingles para",
+                    "english for",
+                    "empleabilidad",
+                )
+            )
+            for _, normalized_source in sources
+        }
+        language_business_contexts = {
+            normalized_source: any(
+                _has_boundary_match(
+                    _compiled_synonym_pattern(context),
+                    normalized_source,
+                )
+                for context in (
+                    "use of verbs",
+                    "uso de verbos",
+                    "ingles para",
+                    "english for",
+                    "business english",
+                    "ingles de negocios",
+                )
+            )
+            for _, normalized_source in sources
+        }
         for _source, normalized_source in sources:
             if normalized_source in non_classifying_hints:
                 continue
@@ -396,6 +448,30 @@ def resolve_category(
                 if (
                     normalized_synonym in {"literatura", "literature"}
                     and literature_review_contexts.get(
+                        normalized_source, False
+                    )
+                ):
+                    continue
+                if (
+                    normalized_synonym
+                    in {"programacion", "programming", "coding", "programar"}
+                    and negated_programming_contexts.get(
+                        normalized_source, False
+                    )
+                ):
+                    continue
+                if (
+                    canonical == "Redes, Cloud y Ciberseguridad"
+                    and normalized_synonym == "networking"
+                    and career_networking_contexts.get(
+                        normalized_source, False
+                    )
+                ):
+                    continue
+                if (
+                    canonical == "Administración de Empresas y Derecho"
+                    and normalized_synonym in {"business", "negocios", "empresas"}
+                    and language_business_contexts.get(
                         normalized_source, False
                     )
                 ):
@@ -456,6 +532,33 @@ _TECHNICAL_CONTEXT_SIGNALS = (
     "wireframes",
     "experiencia de usuario",
     "data wrangler",
+    "microservices",
+    "microservicios",
+    "reactive",
+    "domain driven",
+    "cqrs",
+    "event sourcing",
+    "scalable",
+    "distributed",
+    "assembler",
+    "ensamblador",
+    "machine instructions",
+    "mainframe",
+    "ibm z",
+    "z architecture",
+    "z os",
+    "z tpf",
+    "cics",
+    "cobol",
+    "watsonx",
+    "agentic",
+    "artificial intelligence",
+    "inteligencia artificial",
+    "machine learning",
+    "chatbot",
+    "chatbots",
+    "marketing",
+    "email marketing",
 )
 _AMBIGUOUS_ENGINEERING_SYNONYMS = {
     "arquitectura",

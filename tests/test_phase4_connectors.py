@@ -894,3 +894,131 @@ def test_phase53_slr_prisma_category_niccolla_syllabus_and_openedx_en_lang() -> 
         )
         == "es"
     )
+
+
+def test_phase54_aprende_early_filter_cc_badges_openedx_stubs_and_taxonomy(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    import httpx
+    import respx
+
+    from config import config
+    from core.drivers import _openedx_clean_description, _openedx_extract_short_meta
+    from core.extractor import (
+        detect_access_type_from_html,
+        enrich_course_candidate_from_html,
+    )
+    from providers.aprende import AprendeProvider
+    from schemas.models import AccessType, get_vocab_map, resolve_category
+
+    get_vocab_map.cache_clear()
+
+    # 1. Aprende: comingSoon y hide NO deben disparar peticiones HTTP de detalle
+    monkeypatch.setattr(config, "COURTESY_DELAY", 0.0)
+    cat_u = "https://besvc.capacitateparaelempleo.org/api/Courses?platformId=2"
+    hid_u = "https://besvc.capacitateparaelempleo.org/api/Courses/501?platformId=2"
+    soon_u = "https://besvc.capacitateparaelempleo.org/api/Courses/502?platformId=2"
+    act_u = "https://besvc.capacitateparaelempleo.org/api/Courses/503?platformId=2"
+    payload = [
+        {"id": 501, "name": "Vendedor antiguo", "hide": True, "active": True, "description": None},
+        {"id": 502, "name": "Constructor de paz", "comingSoon": True, "active": True, "description": None},
+        {
+            "id": 503,
+            "name": "Impulsa tus ventas con IA",
+            "hide": False,
+            "comingSoon": False,
+            "active": True,
+            "sector": {"name": "Comercio"},
+            "description": None,
+        },
+    ]
+    with respx.mock:
+        respx.get(cat_u).mock(return_value=httpx.Response(200, json=payload))
+        r_hid = respx.get(hid_u).mock(return_value=httpx.Response(200, json={"id": 501}))
+        r_soon = respx.get(soon_u).mock(return_value=httpx.Response(200, json={"id": 502}))
+        r_act = respx.get(act_u).mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "id": 503,
+                    "name": "Impulsa tus ventas con IA",
+                    "description": "Aplica herramientas de inteligencia artificial para ventas.",
+                },
+            )
+        )
+        emitted = list(
+            AprendeProvider().scrape(AprendeProvider.default_url, cache_dir=str(tmp_path))
+        )
+    assert [c.name for c in emitted] == ["Impulsa tus ventas con IA"]
+    assert r_hid.call_count == 0
+    assert r_soon.call_count == 0
+    assert r_act.call_count == 1
+
+    # 2. Course Badge: No Certificate Offered + IBM Course Badge => free_with_certificate
+    cc_badge_html = """<html lang="en"><body><main>
+      <h1>z/OS Networking Security Foundations</h1>
+      <div id="certificate"><p>Certificate</p><p class="mt-2">No Certificate Offered</p></div>
+      <p>Earn a badge after successful course completion and passing the badge quiz.</p>
+    </main></body></html>"""
+    assert detect_access_type_from_html(cc_badge_html) is AccessType.free_with_certificate
+
+    cc_lp_only_html = """<html lang="en"><body><main>
+      <h1>Accelerating Deep Learning with GPUs</h1>
+      <div id="certificate"><p>Certificate</p><p class="mt-2">No Certificate Offered</p></div>
+      <p>Part of the Learning Path Deep Learning Badge track.</p>
+    </main></body></html>"""
+    assert detect_access_type_from_html(cc_lp_only_html) is AccessType.free_no_certificate
+
+    # 3. Nivel: curso especializado sin cue introductorio no hereda Beginner de Learning Path
+    hadoop_dom = """<html lang="en"><body><main id="content">
+      <section><div><h1>Moving Data into Hadoop</h1></div></section>
+      <section><ul><li><a href="/paths/big-data"><div>
+        <span class="inline-flex rounded">Beginner</span><span>Learning Path</span>
+      </div></a></li></ul></section>
+    </main></body></html>"""
+    enr_hadoop = enrich_course_candidate_from_html(
+        {"name": "Moving Data into Hadoop", "url": "https://courses.example/courses/hadoop"},
+        hadoop_dom,
+        "https://courses.example/courses/hadoop",
+    )
+    assert enr_hadoop.get("educational_level") is None
+
+    # 4. Open edX: avisos self-paced y stubs con 'See details of the course'
+    assert (
+        _openedx_clean_description(
+            "<p>This course is currently in self-paced mode. This means you can start it "
+            "whenever you want and follow it at your own pace until the course ends.</p>"
+        )
+        == ""
+    )
+    assert _openedx_extract_short_meta(
+        "MOOC. 6 weeks. See details of the course.##Info"
+    ) == ("", "Info")
+    assert _openedx_extract_short_meta(
+        "MOOC. 5 semanas. 15 horas equivalentes.. Ver detalles del curso. No ofrece certificado en edX."
+    ) == ("", None)
+
+    # 5. Taxonomia: los 18 casos de regresion detectados en produccion
+    expected_categories = {
+        "Intermediate use of verbs in business": "Idiomas",
+        "Inglés para Entrevistas y Networking": "Idiomas",
+        "Applying common expressions": "Idiomas",
+        "Aprende a gestionar tu tiempo": "Desarrollo Personal y Habilidades Transversales",
+        "Escritura Efectiva y Persuasiva": "Desarrollo Personal y Habilidades Transversales",
+        "Fundamentos de Marketing Automation": "Marketing Digital y Comercio Electrónico",
+        "Reactive Architecture: Reactive Microservices": "Programación y Desarrollo de Software",
+        "z/Architecture Assembler Language. Part 1: The Basics": "Programación y Desarrollo de Software",
+        "Building AI Powered Chatbots Without Programming": "Ciencia de Datos e Inteligencia Artificial",
+        "Data Visualization with Python": "Ciencia de Datos e Inteligencia Artificial",
+        "watsonx Orchestrate: Automating Business with Agentic AI": "Ciencia de Datos e Inteligencia Artificial",
+        "Seguridad de Terminales": "Redes, Cloud y Ciberseguridad",
+        "Administración de Amenazas Cibernéticas": "Redes, Cloud y Ciberseguridad",
+        "Examen de amenazas basadas en ransomware y extorsión": "Redes, Cloud y Ciberseguridad",
+        "AZ-305: Diseño de soluciones de almacenamiento de datos": "Redes, Cloud y Ciberseguridad",
+        "AZ-400: Implementación de comentarios continuos": "Redes, Cloud y Ciberseguridad",
+        "Prepárate para enseñar SC-400: Administrador de Protección de la Información de Microsoft": "Redes, Cloud y Ciberseguridad",
+        "Diseño del Aprendizaje en el Siglo XXI": "Educación y Pedagogía",
+    }
+    for title_str, exp_cat in expected_categories.items():
+        assert resolve_category(title=title_str) == exp_cat, f"Fallo en {title_str!r}"

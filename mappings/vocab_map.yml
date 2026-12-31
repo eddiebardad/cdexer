@@ -88,6 +88,11 @@ categories:
       - "data platform"
       - "data skills"
       - "artificial vision"
+      - "data visualization"
+      - "agentic ai"
+      - "ia agentica"
+      - "watsonx"
+      - "ai powered"
     lead_in_terms:
       es:
         - "ciencia de datos aplicada"
@@ -239,6 +244,17 @@ categories:
       - "evolved-5g"
       - "5g network"
       - "tecnologia 5g"
+      - "ransomware"
+      - "amenazas ciberneticas"
+      - "cyber threats"
+      - "seguridad de terminales"
+      - "endpoint security"
+      - "proteccion de la informacion"
+      - "information protection"
+      - "az-305"
+      - "az-400"
+      - "sc-400"
+      - "sc-900"
     lead_in_terms:
       es:
         - "seguridad de redes informáticas"
@@ -377,6 +393,15 @@ categories:
       - "programador de microordenadores"
       - "microordenadores"
       - "tester"
+      - "microservices"
+      - "microservicios"
+      - "reactive systems"
+      - "reactive microservices"
+      - "domain driven design"
+      - "event sourcing"
+      - "cqrs"
+      - "assembler language"
+      - "machine instructions"
     lead_in_terms:
       es:
         - "codificación informática"
@@ -435,6 +460,8 @@ categories:
       - "gestor de imagen web"
       - "agente de ventas digital"
       - "neuromarketing"
+      - "marketing automation"
+      - "automatizacion de marketing"
     lead_in_terms:
       es:
         - "publicidad en línea"
@@ -606,6 +633,8 @@ categories:
       - "reparador de celulares"
       - "celulares y tablets"
       - "reparador de tv"
+      - "ibm z resiliency"
+      - "ibm z"
     lead_in_terms:
       es:
         - "soporte técnico informático"
@@ -1304,6 +1333,10 @@ categories:
       - "aprendizaje colaborativo"
       - "virtual exchange"
       - "telecollaboration"
+      - "diseno del aprendizaje"
+      - "aprendizaje hibrido"
+      - "transformacion educativa"
+      - "academia de educadores"
     lead_in_terms:
       es:
         - "diseño curricular"
@@ -1555,6 +1588,12 @@ categories:
       - "nivell b2"
       - "nivell c1"
       - "nivell c2"
+      - "use of verbs"
+      - "uso de verbos"
+      - "common expressions"
+      - "expresiones comunes"
+      - "ingles para entrevistas"
+      - "english for interviews"
     lead_in_terms:
       es:
         - "enseñanza de idiomas"
@@ -1648,6 +1687,12 @@ categories:
       - "relaciones personales"
       - "solidaridad"
       - "versatilidad"
+      - "gestionar tu tiempo"
+      - "escritura efectiva"
+      - "escritura persuasiva"
+      - "autoconciencia emocional"
+      - "liderar equipos"
+      - "habilidades humanas"
     lead_in_terms:
       es:
         - "habilidades socioemocionales"

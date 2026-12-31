@@ -189,6 +189,37 @@ _ORPHAN_TRAILING_LEARN_PROMPT_RE = re.compile(
     r"¿?Qu[eé]\s+aprender[aá]s\??)\s*$",
     re.IGNORECASE,
 )
+_INTRODUCTORY_TITLE_LEVEL_CUES = re.compile(
+    r"\b(?:101|intro(?:duction)?|introductory|fundamentals?|basics?|beginner|"
+    r"getting\s+started|essentials?|primer|first\s+steps|"
+    r"introducci[oó]n|fundamentos|b[aá]sic[oa]s?|iniciaci[oó]n|primeros\s+pasos)\b",
+    re.IGNORECASE,
+)
+_EXPLICIT_COURSE_BADGE_RE = re.compile(
+    r"\b(?:"
+    r"earn(?:s|ing)?\s+(?:a\s+|an\s+|their\s+|your\s+|this\s+|the\s+)?"
+    r"(?:[\w\x27.-]+\s+){0,6}badge\b"
+    r"|badge\s+(?:credential|assessment|quiz)\b"
+    r"|eligible\s+to\s+earn\b[^.!?\n]{0,85}\bbadge\b"
+    r"|enables\s+a\s+badge\s+credential\b"
+    r")",
+    re.IGNORECASE,
+)
+_NEGATED_BADGE_RE = re.compile(
+    r"\b(?:"
+    r"no\s+(?:digital\s+|course\s+)?badges?\s+"
+    r"(?:is\s+|are\s+)?(?:offered|available|included|provided|awarded|issued)"
+    r"|without\s+(?:a\s+|an\s+|any\s+)?(?:digital\s+)?badges?"
+    r"|(?:does\s+not|doesn't|do\s+not|will\s+not)\s+"
+    r"(?:offer|provide|include|award|issue)\s+(?:a\s+|an\s+|any\s+)?"
+    r"(?:digital\s+)?badges?"
+    r")\b",
+    re.IGNORECASE,
+)
+_SPECIFIC_BADGE_PATH_RE = re.compile(
+    r"(?:^|/)badges/[a-z0-9][a-z0-9_-]+/?$",
+    re.IGNORECASE,
+)
 _CONFLICTING_TITLE_LEVEL_CUES: dict[str, re.Pattern[str]] = {
     "Principiante": re.compile(
         r"\b(?:intermediate|advanced|expert|"
@@ -1514,6 +1545,48 @@ def _collect_badge_levels(
     return resolved_levels
 
 
+def _count_badge_spans(
+    scope: Tag, *, allow_learning_path_list: bool = False
+) -> int:
+    base_excluded = [
+        "p", "h1", "h2", "h3", "h4", "h5", "h6",
+        "nav", "footer", "form", "aside", "table", "select", "button",
+    ]
+    list_containers = ["li", "ul", "ol"]
+    matched_spans = 0
+    for sp in scope.find_all("span"):
+        if not isinstance(sp, Tag) or sp.find_parent(base_excluded):
+            continue
+        in_list = sp.find_parent(list_containers) is not None
+        if in_list and not allow_learning_path_list:
+            continue
+        raw_cls: Any = sp.attrs.get("class", [])
+        cls_items = raw_cls if isinstance(raw_cls, list) else [raw_cls]
+        sp_cls = " ".join(str(c) for c in cls_items)
+        has_badge_cls = bool(_LEVEL_BADGE_CLASS_RE.search(sp_cls))
+        has_path_sib = bool(
+            sp.parent
+            and any(
+                isinstance(ch, Tag)
+                and ch is not sp
+                and "learning path" in ch.get_text(" ", strip=True).casefold()
+                for ch in sp.parent.children
+            )
+        )
+        if in_list:
+            if (
+                not (has_badge_cls and has_path_sib)
+                or sp.find_parent("header") is not None
+            ):
+                continue
+        elif not has_badge_cls and not has_path_sib:
+            continue
+        sp_txt = _bounded_tag_text(sp, 32)
+        if sp_txt and sp_txt.strip().casefold() in _STANDALONE_LEVEL_BADGE_VALUES:
+            matched_spans += 1
+    return matched_spans
+
+
 def _standalone_level_badge_fallback(
     soup: BeautifulSoup, title: Any = None
 ) -> str | None:
@@ -1521,20 +1594,25 @@ def _standalone_level_badge_fallback(
     if isinstance(h1, Tag):
         hero: Tag | None = h1.parent if isinstance(h1.parent, Tag) else None
         for _ in range(4):
-            if hero is None or hero.name in {"body", "html"}:
+            if hero is None or hero.name in {"body", "html", "main"}:
+                if hero is not None and hero.name == "main" and h1.parent is hero:
+                    hero_lvls = _collect_badge_levels(hero)
+                    if len(hero_lvls) == 1 and _count_badge_spans(hero) == 1:
+                        return hero_lvls[0]
                 break
             hero_lvls = _collect_badge_levels(hero)
-            if len(hero_lvls) == 1:
+            if len(hero_lvls) == 1 and _count_badge_spans(hero) == 1:
                 return hero_lvls[0]
-            if len(hero_lvls) > 1:
+            if len(hero_lvls) > 1 or _count_badge_spans(hero) > 1:
                 break
             hero = hero.parent if isinstance(hero.parent, Tag) else None
     root_scope = soup.body if isinstance(soup.body, Tag) else soup
     if isinstance(root_scope, Tag):
         all_lvls = _collect_badge_levels(root_scope)
-        if len(all_lvls) == 1:
+        span_cnt = _count_badge_spans(root_scope)
+        if len(all_lvls) == 1 and span_cnt == 1:
             return all_lvls[0]
-        if len(all_lvls) > 1:
+        if len(all_lvls) > 1 or span_cnt > 1:
             return None
     main_scope = soup.find(["main", "article"]) or soup.find(
         id=_REGION_MAIN_RE
@@ -1543,13 +1621,22 @@ def _standalone_level_badge_fallback(
         path_lvls = _collect_badge_levels(
             main_scope, allow_learning_path_list=True
         )
-        if len(path_lvls) == 1:
+        path_cnt = _count_badge_spans(
+            main_scope, allow_learning_path_list=True
+        )
+        if len(path_lvls) == 1 and path_cnt == 1:
             cand_lvl = path_lvls[0]
             h1_txt = h1.get_text(" ", strip=True) if isinstance(h1, Tag) else ""
             title_blob = f"{title or ''} {h1_txt}".strip()
             conflict_re = _CONFLICTING_TITLE_LEVEL_CUES.get(cand_lvl)
-            if conflict_re is None or not conflict_re.search(title_blob):
-                return cand_lvl
+            if conflict_re is not None and conflict_re.search(title_blob):
+                return None
+            if (
+                cand_lvl == "Principiante"
+                and not _INTRODUCTORY_TITLE_LEVEL_CUES.search(title_blob)
+            ):
+                return None
+            return cand_lvl
     return None
 
 
@@ -1743,6 +1830,24 @@ def detect_access_type(value: Any) -> AccessType | None:
     return AccessType.free_with_certificate
 
 
+def _has_explicit_course_badge_evidence(soup: BeautifulSoup) -> bool:
+    chunks = list(_iter_content_text(soup))
+    content_text = " ".join(chunks).strip()
+    if content_text and _NEGATED_BADGE_RE.search(content_text):
+        return False
+    if content_text and _EXPLICIT_COURSE_BADGE_RE.search(content_text):
+        return True
+    for anchor in soup.find_all("a", href=True):
+        if not isinstance(anchor, Tag):
+            continue
+        if anchor.find_parent(list(_EXCLUDED_ACCESS_TAGS)):
+            continue
+        href_path = urlsplit(str(anchor.get("href") or "")).path
+        if _SPECIFIC_BADGE_PATH_RE.search(href_path):
+            return True
+    return False
+
+
 def detect_access_type_from_html(html: str) -> AccessType | None:
     """Inspect labeled metadata and visible content text for explicit credential evidence."""
     doc = get_parsed_html(html)
@@ -1753,6 +1858,12 @@ def detect_access_type_from_html(html: str) -> AccessType | None:
         [*doc.labeled_pairs, *doc.inline_pairs]
     )
     if pair_access is not None:
+        if (
+            pair_access is AccessType.free_no_certificate
+            and _has_explicit_course_badge_evidence(doc.soup)
+        ):
+            doc.detected_access = (True, AccessType.free_with_certificate)
+            return AccessType.free_with_certificate
         doc.detected_access = (True, pair_access)
         return pair_access
     chunks = list(_iter_content_text(doc.soup))
