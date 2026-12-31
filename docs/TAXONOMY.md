@@ -216,7 +216,7 @@ Ciencia e ingeniería de datos, análisis y analítica, minería de datos, Big D
 | `visualizador de datos` | `proyectos bi` | `soluciones bi` | `integrador de soluciones bi` |
 | `comunicar y presentar datos` | `presentar datos` | `manejo etico de la informacion y datos` | `uso de informacion y datos` |
 | `conceptos sobre los datos` | `mineria de procesos` | `process mining` | `data wrangler` |
-| `plataforma de datos` | `data platform`, `data skills`, `artificial vision`, `data visualization`, `agentic ai`, `ia agentica`, `watsonx`, `ai powered` |  |  |
+| `plataforma de datos` | `data platform`, `data skills`, `artificial vision`, `data visualization`, `agentic ai`, `ia agentica`, `watsonx`, `ai powered`, `apache spark`, `spark fundamentals`, `apache pig`, `hadoop`, `text analytics`, `mineria de texto`, `dataops`, `r with databases` |  |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -283,7 +283,7 @@ Redes, administración de sistemas, cloud computing, ciberseguridad, seguridad d
 | `seguridad y privacidad` | `control de accesos` | `tecnico en seguridad` | `conexion a internet` |
 | `protocolos de red` | `tecnologias 4k y ott` | `cableado estructurado` | `cables de cobre` |
 | `planta telefonica` | `telefonia e internet` | `linux essentials` | `linux unhatched` |
-| `maquinas virtuales linux`, `powershell`, `internet of things`, `evolved-5g`, `5g network`, `tecnologia 5g`, `ransomware`, `amenazas ciberneticas`, `cyber threats`, `seguridad de terminales`, `endpoint security`, `proteccion de la informacion`, `information protection`, `az-305`, `az-400`, `sc-400`, `sc-900` |  |  |  |
+| `maquinas virtuales linux`, `powershell`, `internet of things`, `evolved-5g`, `5g network`, `tecnologia 5g`, `ransomware`, `amenazas ciberneticas`, `cyber threats`, `seguridad de terminales`, `endpoint security`, `proteccion de la informacion`, `information protection`, `az-305`, `az-400`, `sc-400`, `sc-900`, `integracion continua`, `continuous integration`, `entrega continua`, `continuous delivery`, `ci/cd`, `confiabilidad de sitios`, `operaciones modernas` |  |  |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -346,7 +346,7 @@ Programación, ingeniería y desarrollo de software, desarrollo web/backend/fron
 | `desarrollador de sitios web` | `disenador de sitios web` | `interactivos web` | `desarrollador de videojuegos` |
 | `estructura de datos` | `portafolio como desarrollador` | `lenguaje ensamblador` | `orientado a objetos` |
 | `programador de microcontroladores` | `microcontroladores` | `programador de microordenadores` | `microordenadores` |
-| `tester`, `microservices`, `microservicios`, `reactive systems`, `reactive microservices`, `domain driven design`, `event sourcing`, `cqrs`, `assembler language`, `machine instructions` |  |  |  |
+| `tester`, `microservices`, `microservicios`, `reactive systems`, `reactive microservices`, `domain driven design`, `event sourcing`, `cqrs`, `assembler language`, `machine instructions`, `open source`, `codigo abierto`, `asp.net`, `aspnet core`, `reactive architecture`, `distributed messaging`, `node-red`, `cics` |  |  |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -486,7 +486,7 @@ Fundamentos de informática, computación, tecnologías de información, sistema
 | `realidad aumentada` | `hololens` | `blockchain` | `usabilidad` |
 | `reparacion de celulares` | `reparacion de computadoras` | `dispositivos electronicos` | `computadores` |
 | `equipo de computo` | `reparacion de equipo de computo` | `instalacion y reparacion de equipo de computo` | `reparacion de laptops` |
-| `reparador de celulares` | `celulares y tablets` | `reparador de tv`, `ibm z resiliency`, `ibm z` |  |
+| `reparador de celulares` | `celulares y tablets` | `reparador de tv`, `ibm z resiliency`, `ibm z`, `it customer support`, `soporte tecnico ti`, `z/os`, `apm connect` |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -548,7 +548,7 @@ Administración, gestión empresarial, emprendimiento, finanzas, contabilidad, e
 | `delegacion de tareas` | `evaluador de procesos` | `indicadores clave` | `kpi` |
 | `plan de produccion` | `supervisor de operaciones` | `auxiliar operativo` | `manejo de riesgos` |
 | `responsabilidad social` | `normalidad laboral` | `curriculum` | `embalado` |
-| `embalador` | `empaquetado` | `empaquetador` | `suministro`, `administraciones publicas`, `modernizacion del estado`, `proteccion de datos personales`, `conflictos de intereses`, `derecho civil`, `patrimonio cultural`, `identificacion de talento`, `inversion bursatil`, `valoracion de activos`, `metodos multicriterio`, `innovation at the workplace` |
+| `embalador` | `empaquetado` | `empaquetador` | `suministro`, `administraciones publicas`, `modernizacion del estado`, `proteccion de datos personales`, `conflictos de intereses`, `derecho civil`, `patrimonio cultural`, `identificacion de talento`, `inversion bursatil`, `valoracion de activos`, `metodos multicriterio`, `innovation at the workplace`, `capacidad juridica` |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -604,7 +604,7 @@ Ingeniería mecánica, eléctrica, electrónica, civil, industrial y química; r
 | `tejados` | `techos verdes` | `produccion de litio` | `jefe de mantenimiento` |
 | `excavadora` | `operador de excavadora` | `pintor` | `plomeros` |
 | `fontaneros` | `instaladores de tuberia` | `seguridad e higiene` | `detectores de gas` |
-| `ingenieria petrolera` | `mc petroleo`, `obra civil`, `encofrados`, `cimbras`, `diques`, `rompeolas`, `cubipodos`, `radiocomunicaciones`, `comunicaciones opticas`, `propio robot`, `dynamics and control`, `codificacion de audio`, `ingenieria textil`, `polimeros`, `oxicortador`, `materiales polimericos`, `microcapsulas`, `sistemas embebidos`, `sonido espacial`, `teoria de circuitos`, `corriente continua`, `viscoelasticidad`, `textile and fashion industry`, `textile quality control` |  |  |
+| `ingenieria petrolera` | `mc petroleo`, `obra civil`, `encofrados`, `cimbras`, `diques`, `rompeolas`, `cubipodos`, `radiocomunicaciones`, `comunicaciones opticas`, `propio robot`, `dynamics and control`, `codificacion de audio`, `ingenieria textil`, `polimeros`, `oxicortador`, `materiales polimericos`, `microcapsulas`, `sistemas embebidos`, `sonido espacial`, `teoria de circuitos`, `corriente continua`, `viscoelasticidad`, `textile and fashion industry`, `textile quality control`, `safety culture`, `cultura de seguridad` |  |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -700,7 +700,7 @@ Sostenibilidad y desarrollo sostenible; cambio climático, ecología, biodiversi
 | `sustentabilidad` | `energia` | `mario molina premio nobel` | `cultivo de vegetales` |
 | `vegetales organicos` | `cultivos vegetales` | `productor de grillos` | `productor de traspatio` |
 | `autoconsumo` | `mejora tu suelo` | `cosecha de agua` | `cultivo de agua` |
-| `cultura ambiental` | `embalajes sostenibles` | `florista` | `ecos de la naturaleza`, `impacto ambiental`, `evaluacion ambiental`, `geothermal`, `geotermica`, `energia geotermica`, `decarbonisation`, `descarbonizacion`, `energy communities`, `comunidades energeticas`, `riesgo de desastres`, `ambiental y social`, `environmental and social`, `indigenous peoples`, `environmental safeguards`, `salvaguardias ambientales`, `environmental performance`, `social performance`, `community health and safety` |
+| `cultura ambiental` | `embalajes sostenibles` | `florista` | `ecos de la naturaleza`, `impacto ambiental`, `evaluacion ambiental`, `geothermal`, `geotermica`, `energia geotermica`, `decarbonisation`, `descarbonizacion`, `energy communities`, `comunidades energeticas`, `riesgo de desastres`, `ambiental y social`, `environmental and social`, `indigenous peoples`, `environmental safeguards`, `salvaguardias ambientales`, `environmental performance`, `social performance`, `community health and safety`, `consumo responsable`, `consumo sostenible` |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -794,7 +794,7 @@ Educación, pedagogía, didáctica, docencia, formación docente, diseño curric
 | `ciencia y los ninos` | `k-12 educator` | `higher ed educator` | `school leader` |
 | `teach access` | `lengua de senas` | `docentes vintage` | `maestro innovador` |
 | `que es aprender` | `learning how to learn` | `study skills` | `atrevete a saber` |
-| `centro escolar` | `cuidador de ninos` | `jugar para crecer`, `clil`, `clilstore`, `bilingual education`, `programas educativos bilingues`, `collaborative learning`, `aprendizaje colaborativo`, `virtual exchange`, `telecollaboration`, `diseno del aprendizaje`, `aprendizaje hibrido`, `transformacion educativa`, `academia de educadores` |  |
+| `centro escolar` | `cuidador de ninos` | `jugar para crecer`, `clil`, `clilstore`, `bilingual education`, `programas educativos bilingues`, `collaborative learning`, `aprendizaje colaborativo`, `virtual exchange`, `telecollaboration`, `diseno del aprendizaje`, `aprendizaje hibrido`, `transformacion educativa`, `academia de educadores`, `trabajo de fin de grado`, `trabajo fin de grado` |  |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 
@@ -885,7 +885,7 @@ Ciencias sociales, sociología, ciencia política, relaciones internacionales, a
 | `cultura de paz` | `prevencion de la violencia` | `prevengo la violencia` | `derechos humanos` |
 | `derechos de las ninas` | `gobernanza` | `participacion ciudadana` | `inclusion social` |
 | `discapacidad intelectual` | `sociedad global` | `voz para medios` | `videoblog` |
-| `citas y referencias bibliograficas` | `political and social change` | `vida libre de violencia` | `ver para prever`, `radio para internet`, `accion social`, `democracia`, `neoliberalismo`, `trata de personas`, `trafficking in persons` |
+| `citas y referencias bibliograficas` | `political and social change` | `vida libre de violencia` | `ver para prever`, `radio para internet`, `accion social`, `democracia`, `neoliberalismo`, `trata de personas`, `trafficking in persons`, `servicios sociales`, `intervencion familiar` |
 
 #### Guía para Rutas de Aprendizaje con Python e IA (Hito 4)
 

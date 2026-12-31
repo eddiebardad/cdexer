@@ -1246,7 +1246,7 @@ def enrich_course_candidate_from_html(
     is_free_from_pairs, access_from_pairs = _evaluate_labeled_access_and_price(pairs)
     if (
         access_from_pairs is AccessType.free_no_certificate
-        and _has_explicit_course_badge_evidence(soup)
+        and _has_explicit_course_badge_evidence(soup, page_url=base_url)
     ):
         access_from_pairs = AccessType.free_with_certificate
     if is_free_from_pairs is False and not _STRUCTURED_ZERO_PRICE_RE.search(html):
@@ -1261,7 +1261,7 @@ def enrich_course_candidate_from_html(
     elif (
         enriched.get("access_type")
         in {AccessType.free_no_certificate, AccessType.free_no_certificate.value}
-        and _has_explicit_course_badge_evidence(soup)
+        and _has_explicit_course_badge_evidence(soup, page_url=base_url)
     ):
         enriched["access_type"] = AccessType.free_with_certificate
 
@@ -1841,7 +1841,35 @@ def detect_access_type(value: Any) -> AccessType | None:
     return AccessType.free_with_certificate
 
 
-def _has_explicit_course_badge_evidence(soup: BeautifulSoup) -> bool:
+def _normalize_badge_origin_host(host: str | None) -> str:
+    return (host or "").strip().casefold().rstrip(".").removeprefix("www.")
+
+
+def _infer_soup_origin_host(soup: BeautifulSoup) -> str:
+    canon = soup.find("link", rel=lambda v: bool(v and "canonical" in str(v).casefold()))
+    if isinstance(canon, Tag) and isinstance(canon.get("href"), str):
+        h = _normalize_badge_origin_host(urlsplit(str(canon["href"])).hostname)
+        if h:
+            return h
+    og_u = soup.find("meta", property="og:url")
+    if isinstance(og_u, Tag) and isinstance(og_u.get("content"), str):
+        h = _normalize_badge_origin_host(urlsplit(str(og_u["content"])).hostname)
+        if h:
+            return h
+    for script in soup.find_all("script", attrs={"type": re.compile(r"ld\+json", re.I)}):
+        raw_j = script.string or script.get_text() or ""
+        m_u = re.search(r'"url"\s*:\s*"(https?://[^"\\]+)"', raw_j)
+        if m_u:
+            h = _normalize_badge_origin_host(urlsplit(m_u.group(1)).hostname)
+            if h:
+                return h
+    return ""
+
+
+def _has_explicit_course_badge_evidence(
+    soup: BeautifulSoup,
+    page_url: str | None = None,
+) -> bool:
     chunks = list(_iter_content_text(soup))
     main_region = soup.find(["main", "article"]) or soup
     button_chunks = [
@@ -1855,26 +1883,36 @@ def _has_explicit_course_badge_evidence(soup: BeautifulSoup) -> bool:
         return False
     if content_text and _EXPLICIT_COURSE_BADGE_RE.search(content_text):
         return True
+    page_host = (
+        _normalize_badge_origin_host(urlsplit(page_url).hostname)
+        if isinstance(page_url, str) and page_url
+        else ""
+    ) or _infer_soup_origin_host(soup)
     for anchor in soup.find_all("a", href=True):
         if not isinstance(anchor, Tag):
             continue
         if anchor.find_parent(list(_EXCLUDED_ACCESS_TAGS)):
             continue
-        href_path = urlsplit(str(anchor.get("href") or "")).path
-        if _SPECIFIC_BADGE_PATH_RE.search(href_path):
+        parsed_href = urlsplit(str(anchor.get("href") or ""))
+        if parsed_href.hostname:
+            href_host = _normalize_badge_origin_host(parsed_href.hostname)
+            if not page_host or href_host != page_host:
+                continue
+        if _SPECIFIC_BADGE_PATH_RE.search(parsed_href.path):
             return True
     return False
 
 
 def has_explicit_course_badge_evidence(
     html_or_soup: str | BeautifulSoup,
+    page_url: str | None = None,
 ) -> bool:
     soup = (
         get_parsed_html(html_or_soup).soup
         if isinstance(html_or_soup, str)
         else html_or_soup
     )
-    return _has_explicit_course_badge_evidence(soup)
+    return _has_explicit_course_badge_evidence(soup, page_url=page_url)
 
 
 def detect_access_type_from_html(html: str) -> AccessType | None:

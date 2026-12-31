@@ -75,12 +75,32 @@ _PROMOTIONAL_SUFFIXES = (
 _GREETING_PREFIX = re.compile(
     r"^(?:"
     + "|".join(re.escape(value) for value in _GREETING_PREFIXES)
-    + r")(?=\s|$)\s*",
+    + r"|¡(?:Hola,?\s+)?(?:Te\s+damos\s+(?:una\s+c[aá]lida\s+)?la\s+bienvenida"
+    + r"|Bienvenid[oa](?:s|\(a\)|/a|\s+y\s+bienvenid[oa])?)"
+    + r"(?:\s+a(?:l)?\s+[^!]{1,110})?!+"
+    + r"|Te\s+damos\s+una\s+c[aá]lida\s+bienvenida\s+al\s+curso[^.!\n]{1,140}[.!]"
+    + r"|Bienvenid[oa](?:s|\(a\)|/a)?\s+a(?:\s+(?:este|tu))?\s+"
+    + r"(?:curso|capacitaci[oó]n|taller|relaciones\s+profesionales)[.!]"
+    + r"|Bienvenid[oa](?:s|\(a\)|/a)?[.,!]+"
+    + r"|Bienvenid[oa](?:s)?(?=\s+(?:En\s+est[ea]\b|Los\s+|Las\s+|El\s+|La\s+|"
+    + r"Reduce\s+|Aprende\s+|Conoce\s+|Identifica\s+|C#|[A-ZÁÉÍÓÚÑ][\w#+-]*\s+es\s+))"
+    + r")(?=\s|$|[A-ZÁÉÍÓÚÑ¿¡a-záéíóúñ])\s*",
     re.IGNORECASE,
 )
+_ECHO_TITLE_GREETING_RE = re.compile(
+    r"^([^.!?¡¿]{3,60}?)\s+¡Bienvenid[oa](?:s|\(a\)|/a)?!+\s+(?=[A-ZÁÉÍÓÚÑ¿¡])",
+)
 _PROMOTIONAL_SUFFIX = re.compile(
-    r"(?:^|\s+)(?:"
+    r"(?:^|(?<=[.!?])\s*|\s+)(?:"
     + "|".join(re.escape(value) for value in _PROMOTIONAL_SUFFIXES)
+    + r"|¡?(?:Te\s+deseamos\s+(?:mucho\s+)?|Mucho\s+)?[ÉéEe]xito"
+    + r"(?:\s+en\s+(?:tu|la|esta)\s+(?:capacitaci[oó]n|aprendizaje|curso))?[!.]+"
+    + r"|¡Suerte\s+en\s+tu\s+capacitaci[oó]n[!.]*"
+    + r"|¡Adelante\s+con\s+tu\s+capacitaci[oó]n[!.]*"
+    + r"|¡Empieza\s+ya\s+tu\s+capacitaci[oó]n[!.]*"
+    + r"|Bienvenid[oa]\s+al\s+curso,?\s+te\s+deseamos\s+[éée]xito\.?"
+    + r"|Aprende\s+365,?\s+contigo\s+siempre\.?"
+    + r"|¡Bienvenid[oa](?:s|\(a\)|/a)?!+\.?"
     + r")\s*$",
     re.IGNORECASE,
 )
@@ -90,7 +110,18 @@ def _clean_aprende_description(value: str | None) -> str | None:
     description = clean_text_field(value)
     if description is None:
         return None
+    m_echo = _ECHO_TITLE_GREETING_RE.match(description)
+    if m_echo:
+        echo_prefix = m_echo.group(1).strip()
+        rest = description[m_echo.end() :].strip()
+        if echo_prefix and echo_prefix.casefold() in rest.casefold():
+            description = rest
+    had_comma_greeting = bool(
+        re.match(r"^Bienvenid[oa](?:s|\(a\)|/a)?,", description, flags=re.I)
+    )
     description = _GREETING_PREFIX.sub("", description, count=1).strip()
+    if had_comma_greeting and description and description[0].islower():
+        description = description[0].upper() + description[1:]
     description = _PROMOTIONAL_SUFFIX.sub("", description, count=1).strip()
     return description or None
 

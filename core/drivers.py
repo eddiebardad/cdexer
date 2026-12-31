@@ -2832,6 +2832,54 @@ _OPENEDX_INSTITUTIONAL_BLOCK_RE = re.compile(
     r"|Add\s+information\s+about\s+the\s+skills\s+and\s+knowledge\s+students\s+need",
     re.IGNORECASE,
 )
+_OPENEDX_GRANT_SHORT_DESC_RE = re.compile(
+    r"^(?:Proyecto\s+[\u201c\"']?DigitAll\b|"
+    r"Este\s+curso\s+se\s+desarrolla\s+en\s+el\s+marco\s+del\s+proyecto\b)"
+    r"|\bfinanciado\s+por\s+la\s+Uni[oó]n\s+Europea\s+con\s+fondos\s+NextGeneration\b",
+    re.IGNORECASE,
+)
+_OPENEDX_PAID_PURCHASE_ONLY_RE = re.compile(
+    r"\bproceso\s+de\s+compra\s+de\s+este\s+curso\b[^.]{0,160}\bno\s+podr[aá]\s+ser\s+objeto\s+de\s+devoluci[oó]n\b",
+    re.IGNORECASE,
+)
+_OPENEDX_ES_STOPWORDS_RE = re.compile(
+    r"\b(?:de|la|el|los|las|para|con|del|una|este|curso|como|sobre|est[aá])\b",
+    re.IGNORECASE,
+)
+_OPENEDX_EN_STOPWORDS_RE = re.compile(
+    r"\b(?:the|and|for|with|from|this|course|that|into|will|have|carried)\b",
+    re.IGNORECASE,
+)
+
+
+def _openedx_short_text_lang(text: str) -> str | None:
+    es_hits = len(_OPENEDX_ES_STOPWORDS_RE.findall(text))
+    en_hits = len(_OPENEDX_EN_STOPWORDS_RE.findall(text))
+    if es_hits >= 4 and es_hits > en_hits * 2:
+        return "es"
+    if en_hits >= 4 and en_hits > es_hits * 2:
+        return "en"
+    return None
+
+
+def _openedx_should_prefer_overview(
+    short_description: str | None,
+    cleaned_overview: str,
+    course_language: str,
+) -> bool:
+    if not short_description or len(cleaned_overview) < 80:
+        return False
+    if _OPENEDX_GRANT_SHORT_DESC_RE.search(short_description):
+        return True
+    short_lang = _openedx_short_text_lang(short_description)
+    ov_lang = _openedx_short_text_lang(cleaned_overview[:500])
+    return bool(
+        short_lang is not None
+        and short_lang != course_language
+        and ov_lang == course_language
+    )
+
+
 _OPENEDX_SHORT_META_TAG_RE = re.compile(r"##([^%#]+?)(?:%%(.+))?$", re.DOTALL)
 _OPENEDX_STUB_DESC_RE = re.compile(
     r"^(?:MOOC\.+\s*|MOOC\s+)?"
@@ -3081,6 +3129,11 @@ def _openedx_clean_description(value: object) -> str:
             text = clean_text_field(f"{prefix} {cleaned_suffix}".strip()) or prefix
     preambles = (
         r"^AVISO:\s*Este curso es de autoaprendizaje.*?(?:\n|$)",
+        (
+            r"^Inscribirse\s+como\s+OYENTE\s*:?\s*Desde\s+[^.]{1,80}"
+            r"recomendamos\s+inscribirse\s+en\s+el\s+curso\s+como\s+oyente"
+            r"[^.]{0,140}superado\s+el\s+curso\.?\s*"
+        ),
         r"^Este\s+curso\s+est[aá]\s+en\s+modo\s+continuo\s*\(self-paced\)[^.\n]*\.\s*",
         r"^This\s+course\s+is\s+currently\s+in\s+self-paced\s+mode[^.\n]*\.\s*",
         r"^This\s+means\s+you\s+can\s+start\s+it\s+whenever\s+you\s+want[^.\n]*\.\s*",
@@ -3721,7 +3774,9 @@ def _openedx_courses_api(
             )
             raw_overview_html = overview
             overview = clean_text_field(overview) or ""
-            if detail.get("is_paid_only") is True:
+            if detail.get("is_paid_only") is True or _OPENEDX_PAID_PURCHASE_ONLY_RE.search(
+                overview
+            ):
                 return False
             raw_short = detail.get("short_description") or list_short_desc
             short_description, subject_tag = _openedx_extract_short_meta(raw_short)
@@ -3774,9 +3829,31 @@ def _openedx_courses_api(
             cleaned_overview = _openedx_strip_leading_heading(
                 _openedx_clean_description(raw_overview_html)
             )
+            if len(cleaned_overview) >= 120 and cleaned_overview.startswith(
+                "Calendario del curso"
+            ):
+                m_body = re.search(
+                    r"(?:Presentaci[oó]n|Introducci[oó]n|Descripci[oó]n(?:\s+del\s+curso)?|"
+                    r"Sobre\s+este\s+curso|Objetivos|Este\s+curso\s+|El\s+curso\s+|En\s+este\s+curso\s+)",
+                    cleaned_overview[20:900],
+                )
+                if m_body:
+                    trimmed_ov = _openedx_strip_leading_heading(
+                        cleaned_overview[20 + m_body.start() :].strip()
+                    )
+                    if len(trimmed_ov) >= 80:
+                        cleaned_overview = trimmed_ov
+            use_short = (
+                bool(short_description and len(short_description) >= 80)
+                and not _openedx_should_prefer_overview(
+                    short_description,
+                    cleaned_overview,
+                    language,
+                )
+            )
             raw_desc = (
                 short_description
-                if short_description and len(short_description) >= 80
+                if use_short
                 else (cleaned_overview or short_description)
             )
             description = (

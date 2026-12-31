@@ -1173,3 +1173,144 @@ def test_phase55_coursehood_gate_structured_badge_rescue_and_origin_badge_cache(
     )
     assert (slugs_2, codes_2) == (slugs_1, codes_1)
     assert len(calls) == first_call_count
+
+
+def test_phase56_netacad_graphql_cache_aprende_greetings_same_origin_badges_uned_and_taxonomy(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    from core.drivers import (
+        _openedx_clean_description,
+        _openedx_should_prefer_overview,
+    )
+    from core.parser import CoursehoodGate
+    from providers.aprende import _clean_aprende_description
+    from providers.netacad import NetacadProvider
+    from schemas.models import AccessType, Course, get_vocab_map, resolve_category
+
+    get_vocab_map.cache_clear()
+
+    # 1. NetAcad: cache persistente GraphQL aislada en subdirectorio e invalidada si cambia la card
+    gql_calls: list[str] = []
+
+    def fake_fetch(slug: str, language: str = "es-XL", locale=None, *, client=None) -> dict:
+        gql_calls.append(slug)
+        return {"getServiceBySlugCS": {"data": {"getServiceBySlugCS": {"id": "svc-1", "slug": slug}}}}
+
+    monkeypatch.setattr(NetacadProvider, "_fetch_structured_metadata", classmethod(lambda cls, s, **kw: fake_fetch(s, **kw)))
+    card_v1 = Course(
+        name="Fundamentos de Python 1",
+        url="https://www.netacad.com/es/courses/python-essentials-1?courseLang=es-XL",
+        description="Aprende los conceptos fundamentales de la programación en Python desde cero.",
+        provider="Cisco Networking Academy",
+        time_required="PT30H",
+        educational_level="Principiante",
+        in_language="es",
+        access_type=AccessType.free_with_certificate,
+    )
+    sub_cache = tmp_path / "netacad_graphql"
+    m1 = NetacadProvider._cached_structured_metadata("python-essentials-1", card=card_v1, cache_root=sub_cache)
+    m2 = NetacadProvider._cached_structured_metadata("python-essentials-1", card=card_v1, cache_root=sub_cache)
+    assert m1 == m2
+    assert gql_calls == ["python-essentials-1"]
+    assert list(tmp_path.glob("*.json")) == []
+    assert len(list(sub_cache.glob("netacad-python-essentials-1-*.json"))) == 1
+
+    card_v2 = card_v1.model_copy(update={"time_required": "PT35H"})
+    NetacadProvider._cached_structured_metadata("python-essentials-1", card=card_v2, cache_root=sub_cache)
+    assert len(gql_calls) == 2
+    assert len(list(sub_cache.glob("netacad-python-essentials-1-*.json"))) == 1
+
+    # 2. Same-origin guard en enlaces /badges/<slug>: enlace externo legado NO infla credencial (#3498)
+    zk_html = """<!doctype html><html lang="en"><head>
+    <script type="application/ld+json">{
+      "@context": "https://schema.org", "@type": "Course",
+      "name": "Developing Distributed Applications Using ZooKeeper",
+      "url": "https://courses.example/courses/developing-distributed-applications-using-zookeeper",
+      "description": "Coordinate distributed systems reliably using Apache ZooKeeper ensembles.",
+      "educationalCredentialAwarded": "No Certificate Offered",
+      "isAccessibleForFree": true
+    }</script></head><body><main>
+      <h1>Developing Distributed Applications Using ZooKeeper</h1>
+      <div id="certificate"><p>Certificate</p><p>No Certificate Offered</p></div>
+      <p>Historical track reference: <a href="http://external-legacy.example/badges/big-data-admin/">Legacy Badge</a>.</p>
+    </main></body></html>"""
+    defaults = {"provider": "Example Academy", "in_language": "en", "access_type": AccessType.free_with_certificate}
+    parsed_zk = CoursehoodGate.parse_page(
+        zk_html,
+        "https://courses.example/courses/developing-distributed-applications-using-zookeeper",
+        defaults,
+        {"url_include": [r"/courses/"]},
+        allow_dom_fallback=True,
+    )
+    assert parsed_zk is not None
+    assert parsed_zk[0].access_type is AccessType.free_no_certificate
+
+    # 3. Aprende: saludos iniciales/finales extendidos y stubs vacios
+    assert _clean_aprende_description("¡Bienvenido!") is None
+    assert _clean_aprende_description("¡Bienvenido al curso de jefe de mantenimiento!") is None
+    assert _clean_aprende_description("¡Bienvenido/a al curso Disciplina en el trabajo!") is None
+    assert (
+        _clean_aprende_description(
+            "Bienvenido,en esta capacitación adquirirás herramientas tecnológicas. ¡Exito en tu capacitación!"
+        )
+        == "En esta capacitación adquirirás herramientas tecnológicas."
+    )
+    assert (
+        _clean_aprende_description(
+            "Bienvenido C# es el lenguaje base de la plataforma .NET.¡Adelante con tu capacitación!"
+        )
+        == "C# es el lenguaje base de la plataforma .NET."
+    )
+    assert (
+        _clean_aprende_description(
+            "Operador de autotransporte ¡Bienvenido! Como operador de autotransporte eres una pieza esencial. ¡Bienvenido!"
+        )
+        == "Como operador de autotransporte eres una pieza esencial."
+    )
+
+    # 4. Open edX / UNED: rescate de overview frente a short_description clonico de proyecto o en otro idioma
+    uned_ov = _openedx_clean_description(
+        "<section><article class='aviso'><div><strong>Inscribirse como OYENTE</strong>: "
+        "<em>Desde UNED Abierta recomendamos inscribirse en el curso como oyente y tramitar la "
+        "acreditación una vez superado el curso.</em></div></article></section>"
+        "<p>Este curso ofrece una introducción fundamental a la búsqueda, gestión y evaluación de "
+        "información y datos en entornos digitales.</p>"
+    )
+    assert uned_ov.startswith("Este curso ofrece una introducción fundamental")
+    assert (
+        _openedx_should_prefer_overview(
+            "Proyecto “DigitAll - Formación y certificación en competencias digitales en el marco de DigComp” "
+            "ha sido financiado por la Unión Europea con fondos NextGeneration.",
+            uned_ov,
+            "es",
+        )
+        is True
+    )
+    assert (
+        _openedx_should_prefer_overview(
+            "This MOOC is the result of empirical research carried out in four European countries "
+            "in the different sectors involved in bilingual education.",
+            "Esta es la cuarta edición del MOOC BiMo para equipos directivos sobre educación bilingüe en centros escolares.",
+            "es",
+        )
+        is True
+    )
+
+    # 5. Taxonomia Fase 5.6
+    expected_56 = {
+        "Reactive Architecture: Building Scalable Systems": "Programación y Desarrollo de Software",
+        "Reactive Architecture: Distributed Messaging Patterns": "Programación y Desarrollo de Software",
+        "Introduction to Open Source": "Programación y Desarrollo de Software",
+        "Creación de aplicaciones y servicios nativos en la nube con .NET y ASP.NET Core": "Programación y Desarrollo de Software",
+        "Definición e implementación de la integración continua": "Redes, Cloud y Ciberseguridad",
+        "Moving Data into Hadoop": "Ciencia de Datos e Inteligencia Artificial",
+        "Spark Fundamentals II": "Ciencia de Datos e Inteligencia Artificial",
+        "Text Analytics 101": "Ciencia de Datos e Inteligencia Artificial",
+        "DataOps Methodology": "Ciencia de Datos e Inteligencia Artificial",
+        "IT Customer Support Basics": "Tecnologías de la Información y la Comunicación (General)",
+        "Consumo responsable": "Sostenibilidad, Medio Ambiente y Agroalimentación",
+        "La redacción del Trabajo de Fin de Grado en seis pasos": "Educación y Pedagogía",
+    }
+    for title_str, exp_cat in expected_56.items():
+        assert resolve_category(title=title_str) == exp_cat, f"Fallo en {title_str!r}"

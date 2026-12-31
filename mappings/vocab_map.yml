@@ -93,6 +93,14 @@ categories:
       - "ia agentica"
       - "watsonx"
       - "ai powered"
+      - "apache spark"
+      - "spark fundamentals"
+      - "apache pig"
+      - "hadoop"
+      - "text analytics"
+      - "mineria de texto"
+      - "dataops"
+      - "r with databases"
     lead_in_terms:
       es:
         - "ciencia de datos aplicada"
@@ -255,6 +263,13 @@ categories:
       - "az-400"
       - "sc-400"
       - "sc-900"
+      - "integracion continua"
+      - "continuous integration"
+      - "entrega continua"
+      - "continuous delivery"
+      - "ci/cd"
+      - "confiabilidad de sitios"
+      - "operaciones modernas"
     lead_in_terms:
       es:
         - "seguridad de redes informáticas"
@@ -402,6 +417,14 @@ categories:
       - "cqrs"
       - "assembler language"
       - "machine instructions"
+      - "open source"
+      - "codigo abierto"
+      - "asp.net"
+      - "aspnet core"
+      - "reactive architecture"
+      - "distributed messaging"
+      - "node-red"
+      - "cics"
     lead_in_terms:
       es:
         - "codificación informática"
@@ -635,6 +658,10 @@ categories:
       - "reparador de tv"
       - "ibm z resiliency"
       - "ibm z"
+      - "it customer support"
+      - "soporte tecnico ti"
+      - "z/os"
+      - "apm connect"
     lead_in_terms:
       es:
         - "soporte técnico informático"
@@ -788,6 +815,7 @@ categories:
       - "valoracion de activos"
       - "metodos multicriterio"
       - "innovation at the workplace"
+      - "capacidad juridica"
     lead_in_terms:
       es:
         - "auditoría contable"
@@ -954,6 +982,8 @@ categories:
       - "viscoelasticidad"
       - "textile and fashion industry"
       - "textile quality control"
+      - "safety culture"
+      - "cultura de seguridad"
     lead_in_terms:
       es:
         - "construcción civil"
@@ -1159,6 +1189,8 @@ categories:
       - "environmental performance"
       - "social performance"
       - "community health and safety"
+      - "consumo responsable"
+      - "consumo sostenible"
     lead_in_terms:
       es:
         - "gestión ambiental"
@@ -1337,6 +1369,8 @@ categories:
       - "aprendizaje hibrido"
       - "transformacion educativa"
       - "academia de educadores"
+      - "trabajo de fin de grado"
+      - "trabajo fin de grado"
     lead_in_terms:
       es:
         - "diseño curricular"
@@ -1499,6 +1533,8 @@ categories:
       - "neoliberalismo"
       - "trata de personas"
       - "trafficking in persons"
+      - "servicios sociales"
+      - "intervencion familiar"
     lead_in_terms:
       es:
         - "políticas públicas"

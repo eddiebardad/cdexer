@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import re
+import time
 import urllib.parse
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import Any, ClassVar
 
 import httpx
@@ -149,6 +153,86 @@ class NetacadProvider(ProviderBase):
                 elif isinstance(item, (dict, list)):
                     result.extend(NetacadProvider._flat_strings(item))
         return result
+
+    NETACAD_GRAPHQL_CACHE_TTL_SECONDS: ClassVar[int] = 7 * 24 * 3600
+
+    @staticmethod
+    def _graphql_cache_path(
+        slug: str,
+        card: Course | None,
+        cache_root: Path | None,
+    ) -> Path | None:
+        if cache_root is None or not slug:
+            return None
+        safe_slug = re.sub(r"[^a-zA-Z0-9_-]", "_", slug)
+        fp_payload = {
+            "slug": slug,
+            "name": card.name if card is not None else "",
+            "description": card.description if card is not None else "",
+            "time_required": card.time_required if card is not None else "",
+            "level": card.educational_level if card is not None else "",
+        }
+        fp = hashlib.sha256(
+            json.dumps(
+                fp_payload,
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()[:16]
+        return cache_root / f"netacad-{safe_slug}-{fp}.json"
+
+    @classmethod
+    def _cached_structured_metadata(
+        cls,
+        slug: str,
+        *,
+        card: Course | None = None,
+        cache_root: Path | None = None,
+        language: str = "es-XL",
+        client: httpx.Client | None = None,
+    ) -> dict:
+        if not slug:
+            return {}
+        cpath = cls._graphql_cache_path(slug, card, cache_root)
+        if cpath is not None and cpath.is_file():
+            try:
+                age = time.time() - cpath.stat().st_mtime
+                if age <= cls.NETACAD_GRAPHQL_CACHE_TTL_SECONDS:
+                    cached = json.loads(cpath.read_text(encoding="utf-8"))
+                    if isinstance(cached, dict) and cached.get("getServiceBySlugCS"):
+                        return cached
+            except (OSError, json.JSONDecodeError):
+                pass
+
+        fetched = cls._fetch_structured_metadata(
+            slug,
+            language=language,
+            client=client,
+        )
+        if (
+            cpath is not None
+            and isinstance(fetched, dict)
+            and fetched.get("getServiceBySlugCS")
+        ):
+            try:
+                cpath.parent.mkdir(parents=True, exist_ok=True)
+                safe_slug = re.sub(r"[^a-zA-Z0-9_-]", "_", slug)
+                for old_file in cpath.parent.glob(f"netacad-{safe_slug}-*.json"):
+                    if old_file != cpath:
+                        try:
+                            old_file.unlink()
+                        except OSError:
+                            pass
+                tmp_file = cpath.with_suffix(f".{os.getpid()}.tmp")
+                tmp_file.write_text(
+                    json.dumps(fetched, ensure_ascii=False),
+                    encoding="utf-8",
+                )
+                os.replace(tmp_file, cpath)
+            except OSError:
+                pass
+        return fetched
 
     @classmethod
     def _fetch_structured_metadata(
@@ -1004,7 +1088,12 @@ class NetacadProvider(ProviderBase):
         skip_urls: set[str] | None = None,
         cache_dir: str | None = None,
     ) -> Iterator[Course]:
-        del since, cache_dir
+        del since
+        graphql_cache_root = (
+            Path(cache_dir) / "netacad_graphql"
+            if isinstance(cache_dir, str) and cache_dir.strip()
+            else None
+        )
         self.url_error_count = 0
         self.enumeration_complete = True
         target_url = url or _CATALOG_URL
@@ -1102,6 +1191,7 @@ class NetacadProvider(ProviderBase):
                 )
                 pinned_transport = api_crawler._new_pinned_transport()
                 slugs = [self._slug(card.canonical_url) for card in catalog_courses]
+                card_slug_pairs = list(zip(catalog_courses, slugs, strict=True))
                 with httpx.Client(
                     headers=api_crawler.headers,
                     timeout=12.0,
@@ -1109,33 +1199,37 @@ class NetacadProvider(ProviderBase):
                     trust_env=False,
                     transport=pinned_transport,
                 ) as api_client:
-                    if len(catalog_courses) > 1 and httpx.post is _DEFAULT_HTTPX_POST:
-                        workers = min(6, len(catalog_courses))
+                    if len(card_slug_pairs) > 1 and httpx.post is _DEFAULT_HTTPX_POST:
+                        workers = min(12, len(card_slug_pairs))
                         with ThreadPoolExecutor(max_workers=workers) as pool:
                             fetched_metadatas = list(
                                 pool.map(
-                                    lambda s: (
-                                        self._fetch_structured_metadata(
-                                            s,
+                                    lambda pair: (
+                                        self._cached_structured_metadata(
+                                            pair[1],
+                                            card=pair[0],
+                                            cache_root=graphql_cache_root,
                                             language="es-XL",
                                             client=api_client,
                                         )
-                                        if s
+                                        if pair[1]
                                         else {}
                                     ),
-                                    slugs,
+                                    card_slug_pairs,
                                 )
                             )
                     else:
                         fetched_metadatas = [
-                            self._fetch_structured_metadata(
+                            self._cached_structured_metadata(
                                 s,
+                                card=c,
+                                cache_root=graphql_cache_root,
                                 language="es-XL",
                                 client=api_client,
                             )
                             if s
                             else {}
-                            for s in slugs
+                            for c, s in card_slug_pairs
                         ]
 
                     for card, slug, metadata in zip(

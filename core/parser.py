@@ -1411,7 +1411,7 @@ class CoursehoodGate:
             AccessType.free_no_certificate.value,
         }:
             return values
-        if has_explicit_course_badge_evidence(html) or cls._matches_badge_index(
+        if has_explicit_course_badge_evidence(html, page_url=page_url) or cls._matches_badge_index(
             html,
             page_url,
             values.get("url") or values.get("canonical_url"),
@@ -1492,7 +1492,7 @@ class CoursehoodGate:
                 needs_badge_upgrade = (
                     dom_course.access_type is AccessType.free_no_certificate
                     and (
-                        has_explicit_course_badge_evidence(html)
+                        has_explicit_course_badge_evidence(html, page_url=url)
                         or cls._matches_badge_index(
                             html,
                             url,

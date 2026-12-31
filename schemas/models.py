@@ -559,6 +559,14 @@ _TECHNICAL_CONTEXT_SIGNALS = (
     "chatbots",
     "marketing",
     "email marketing",
+    "dotnet",
+    "aspnet",
+    "open source",
+    "hadoop",
+    "spark",
+    "zookeeper",
+    "integracion continua",
+    "continuous integration",
 )
 _AMBIGUOUS_ENGINEERING_SYNONYMS = {
     "arquitectura",
@@ -569,6 +577,7 @@ _AMBIGUOUS_ENGINEERING_SYNONYMS = {
     "automation",
     "construccion",
     "construction",
+    "building",
     "mineria",
     "mining",
     "ingenieria",
