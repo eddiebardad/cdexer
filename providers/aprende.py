@@ -78,6 +78,7 @@ _GREETING_PREFIX = re.compile(
     + r"|¡(?:Hola,?\s+)?(?:Te\s+damos\s+(?:una\s+c[aá]lida\s+)?la\s+bienvenida"
     + r"|Bienvenid[oa](?:s|\(a\)|/a|\s+y\s+bienvenid[oa])?)"
     + r"(?:\s+a(?:l)?\s+[^!]{1,110})?!+"
+    + r"|(?:¡\s*)?Hola,?\s+bienvenid[oa](?:s|\(a\)|/a)?\s+a(?:l)?\s+(?:curso\s+)?[\u201c\"'][^\u201d\"']{2,100}[\u201d\"'][,!.]?"
     + r"|Te\s+damos\s+una\s+c[aá]lida\s+bienvenida\s+al\s+curso[^.!\n]{1,140}[.!]"
     + r"|Bienvenid[oa](?:s|\(a\)|/a)?\s+a(?:\s+(?:este|tu))?\s+"
     + r"(?:curso|capacitaci[oó]n|taller|relaciones\s+profesionales)[.!]"
@@ -99,30 +100,54 @@ _PROMOTIONAL_SUFFIX = re.compile(
     + r"|¡Adelante\s+con\s+tu\s+capacitaci[oó]n[!.]*"
     + r"|¡Empieza\s+ya\s+tu\s+capacitaci[oó]n[!.]*"
     + r"|Bienvenid[oa]\s+al\s+curso,?\s+te\s+deseamos\s+[éée]xito\.?"
-    + r"|Aprende\s+365,?\s+contigo\s+siempre\.?"
+    + r"|Aprende\s+365,?\s+contigo\s+(?:siempre|en\s+todo\s+momento)\.?"
+    + r"|¡?Que\s+lo\s+disfrutes!+\.?"
     + r"|¡Bienvenid[oa](?:s|\(a\)|/a)?!+\.?"
     + r")\s*$",
     re.IGNORECASE,
 )
 
 
-def _clean_aprende_description(value: str | None) -> str | None:
-    description = clean_text_field(value)
-    if description is None:
-        return None
+_STANDALONE_P_TAG_RE = re.compile(r"<p\b[^>]*>(.*?)</p>", re.IGNORECASE | re.DOTALL)
+
+
+def _strip_greeting_and_closing_text(description: str) -> str:
     m_echo = _ECHO_TITLE_GREETING_RE.match(description)
     if m_echo:
         echo_prefix = m_echo.group(1).strip()
         rest = description[m_echo.end() :].strip()
         if echo_prefix and echo_prefix.casefold() in rest.casefold():
             description = rest
-    had_comma_greeting = bool(
-        re.match(r"^Bienvenid[oa](?:s|\(a\)|/a)?,", description, flags=re.I)
+    needs_cap = bool(
+        re.match(
+            r"^(?:Bienvenid[oa](?:s|\(a\)|/a)?,|(?:¡\s*)?Hola,?\s+bienvenid)",
+            description,
+            flags=re.I,
+        )
     )
     description = _GREETING_PREFIX.sub("", description, count=1).strip()
-    if had_comma_greeting and description and description[0].islower():
+    if needs_cap and description and description[0].islower():
         description = description[0].upper() + description[1:]
     description = _PROMOTIONAL_SUFFIX.sub("", description, count=1).strip()
+    return description
+
+
+def _clean_aprende_description(value: str | None) -> str | None:
+    if value is None:
+        return None
+    raw_value = str(value)
+    if "<p" in raw_value.casefold():
+        def _keep_non_boilerplate_p(match: re.Match[str]) -> str:
+            inner = clean_text_field(match.group(1))
+            if inner is None:
+                return " "
+            return match.group(0) if _strip_greeting_and_closing_text(inner) else " "
+
+        raw_value = _STANDALONE_P_TAG_RE.sub(_keep_non_boilerplate_p, raw_value)
+    description = clean_text_field(raw_value)
+    if description is None:
+        return None
+    description = _strip_greeting_and_closing_text(description)
     return description or None
 
 

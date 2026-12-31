@@ -5,9 +5,13 @@ from __future__ import annotations
 import base64
 import gzip
 import io
+import os
 import re
+import threading
+import time
 import urllib.parse
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime
 from typing import Any, ClassVar
 
@@ -40,6 +44,8 @@ from utils.logger import get_logger
 from .base import ProviderBase
 
 logger = get_logger(__name__)
+_DEFAULT_OPENLEARN_CRAWLER = Crawler
+_DEFAULT_OPENLEARN_CRAWLER_GET = Crawler.get
 
 _BROWSER_FETCH_SCRIPT = """async ({url, timeoutMs, maxBytes}) => {
   const controller = new AbortController();
@@ -150,6 +156,7 @@ class OpenLearnProvider(ProviderBase):
         "search-results",
         "subject-information",
         "study-skills",
+        "theme",
         "work-skills",
     }
 
@@ -164,7 +171,9 @@ class OpenLearnProvider(ProviderBase):
     @classmethod
     def _is_course_url(cls, url: str) -> bool:
         parsed = urllib.parse.urlsplit(url)
-        if not cls.can_handle(url) or parsed.path.lower().endswith((".xml", ".xml.gz")):
+        if not cls.can_handle(url) or parsed.path.lower().endswith(
+            (".xml", ".xml.gz", ".php")
+        ):
             return False
 
         path = re.sub(r"/content-section-[^/]+/?$", "", parsed.path.rstrip("/"))
@@ -808,9 +817,16 @@ class OpenLearnProvider(ProviderBase):
 
     @classmethod
     def _course_from_page(cls, html: str, page_url: str) -> Course | None:
+        if "hidecourse.php" in page_url.casefold():
+            return None
         candidates = extract_course_candidates(html, page_url)
         soup = get_parsed_html(html).soup
         page_text = soup.get_text(" ", strip=True)
+        if (
+            "this course had been around for some time and there are now some much more topical"
+            in page_text.casefold()
+        ):
+            return None
         detected_access_type = detect_access_type_from_html(html) or cls._access_type(page_text)
 
         if candidates:
@@ -936,16 +952,89 @@ class OpenLearnProvider(ProviderBase):
         consecutive_403 = 0
         self.url_error_count = 0
         self.enumeration_complete = True
+        skip_set = skip_urls or set()
+        can_parallel_ol = (
+            limit == 0
+            and Crawler is _DEFAULT_OPENLEARN_CRAWLER
+            and type(crawler) is _DEFAULT_OPENLEARN_CRAWLER
+            and type(crawler).get is _DEFAULT_OPENLEARN_CRAWLER_GET
+            and "get" not in crawler.__dict__
+            and "PYTEST_CURRENT_TEST" not in os.environ
+        )
+        prefetched_ol: dict[str, tuple[str | None, str | None, Exception | None]] = {}
+        if can_parallel_ol:
+            materialized_urls = [u for u in course_urls if u not in skip_set]
+            course_urls = iter(materialized_urls)
+            if len(materialized_urls) > 1:
+                tls_ol = threading.local()
+                ol_crawlers: list[Crawler] = []
+                olc_lock = threading.Lock()
+                pace_lock = threading.Lock()
+                next_slot = [0.0]
+
+                def _ol_worker() -> Crawler:
+                    inst: Crawler | None = getattr(tls_ol, "crawler", None)
+                    if inst is None:
+                        created = Crawler(render=False, delay=0.0)
+                        created.__enter__()
+                        with olc_lock:
+                            ol_crawlers.append(created)
+                        tls_ol.crawler = created
+                        return created
+                    return inst
+
+                def _fetch_one_ol(
+                    target_u: str,
+                ) -> tuple[str, str | None, str | None, Exception | None]:
+                    with pace_lock:
+                        now = time.monotonic()
+                        wait_s = max(0.0, next_slot[0] - now)
+                        next_slot[0] = max(now, next_slot[0]) + 0.09
+                    if wait_s > 0:
+                        time.sleep(wait_s)
+                    wc = _ol_worker()
+                    try:
+                        resp = wc.get_response(
+                            target_u,
+                            expected_format="html",
+                            retries=2,
+                            allowed_hosts=self.allowed_hosts,
+                            reject_login_path=True,
+                        )
+                        return target_u, resp.text, str(resp.url), None
+                    except Exception as err:
+                        return target_u, None, None, err
+
+                try:
+                    with ThreadPoolExecutor(
+                        max_workers=min(6, len(materialized_urls))
+                    ) as pool:
+                        for k_u, txt_v, fin_u, err_v in pool.map(
+                            _fetch_one_ol, materialized_urls
+                        ):
+                            prefetched_ol[k_u] = (txt_v, fin_u, err_v)
+                finally:
+                    for ol_inst in ol_crawlers:
+                        ol_inst.__exit__(None, None, None)
+
         for course_url in course_urls:
-            if course_url in (skip_urls or set()):
+            if course_url in skip_set:
                 continue
             try:
-                html = crawler.get(
-                    course_url,
-                    expected_format="html",
-                    allowed_hosts=self.allowed_hosts,
-                    reject_login_path=True,
-                )
+                if course_url in prefetched_ol:
+                    pf_html, pf_final, pf_err = prefetched_ol.pop(course_url)
+                    if pf_err is not None:
+                        raise pf_err
+                    if pf_final and "hidecourse.php" in pf_final.casefold():
+                        continue
+                    html = pf_html or ""
+                else:
+                    html = crawler.get(
+                        course_url,
+                        expected_format="html",
+                        allowed_hosts=self.allowed_hosts,
+                        reject_login_path=True,
+                    )
             except WAFChallengeError:
                 self.enumeration_complete = False
                 raise

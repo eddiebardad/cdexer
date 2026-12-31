@@ -2701,26 +2701,112 @@ def _freecodecamp_curriculum(
 
     def iter_courses() -> Iterator[Course]:
         nonlocal emitted
-        with Crawler() as crawler:
-            for slug, metadata in _FREECODECAMP_SUPERBLOCKS.items():
-                host = urlsplit(provider.base_url).netloc
+        host = urlsplit(provider.base_url).netloc
+        fast_fcc_mode = (
+            Crawler is _DEFAULT_CRAWLER
+            and "PYTEST_CURRENT_TEST" not in os.environ
+        )
+        with (
+            Crawler(render=False, delay=0.0)
+            if fast_fcc_mode
+            else Crawler()
+        ) as crawler:
+            all_superblocks = list(_FREECODECAMP_SUPERBLOCKS.items())
+            prefetched_fcc: dict[str, tuple[Any, Exception | None]] = {}
+            if (
+                fast_fcc_mode
+                and type(crawler) is _DEFAULT_CRAWLER
+                and type(crawler).get is _DEFAULT_CRAWLER_GET
+                and "get" not in crawler.__dict__
+                and len(all_superblocks) > 1
+            ):
+                target_blocks = (
+                    all_superblocks[: max(limit + 1, 2)]
+                    if limit > 0
+                    else all_superblocks
+                )
+                tls_fcc = threading.local()
+                fcc_crawlers: list[Crawler] = []
+                fc_lock = threading.Lock()
+                pace_lock = threading.Lock()
+                next_slot = [0.0]
+
+                def _fcc_worker() -> Crawler:
+                    inst: Crawler | None = getattr(tls_fcc, "crawler", None)
+                    if inst is None:
+                        created = Crawler(render=False, delay=0.0)
+                        created.__enter__()
+                        with fc_lock:
+                            fcc_crawlers.append(created)
+                        tls_fcc.crawler = created
+                        return created
+                    return inst
+
+                def _fetch_one_fcc(
+                    slug_name: str,
+                ) -> tuple[str, Any, Exception | None]:
+                    ep = (
+                        f"https://{host}/espanol/page-data/learn/"
+                        f"{slug_name}/page-data.json"
+                    )
+                    with pace_lock:
+                        now = time.monotonic()
+                        wait_s = max(0.0, next_slot[0] - now)
+                        next_slot[0] = max(now, next_slot[0]) + 0.04
+                    if wait_s > 0:
+                        time.sleep(wait_s)
+                    wc = _fcc_worker()
+                    try:
+                        raw_txt = wc.get(
+                            ep,
+                            expected_format="json",
+                            allowed_hosts=provider.allowed_hosts,
+                            max_bytes=MAX_RESPONSE_BYTES,
+                        )
+                        return ep, json.loads(raw_txt), None
+                    except (NetworkError, ParsingError, json.JSONDecodeError) as err:
+                        return ep, None, err
+
+                try:
+                    with ThreadPoolExecutor(
+                        max_workers=min(6, len(target_blocks))
+                    ) as pool:
+                        for ep_k, p_obj, e_obj in pool.map(
+                            lambda item: _fetch_one_fcc(item[0]),
+                            target_blocks,
+                        ):
+                            prefetched_fcc[ep_k] = (p_obj, e_obj)
+                finally:
+                    for fc_inst in fcc_crawlers:
+                        fc_inst.__exit__(None, None, None)
+
+            for slug, metadata in all_superblocks:
                 endpoint = (
                     f"https://{host}/espanol/page-data/learn/"
                     f"{slug}/page-data.json"
                 )
-                try:
-                    text = crawler.get(
-                        endpoint,
-                        expected_format="json",
-                        allowed_hosts=provider.allowed_hosts,
-                        max_bytes=MAX_RESPONSE_BYTES,
-                    )
-                    payload = json.loads(text)
-                except (NetworkError, ParsingError, json.JSONDecodeError) as exc:
-                    state["url_error_count"] += 1
-                    state["complete"] = False
-                    logger.warning("freeCodeCamp skipped slug=%s error=%s", slug, exc)
-                    continue
+                pf = prefetched_fcc.pop(endpoint, None)
+                if pf is not None:
+                    payload, pf_err = pf
+                    if pf_err is not None:
+                        state["url_error_count"] += 1
+                        state["complete"] = False
+                        logger.warning("freeCodeCamp skipped slug=%s error=%s", slug, pf_err)
+                        continue
+                else:
+                    try:
+                        text = crawler.get(
+                            endpoint,
+                            expected_format="json",
+                            allowed_hosts=provider.allowed_hosts,
+                            max_bytes=MAX_RESPONSE_BYTES,
+                        )
+                        payload = json.loads(text)
+                    except (NetworkError, ParsingError, json.JSONDecodeError) as exc:
+                        state["url_error_count"] += 1
+                        state["complete"] = False
+                        logger.warning("freeCodeCamp skipped slug=%s error=%s", slug, exc)
+                        continue
                 result = payload.get("result", {}) if isinstance(payload, dict) else {}
                 data = result.get("data", {}) if isinstance(result, dict) else {}
                 challenge_collection = data.get("allChallengeNode", {}) if isinstance(data, dict) else {}
@@ -2884,7 +2970,7 @@ _OPENEDX_SHORT_META_TAG_RE = re.compile(r"##([^%#]+?)(?:%%(.+))?$", re.DOTALL)
 _OPENEDX_STUB_DESC_RE = re.compile(
     r"^(?:MOOC\.+\s*|MOOC\s+)?"
     r"(?:\d+(?:[.,]\d+)?\s*(?:semanas?|weeks?)\.{0,3}\s*)?"
-    r"(?:\d+(?:[.,]\d+)?\s*(?:horas?|hours?)(?:\s+equivalentes)?\.{0,3}\s*)?"
+    r"(?:\d+(?:[.,]\d+)?\s*(?:equivalent\s+)?(?:horas?|hours?)(?:\s+equivalentes)?\.{0,3}\s*)?"
     r"(?:Ver\s+detalles(?:\s+del\s+curso)?|"
     r"See\s+(?:course\s+)?details(?:\s+of\s+the\s+course)?)\.{0,3}"
     r"(?:\s*(?:No\s+ofrece\s+certificado(?:\s+en\s+edX)?|"

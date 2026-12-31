@@ -1314,3 +1314,83 @@ def test_phase56_netacad_graphql_cache_aprende_greetings_same_origin_badges_uned
     }
     for title_str, exp_cat in expected_56.items():
         assert resolve_category(title=title_str) == exp_cat, f"Fallo en {title_str!r}"
+
+
+def test_phase57_quoted_html_tag_cleanup_aprende_paragraphs_openlearn_hidecourse_and_draft_taxonomy() -> None:
+    from core.drivers import _OPENEDX_STUB_DESC_RE
+    from providers.aprende import _clean_aprende_description
+    from providers.openlearn import OpenLearnProvider
+    from schemas.models import clean_text_field, get_vocab_map, resolve_category
+
+    get_vocab_map.cache_clear()
+
+    # 1. clean_text_field elimina etiquetas HTML con '&gt;' o '>' dentro de atributos entrecomillados (#1218)
+    corrupted_html = (
+        '<section class="text-token-text-primary [&amp;:has([data-writing-block])&gt;*]:pointer-events-auto '
+        '[content-visibility:auto] R6Vx5W_threadScrollVars" dir="auto" data-turn="assistant">'
+        "¡Bienvenido! Tener deudas puede ser una situación difícil, pero es posible ordenarlas. "
+        "Aprende 365, contigo en todo momento.</section>"
+    )
+    assert (
+        _clean_aprende_description(corrupted_html)
+        == "Tener deudas puede ser una situación difícil, pero es posible ordenarlas."
+    )
+    assert clean_text_field("&lt;script&gt;alert(1)&lt;/script&gt;Texto limpio") == "alert(1) Texto limpio"
+
+    # 2. Aprende: parrafos <p> autonomos de cierre en mitad del HTML (#1242) y Hola bienvenido (#1677)
+    p_mid_html = (
+        "<p>&iexcl;Bienvenido!</p>"
+        "<p>Adquiere las destrezas para prevenir lesiones accidentales.</p>"
+        "<p>&iexcl;&Eacute;xito en tu capacitaci&oacute;n!</p>"
+        "<p>El contenido fue proporcionado por STCONAPRA.</p>"
+    )
+    assert (
+        _clean_aprende_description(p_mid_html)
+        == "Adquiere las destrezas para prevenir lesiones accidentales. El contenido fue proporcionado por STCONAPRA."
+    )
+    hola_html = (
+        '<p>Hola, bienvenido a "Niñas y Niños Creciendo Sanos y Listos" un espacio para padres de familia '
+        "y maestros de primaria. ¡Que lo disfrutes!</p>"
+    )
+    assert (
+        _clean_aprende_description(hola_html)
+        == "Un espacio para padres de familia y maestros de primaria."
+    )
+
+    # 3. Open edX stub en ingles con 'equivalent hours' (#3832) y OpenLearn hidecourse.php (#2309)
+    assert _OPENEDX_STUB_DESC_RE.match("MOOC. 2 weeks. 6 equivalent hours. See course details.") is not None
+    assert OpenLearnProvider._is_course_url(
+        "https://www.open.edu/openlearn/theme/openlearnng/hidecourse.php?viewmod=0&courseid=1004"
+    ) is False
+    retired_ol_html = (
+        "<html><body><h1>OpenLearn</h1><p>This course had been around for some time and there are now "
+        "some much more topical and useful free courses to try.</p></body></html>"
+    )
+    assert (
+        OpenLearnProvider._course_from_page(
+            retired_ol_html,
+            "https://www.open.edu/openlearn/languages/chinese/beginners-chinese",
+        )
+        is None
+    )
+
+    # 4. Taxonomia para borradores de Santander, AcademiaBID y cursos publicos
+    expected_57 = {
+        "Fundamentos de ChatGPT": "Ciencia de Datos e Inteligencia Artificial",
+        "Gestión del estrés": "Salud y Bienestar",
+        "Negociación": "Desarrollo Personal y Habilidades Transversales",
+        "Hablar en público con técnicas teatrales": "Desarrollo Personal y Habilidades Transversales",
+        "Seguridad digital para tu día a día": "Redes, Cloud y Ciberseguridad",
+        "Customer centricity y experiencia de cliente: estrategia y transformación digital para líderes": "Marketing Digital y Comercio Electrónico",
+        "Introducción al comportamiento del consumidor": "Marketing Digital y Comercio Electrónico",
+        "Roadmap de operaciones: de la identificación a la medición de resultados": "Administración de Empresas y Derecho",
+        "Toma de decisiones basada en datos para operaciones": "Administración de Empresas y Derecho",
+        "Environmental and Social Performance Standard 7. Indigenous peoples (ed. 6)": "Sostenibilidad, Medio Ambiente y Agroalimentación",
+        "Actuación regional coordinada frente a la trata de personas desde el sector de seguridad y justicia": "Ciencias Sociales, Periodismo e Información",
+        "Coordinated Regional Action Against Trafficking in Persons from the Security and Justice Sector": "Ciencias Sociales, Periodismo e Información",
+        "Bilingüismo en Contextos Monolingües: MOOC para Equipos Directivos (Permanente)": "Educación y Pedagogía",
+        "Conciencia digital": "Competencias Digitales y Ofimática",
+        "IBM z/OS Container Extensions": "Redes, Cloud y Ciberseguridad",
+    }
+    for title_str, exp_cat in expected_57.items():
+        assert resolve_category(title=title_str) == exp_cat, f"Fallo en {title_str!r}"

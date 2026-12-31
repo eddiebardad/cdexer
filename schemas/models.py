@@ -79,6 +79,7 @@ def get_vocab_map() -> dict[str, Any]:
 # ==============================================================================
 # Helpers de normalización de texto y matching con límites de palabra
 # ==============================================================================
+_QUOTED_HTML_TAG_RE = re.compile(r"""<(?:[a-zA-Z!?/](?:"[^"]*"|'[^']*'|[^>"'])*)>""")
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _WHITESPACE_RE = re.compile(r"\s+")
 _DOTTED_ACRONYM_RE = re.compile(r"(?<![a-z0-9])(?:[a-z]\.\s*)+[a-z]\.?(?![a-z0-9])")
@@ -96,10 +97,14 @@ def clean_text_field(text: str | None) -> str | None:
     raw = str(text)
     if not raw.strip():
         return None
+    if "<" in raw:
+        raw = _QUOTED_HTML_TAG_RE.sub(" ", raw)
     unescaped = html.unescape(raw) if "&" in raw else raw
     t = unescaped if unescaped.isascii() else unicodedata.normalize("NFC", unescaped)
     if "<" in t:
-        t = _HTML_TAG_RE.sub(" ", t)
+        t = _QUOTED_HTML_TAG_RE.sub(" ", t)
+        if "<" in t:
+            t = _HTML_TAG_RE.sub(" ", t)
     t = _WHITESPACE_RE.sub(" ", t).strip()
     return t if t else None
 

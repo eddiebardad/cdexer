@@ -101,6 +101,8 @@ categories:
       - "mineria de texto"
       - "dataops"
       - "r with databases"
+      - "chatgpt"
+      - "grandes modelos de lenguaje"
     lead_in_terms:
       es:
         - "ciencia de datos aplicada"
@@ -270,6 +272,9 @@ categories:
       - "ci/cd"
       - "confiabilidad de sitios"
       - "operaciones modernas"
+      - "seguridad digital"
+      - "digital security"
+      - "container extensions"
     lead_in_terms:
       es:
         - "seguridad de redes informáticas"
@@ -485,6 +490,11 @@ categories:
       - "neuromarketing"
       - "marketing automation"
       - "automatizacion de marketing"
+      - "customer centricity"
+      - "experiencia de cliente"
+      - "experiencia del cliente"
+      - "comportamiento del consumidor"
+      - "consumer behavior"
     lead_in_terms:
       es:
         - "publicidad en línea"
@@ -571,6 +581,8 @@ categories:
       - "buscar en internet"
       - "busqueda en internet"
       - "searching on the internet"
+      - "conciencia digital"
+      - "colaborar en linea"
     lead_in_terms:
       es:
         - "alfabetización mediática digital"
@@ -816,6 +828,10 @@ categories:
       - "metodos multicriterio"
       - "innovation at the workplace"
       - "capacidad juridica"
+      - "roadmap de operaciones"
+      - "gestion de operaciones"
+      - "operations management"
+      - "toma de decisiones basada en datos"
     lead_in_terms:
       es:
         - "auditoría contable"
@@ -1191,6 +1207,8 @@ categories:
       - "community health and safety"
       - "consumo responsable"
       - "consumo sostenible"
+      - "environmental and social performance"
+      - "desempeno ambiental y social"
     lead_in_terms:
       es:
         - "gestión ambiental"
@@ -1289,6 +1307,10 @@ categories:
       - "healthcare"
       - "health care"
       - "social and healthcare"
+      - "gestion del estres"
+      - "manejo del estres"
+      - "stress management"
+      - "burnout"
     lead_in_terms:
       es:
         - "nutrición clínica"
@@ -1371,6 +1393,10 @@ categories:
       - "academia de educadores"
       - "trabajo de fin de grado"
       - "trabajo fin de grado"
+      - "bilinguismo"
+      - "bilingualism"
+      - "educacion bilingue"
+      - "equipos directivos"
     lead_in_terms:
       es:
         - "diseño curricular"
@@ -1535,6 +1561,7 @@ categories:
       - "trafficking in persons"
       - "servicios sociales"
       - "intervencion familiar"
+      - "human trafficking"
     lead_in_terms:
       es:
         - "políticas públicas"
@@ -1729,6 +1756,9 @@ categories:
       - "autoconciencia emocional"
       - "liderar equipos"
       - "habilidades humanas"
+      - "negociacion"
+      - "negotiation"
+      - "hablar en publico"
     lead_in_terms:
       es:
         - "habilidades socioemocionales"
