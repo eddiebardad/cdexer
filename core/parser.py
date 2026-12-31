@@ -25,6 +25,7 @@ from core.extractor import (
     extract_ssr_json_candidates,
     get_parsed_html,
     has_catalog_primary_type,
+    has_explicit_course_badge_evidence,
     is_usable_description_text,
     resolve_fallback_language,
 )
@@ -1018,6 +1019,12 @@ class Parser:
         return None
 
 
+_COURSE_CODE_PAIR_RE = re.compile(
+    r"Course\s+Code\s*</(?:p|dt|th|span|div)>\s*<(?:p|dd|td|span|div)[^>]*>\s*([A-Za-z0-9_-]+)\s*</",
+    re.IGNORECASE,
+)
+
+
 class CoursehoodGate:
     """Require course evidence before accepting declarative catalog pages."""
 
@@ -1362,6 +1369,60 @@ class CoursehoodGate:
         )
         return cls.make_course(candidate, url, defaults)
 
+    @staticmethod
+    def _matches_badge_index(
+        html: str,
+        page_url: str,
+        candidate_url: Any,
+        badge_index: tuple[set[str], set[str]] | None,
+    ) -> bool:
+        if badge_index is None:
+            return False
+        b_slugs, b_codes = badge_index
+        if not b_slugs and not b_codes:
+            return False
+        for raw_u in (page_url, candidate_url):
+            if isinstance(raw_u, str) and raw_u:
+                slug = (
+                    urllib.parse.urlsplit(raw_u)
+                    .path.rstrip("/")
+                    .rsplit("/", 1)[-1]
+                    .casefold()
+                )
+                if slug and slug in b_slugs:
+                    return True
+        if b_codes:
+            m_code = _COURSE_CODE_PAIR_RE.search(html)
+            if m_code and m_code.group(1).strip().upper() in b_codes:
+                return True
+        return False
+
+    @classmethod
+    def _rescue_badge_access_in_values(
+        cls,
+        values: dict[str, Any],
+        html: str,
+        page_url: str,
+        badge_index: tuple[set[str], set[str]] | None = None,
+    ) -> dict[str, Any]:
+        current_access = values.get("access_type")
+        if current_access not in {
+            AccessType.free_no_certificate,
+            AccessType.free_no_certificate.value,
+        }:
+            return values
+        if has_explicit_course_badge_evidence(html) or cls._matches_badge_index(
+            html,
+            page_url,
+            values.get("url") or values.get("canonical_url"),
+            badge_index,
+        ):
+            updated = dict(values)
+            updated["access_type"] = AccessType.free_with_certificate
+            updated.pop("content_hash", None)
+            return updated
+        return values
+
     @classmethod
     def parse_page(
         cls,
@@ -1372,6 +1433,7 @@ class CoursehoodGate:
         *,
         allow_dom_fallback: bool,
         card_hint: CatalogCardHint | None = None,
+        badge_index: tuple[set[str], set[str]] | None = None,
     ) -> tuple[Course, str] | None:
         if _is_institutional_about_path(urllib.parse.urlsplit(url).path):
             return None
@@ -1384,8 +1446,14 @@ class CoursehoodGate:
                 enriched = enrich_course_candidate_from_html(candidate, html, url)
                 if enriched.get("is_accessible_for_free") is False:
                     return None
-                course = cls.make_course(
+                merged_values = cls._rescue_badge_access_in_values(
                     cls._apply_card_hint(enriched, card_hint),
+                    html,
+                    url,
+                    badge_index,
+                )
+                course = cls.make_course(
+                    merged_values,
                     url,
                     defaults,
                 )
@@ -1402,7 +1470,12 @@ class CoursehoodGate:
                 card_hint,
             )
             if selected is not None and not cls._is_catalog_page(html, url, selected):
-                values = cls._apply_card_hint(selected.model_dump(), card_hint)
+                values = cls._rescue_badge_access_in_values(
+                    cls._apply_card_hint(selected.model_dump(), card_hint),
+                    html,
+                    url,
+                    badge_index,
+                )
                 parsed_course = cls.make_course(values, url, defaults)
                 if parsed_course is not None:
                     return parsed_course, "selectors"
@@ -1416,9 +1489,28 @@ class CoursehoodGate:
                 card_hint,
             )
             if dom_course is not None:
-                if card_hint is None or not card_hint["cluster_verified"]:
+                needs_badge_upgrade = (
+                    dom_course.access_type is AccessType.free_no_certificate
+                    and (
+                        has_explicit_course_badge_evidence(html)
+                        or cls._matches_badge_index(
+                            html,
+                            url,
+                            dom_course.canonical_url,
+                            badge_index,
+                        )
+                    )
+                )
+                if (
+                    card_hint is None or not card_hint["cluster_verified"]
+                ) and not needs_badge_upgrade:
                     return dom_course, "dom"
-                values = cls._apply_card_hint(dom_course.model_dump(), card_hint)
+                values = cls._rescue_badge_access_in_values(
+                    cls._apply_card_hint(dom_course.model_dump(), card_hint),
+                    html,
+                    url,
+                    badge_index,
+                )
                 parsed_course = cls.make_course(values, url, defaults)
                 if parsed_course is not None:
                     return parsed_course, "dom"

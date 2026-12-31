@@ -1022,3 +1022,154 @@ def test_phase54_aprende_early_filter_cc_badges_openedx_stubs_and_taxonomy(
     }
     for title_str, exp_cat in expected_categories.items():
         assert resolve_category(title=title_str) == exp_cat, f"Fallo en {title_str!r}"
+
+
+def test_phase55_coursehood_gate_structured_badge_rescue_and_origin_badge_cache(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    import core.drivers as drv
+    from core.parser import CoursehoodGate, Parser
+    from schemas.models import AccessType
+
+    defaults = {
+        "provider": "Example Academy",
+        "in_language": "en",
+        "access_type": AccessType.free_with_certificate,
+    }
+    params = {"url_include": [r"/courses/"]}
+
+    # 1. JSON-LD "No Certificate Offered" + evidencia explicita de Course Badge en el cuerpo
+    zos_html = """<!doctype html><html lang="en"><head>
+    <script type="application/ld+json">{
+      "@context": "https://schema.org",
+      "@type": "Course",
+      "name": "z/OS Networking Security Foundations",
+      "url": "https://courses.example/courses/z-os-networking-security",
+      "description": "Learn mainframe networking security, TLS encryption, and RACF policies on z/OS.",
+      "educationalCredentialAwarded": "No Certificate Offered",
+      "isAccessibleForFree": true
+    }</script></head><body><main>
+      <h1>z/OS Networking Security Foundations</h1>
+      <div id="certificate"><p>Certificate</p><p class="mt-2">No Certificate Offered</p></div>
+      <div id="course_code"><p>Course Code</p><p class="mt-2">MF0202EN</p></div>
+      <p>Earn a badge after successful course completion and passing the badge assessment quiz.</p>
+    </main></body></html>"""
+
+    parsed_zos = CoursehoodGate.parse_page(
+        zos_html,
+        "https://courses.example/courses/z-os-networking-security",
+        defaults,
+        params,
+        allow_dom_fallback=True,
+    )
+    assert parsed_zos is not None
+    assert parsed_zos[1] == "structured"
+    assert parsed_zos[0].access_type is AccessType.free_with_certificate
+
+    direct_zos = Parser.parse_course_page(
+        zos_html,
+        "https://courses.example/courses/z-os-networking-security",
+        defaults=defaults,
+    )
+    assert direct_zos is not None
+    assert direct_zos.access_type is AccessType.free_with_certificate
+
+    # 2. JSON-LD "No Certificate Offered" + rescate por badge_index (Course Code y JSON-LD canonical slug)
+    da_html = """<!doctype html><html lang="en"><head>
+    <script type="application/ld+json">{
+      "@context": "https://schema.org",
+      "@type": "Course",
+      "name": "Data Analysis with Python",
+      "url": "https://courses.example/courses/data-analysis-python",
+      "description": "Analyze datasets in Python using NumPy, Pandas, SciPy, and scikit-learn pipelines.",
+      "educationalCredentialAwarded": "No Certificate Offered",
+      "isAccessibleForFree": true
+    }</script></head><body><main>
+      <h1>Data Analysis with Python</h1>
+      <div id="certificate"><p>Certificate</p><p class="mt-2">No Certificate Offered</p></div>
+      <div id="course_code"><p>Course Code</p><p class="mt-2">DA0101EN</p></div>
+      <p>Analyze datasets in Python using NumPy, Pandas, SciPy, and scikit-learn pipelines.</p>
+    </main></body></html>"""
+
+    res_by_code = CoursehoodGate.parse_page(
+        da_html,
+        "https://courses.example/courses/course-v1:Example+DA0101EN+v3",
+        defaults,
+        params,
+        allow_dom_fallback=True,
+        badge_index=(set(), {"DA0101EN"}),
+    )
+    assert res_by_code is not None
+    assert res_by_code[0].access_type is AccessType.free_with_certificate
+
+    res_by_jsonld_slug = CoursehoodGate.parse_page(
+        da_html,
+        "https://courses.example/courses/course-v1:Example+OTHER999+v3",
+        defaults,
+        params,
+        allow_dom_fallback=True,
+        badge_index=({"data-analysis-python"}, set()),
+    )
+    assert res_by_jsonld_slug is not None
+    assert res_by_jsonld_slug[0].access_type is AccessType.free_with_certificate
+
+    res_no_badge = CoursehoodGate.parse_page(
+        da_html,
+        "https://courses.example/courses/introduction-to-agentic-ai",
+        defaults,
+        params,
+        allow_dom_fallback=True,
+        badge_index=({"other-course"}, {"OTHER01"}),
+    )
+    assert res_no_badge is not None
+    assert res_no_badge[0].access_type is AccessType.free_no_certificate
+
+    # 3. Cache persistente de _load_origin_badge_index aislada en subdirectorio origin_badges/
+    pages = {
+        "https://courses.example/badges": (
+            '<html><body><a href="/badges/data-analysis-badge">Badge</a></body></html>'
+        ),
+        "https://courses.example/badges?page=2": "<html><body></body></html>",
+        "https://courses.example/badges/data-analysis-badge": (
+            '<html><body><a href="/courses/data-analysis-python-2">Course</a></body></html>'
+        ),
+        "https://courses.example/courses/data-analysis-python-2": da_html,
+    }
+    calls: list[str] = []
+
+    class FakeCrawler:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args) -> None:
+            pass
+
+        def get(self, target_url: str, **kwargs) -> str:
+            calls.append(target_url)
+            return pages.get(target_url, "<html><body></body></html>")
+
+    monkeypatch.setattr(drv, "Crawler", FakeCrawler)
+    slugs_1, codes_1 = drv._load_origin_badge_index(
+        "https://courses.example",
+        ("courses.example",),
+        cache_dir=tmp_path,
+    )
+    assert "data-analysis-python-2" in slugs_1
+    assert "data-analysis-python" in slugs_1
+    assert "DA0101EN" in codes_1
+    assert list(tmp_path.glob("*.json")) == []
+    assert len(list((tmp_path / "origin_badges").glob("badges-*.json"))) == 1
+    first_call_count = len(calls)
+    assert first_call_count >= 3
+
+    slugs_2, codes_2 = drv._load_origin_badge_index(
+        "https://courses.example",
+        ("courses.example",),
+        cache_dir=tmp_path,
+    )
+    assert (slugs_2, codes_2) == (slugs_1, codes_1)
+    assert len(calls) == first_call_count

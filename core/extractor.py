@@ -198,8 +198,8 @@ _INTRODUCTORY_TITLE_LEVEL_CUES = re.compile(
 _EXPLICIT_COURSE_BADGE_RE = re.compile(
     r"\b(?:"
     r"earn(?:s|ing)?\s+(?:a\s+|an\s+|their\s+|your\s+|this\s+|the\s+)?"
-    r"(?:[\w\x27.-]+\s+){0,6}badge\b"
-    r"|badge\s+(?:credential|assessment|quiz)\b"
+    r"(?:[\w\x27\u2018\u2019\u201c\u201d\".-]+\s+){0,6}badge\b"
+    r"|badge\s+(?:earner|credential|assessment|quiz|issued)\b"
     r"|eligible\s+to\s+earn\b[^.!?\n]{0,85}\bbadge\b"
     r"|enables\s+a\s+badge\s+credential\b"
     r")",
@@ -1244,6 +1244,11 @@ def enrich_course_candidate_from_html(
             enriched["time_required"] = jld_dur
 
     is_free_from_pairs, access_from_pairs = _evaluate_labeled_access_and_price(pairs)
+    if (
+        access_from_pairs is AccessType.free_no_certificate
+        and _has_explicit_course_badge_evidence(soup)
+    ):
+        access_from_pairs = AccessType.free_with_certificate
     if is_free_from_pairs is False and not _STRUCTURED_ZERO_PRICE_RE.search(html):
         enriched["is_accessible_for_free"] = False
     if not enriched.get("access_type"):
@@ -1253,6 +1258,12 @@ def enrich_course_candidate_from_html(
             detected_html_access = detect_access_type_from_html(html)
             if detected_html_access is not None:
                 enriched["access_type"] = detected_html_access
+    elif (
+        enriched.get("access_type")
+        in {AccessType.free_no_certificate, AccessType.free_no_certificate.value}
+        and _has_explicit_course_badge_evidence(soup)
+    ):
+        enriched["access_type"] = AccessType.free_with_certificate
 
     description = clean_text_field(enriched.get("description"))
     invalid_description = bool(
@@ -1832,7 +1843,14 @@ def detect_access_type(value: Any) -> AccessType | None:
 
 def _has_explicit_course_badge_evidence(soup: BeautifulSoup) -> bool:
     chunks = list(_iter_content_text(soup))
-    content_text = " ".join(chunks).strip()
+    main_region = soup.find(["main", "article"]) or soup
+    button_chunks = [
+        btn.get_text(" ", strip=True)
+        for btn in main_region.find_all("button")
+        if isinstance(btn, Tag)
+        and not btn.find_parent(["nav", "header", "footer", "aside", "form"])
+    ]
+    content_text = " ".join([*chunks, *button_chunks]).strip()
     if content_text and _NEGATED_BADGE_RE.search(content_text):
         return False
     if content_text and _EXPLICIT_COURSE_BADGE_RE.search(content_text):
@@ -1846,6 +1864,17 @@ def _has_explicit_course_badge_evidence(soup: BeautifulSoup) -> bool:
         if _SPECIFIC_BADGE_PATH_RE.search(href_path):
             return True
     return False
+
+
+def has_explicit_course_badge_evidence(
+    html_or_soup: str | BeautifulSoup,
+) -> bool:
+    soup = (
+        get_parsed_html(html_or_soup).soup
+        if isinstance(html_or_soup, str)
+        else html_or_soup
+    )
+    return _has_explicit_course_badge_evidence(soup)
 
 
 def detect_access_type_from_html(html: str) -> AccessType | None:

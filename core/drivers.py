@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gzip
+import hashlib
 import io
 import json
 import os
@@ -11,11 +12,12 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable, Collection, Iterable, Iterator
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import ExitStack
 from datetime import UTC, date, datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from itertools import islice
+from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, quote, unquote, urljoin, urlsplit
 
@@ -1567,13 +1569,19 @@ def _is_course_info_fallback_host(url: str, params: dict[str, Any]) -> bool:
     return host in {fallback_host.casefold() for fallback_host in fallback_hosts}
 
 
+ORIGIN_BADGE_CACHE_TTL_SECONDS = 7 * 24 * 3600
 _SIDEBAR_COURSE_CODE_RE = re.compile(
-    r"Course\s+Code\s*</p>\s*<p[^>]*>\s*([A-Za-z0-9_-]+)\s*</p>",
+    r"Course\s+Code\s*</(?:p|dt|th|span|div)>\s*<(?:p|dd|td|span|div)[^>]*>\s*([A-Za-z0-9_-]+)\s*</",
     re.IGNORECASE,
 )
 _CANONICAL_LINK_RE = re.compile(
     r"<link\b[^>]*\brel=[\"']canonical[\"'][^>]*\bhref=[\"']([^\"']+)[\"']"
     r"|<link\b[^>]*\bhref=[\"']([^\"']+)[\"'][^>]*\brel=[\"']canonical[\"']",
+    re.IGNORECASE,
+)
+_OG_URL_META_RE = re.compile(
+    r"<meta\b[^>]*\bproperty=[\"']og:url[\"'][^>]*\bcontent=[\"']([^\"']+)[\"']"
+    r"|<meta\b[^>]*\bcontent=[\"']([^\"']+)[\"'][^>]*\bproperty=[\"']og:url[\"']",
     re.IGNORECASE,
 )
 _ORIGIN_BADGES_NAV_RE = re.compile(
@@ -1582,55 +1590,136 @@ _ORIGIN_BADGES_NAV_RE = re.compile(
 )
 
 
+class _StaticHtmlPrefetcher:
+    """Persistent thread-safe pool of DNS-pinned Crawler clients reusing TLS sockets."""
+
+    def __init__(
+        self,
+        allowed_hosts: Collection[str],
+        *,
+        delay: float = 0.04,
+        max_workers: int = 6,
+    ) -> None:
+        self._allowed_hosts = allowed_hosts
+        self._delay = max(0.0, delay)
+        self._local = threading.local()
+        self._lock = threading.Lock()
+        self._stack = ExitStack()
+        self._pool = ThreadPoolExecutor(max_workers=max(1, max_workers))
+
+    def __enter__(self) -> _StaticHtmlPrefetcher:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: object,
+        exc_val: object,
+        exc_tb: object,
+    ) -> None:
+        self.close()
+
+    def close(self) -> None:
+        self._pool.shutdown(wait=True, cancel_futures=True)
+        with self._lock:
+            self._stack.close()
+
+    def _fetch(
+        self,
+        target_url: str,
+        reject_login: bool,
+    ) -> str | NetworkError | ParsingError:
+        wc: Crawler | None = getattr(self._local, "crawler", None)
+        if wc is None:
+            with self._lock:
+                wc = self._stack.enter_context(
+                    Crawler(render=False, delay=self._delay)
+                )
+            self._local.crawler = wc
+        try:
+            return wc.get(
+                target_url,
+                render=False,
+                expected_format="html",
+                allowed_hosts=self._allowed_hosts,
+                reject_login_path=reject_login,
+            )
+        except (NetworkError, ParsingError) as exc:
+            return exc
+
+    def submit(
+        self,
+        target_url: str,
+        reject_login: bool,
+    ) -> Future[str | NetworkError | ParsingError]:
+        return self._pool.submit(self._fetch, target_url, reject_login)
+
+    def fetch_batch(
+        self,
+        urls: list[tuple[str, bool]],
+    ) -> dict[str, str | NetworkError | ParsingError]:
+        if not urls:
+            return {}
+        submitted = [(u, self.submit(u, rej)) for u, rej in urls]
+        return {u: fut.result() for u, fut in submitted}
+
+
 def _prefetch_static_html_batch(
     urls: list[tuple[str, bool]],
     allowed_hosts: Collection[str],
-    delay: float = 0.05,
+    delay: float = 0.04,
     max_workers: int = 6,
 ) -> dict[str, str | NetworkError | ParsingError]:
     if not urls:
         return {}
-    local_ctx = threading.local()
-    lock = threading.Lock()
-    workers = max(1, min(max_workers, len(urls)))
-    with ExitStack() as stack:
-
-        def fetch_one(
-            item: tuple[str, bool],
-        ) -> tuple[str, str | NetworkError | ParsingError]:
-            target_url, reject_login = item
-            wc: Crawler | None = getattr(local_ctx, "crawler", None)
-            if wc is None:
-                with lock:
-                    wc = stack.enter_context(Crawler(render=False, delay=delay))
-                local_ctx.crawler = wc
-            try:
-                body = wc.get(
-                    target_url,
-                    render=False,
-                    expected_format="html",
-                    allowed_hosts=allowed_hosts,
-                    reject_login_path=reject_login,
-                )
-                return target_url, body
-            except (NetworkError, ParsingError) as exc:
-                return target_url, exc
-
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            return dict(pool.map(fetch_one, urls))
+    with _StaticHtmlPrefetcher(
+        allowed_hosts,
+        delay=delay,
+        max_workers=min(max_workers, len(urls)),
+    ) as fetcher:
+        return fetcher.fetch_batch(urls)
 
 
 def _load_origin_badge_index(
     base_origin: str,
     allowed_hosts: Collection[str],
+    *,
+    cache_dir: Path | None = None,
+    prefetcher: _StaticHtmlPrefetcher | None = None,
 ) -> tuple[set[str], set[str]]:
     origin = base_origin.rstrip("/")
     origin_lower = origin.casefold()
+    cache_file: Path | None = None
+    if cache_dir is not None:
+        origin_hash = hashlib.sha256(origin_lower.encode("utf-8")).hexdigest()[:16]
+        cache_file = cache_dir / "origin_badges" / f"badges-{origin_hash}.json"
+        if cache_file.is_file():
+            try:
+                age = time.time() - cache_file.stat().st_mtime
+                if age <= ORIGIN_BADGE_CACHE_TTL_SECONDS:
+                    cached_payload = json.loads(
+                        cache_file.read_text(encoding="utf-8")
+                    )
+                    if isinstance(cached_payload, dict):
+                        cached_slugs = {
+                            str(s).casefold()
+                            for s in cached_payload.get("slugs", [])
+                            if isinstance(s, str) and s
+                        }
+                        cached_codes = {
+                            str(c).upper()
+                            for c in cached_payload.get("codes", [])
+                            if isinstance(c, str) and c
+                        }
+                        if cached_slugs or cached_codes:
+                            return cached_slugs, cached_codes
+            except (OSError, json.JSONDecodeError):
+                pass
+
     slugs: set[str] = set()
     codes: set[str] = set()
     badge_urls: set[str] = set()
     try:
-        with Crawler(render=False, delay=0.05) as idx_crawler:
+        with Crawler(render=False, delay=0.04) as idx_crawler:
             for page_no in range(1, 8):
                 idx_url = (
                     f"{origin}/badges"
@@ -1657,7 +1746,9 @@ def _load_origin_badge_index(
                         .rstrip("/")
                     )
                     parsed_full = urlsplit(full)
-                    cand_origin = f"{parsed_full.scheme}://{parsed_full.netloc}".casefold()
+                    cand_origin = (
+                        f"{parsed_full.scheme}://{parsed_full.netloc}".casefold()
+                    )
                     if cand_origin == origin_lower and re.fullmatch(
                         r"/badges/[a-z0-9][a-z0-9_-]*",
                         parsed_full.path,
@@ -1674,9 +1765,11 @@ def _load_origin_badge_index(
     if not badge_urls:
         return slugs, codes
 
-    badge_pages = _prefetch_static_html_batch(
-        [(u, True) for u in sorted(badge_urls)],
-        allowed_hosts,
+    badge_req_list = [(u, True) for u in sorted(badge_urls)]
+    badge_pages = (
+        prefetcher.fetch_batch(badge_req_list)
+        if prefetcher is not None
+        else _prefetch_static_html_batch(badge_req_list, allowed_hosts)
     )
     linked_course_urls: set[str] = set()
     courses_prefix = f"{origin_lower}/courses/"
@@ -1698,25 +1791,59 @@ def _load_origin_badge_index(
                     linked_course_urls.add(cu)
 
     if linked_course_urls:
-        course_pages = _prefetch_static_html_batch(
-            [(cu, True) for cu in sorted(linked_course_urls)],
-            allowed_hosts,
+        course_req_list = [(cu, True) for cu in sorted(linked_course_urls)]
+        course_pages = (
+            prefetcher.fetch_batch(course_req_list)
+            if prefetcher is not None
+            else _prefetch_static_html_batch(course_req_list, allowed_hosts)
         )
-        for c_body in course_pages.values():
+        for cu, c_body in course_pages.items():
             if not isinstance(c_body, str):
                 continue
             m_code = _SIDEBAR_COURSE_CODE_RE.search(c_body)
             if m_code:
                 codes.add(m_code.group(1).strip().upper())
-            m_canon = _CANONICAL_LINK_RE.search(c_body)
-            if m_canon:
-                c_href = (
-                    (m_canon.group(1) or m_canon.group(2) or "")
-                    .split("?")[0]
-                    .rstrip("/")
-                )
-                if "/courses/" in c_href:
-                    slugs.add(c_href.rsplit("/", 1)[-1].casefold())
+            for link_re in (_CANONICAL_LINK_RE, _OG_URL_META_RE):
+                m_meta = link_re.search(c_body)
+                if m_meta:
+                    c_href = (
+                        (m_meta.group(1) or m_meta.group(2) or "")
+                        .split("?")[0]
+                        .rstrip("/")
+                    )
+                    if "/courses/" in c_href:
+                        slugs.add(c_href.rsplit("/", 1)[-1].casefold())
+            for cand in extract_course_candidates(c_body, cu):
+                cand_u = cand.get("url")
+                if isinstance(cand_u, str) and "/courses/" in cand_u:
+                    c_slug = (
+                        urlsplit(cand_u)
+                        .path.rstrip("/")
+                        .rsplit("/", 1)[-1]
+                        .casefold()
+                    )
+                    if c_slug:
+                        slugs.add(c_slug)
+
+    if cache_file is not None and (slugs or codes):
+        try:
+            cache_file.parent.mkdir(parents=True, exist_ok=True)
+            tmp_file = cache_file.with_suffix(f".{os.getpid()}.tmp")
+            tmp_file.write_text(
+                json.dumps(
+                    {
+                        "version": 1,
+                        "origin": origin,
+                        "slugs": sorted(slugs),
+                        "codes": sorted(codes),
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            os.replace(tmp_file, cache_file)
+        except OSError:
+            pass
     return slugs, codes
 
 
@@ -1769,8 +1896,16 @@ def _html_catalog(
             and Crawler is _DEFAULT_CRAWLER
             and "PYTEST_CURRENT_TEST" not in os.environ
         )
+        raw_cache_dir = params.get("_cache_dir")
+        cache_root = (
+            Path(raw_cache_dir)
+            if isinstance(raw_cache_dir, str) and raw_cache_dir.strip()
+            else None
+        )
         prefer_info_hosts: set[str] = set()
-        prefetched_html: dict[str, str | NetworkError | ParsingError] = {}
+        prefetched_futures: dict[
+            str, Future[str | NetworkError | ParsingError]
+        ] = {}
         origin_badge_index: dict[str, tuple[set[str], set[str]]] = {}
 
         def _remember_info_fallback(candidate_url: str) -> str | None:
@@ -1785,69 +1920,110 @@ def _html_catalog(
             return fb_url
 
         try:
-            with (
-                Crawler(
-                    render=False,
-                    delay=float(params.get("request_delay", 0.25)),
+            with ExitStack() as catalog_stack:
+                crawler = catalog_stack.enter_context(
+                    Crawler(
+                        render=False,
+                        delay=float(params.get("request_delay", 0.25)),
+                    )
+                    if fast_html_catalog
+                    else Crawler(render=use_browser_cat)
                 )
-                if fast_html_catalog
-                else Crawler(render=use_browser_cat)
-            ) as crawler:
+                prefetcher: _StaticHtmlPrefetcher | None = (
+                    catalog_stack.enter_context(
+                        _StaticHtmlPrefetcher(
+                            provider.allowed_hosts,
+                            delay=min(
+                                0.04,
+                                float(params.get("request_delay", 0.25)),
+                            ),
+                            max_workers=6,
+                        )
+                    )
+                    if fast_html_catalog
+                    else None
+                )
+
                 def records() -> Iterator[tuple[Course, str]]:
                     nonlocal navigation_pages
                     while detail_queue or navigation_queue:
                         if len(visited) >= max_queued_urls:
                             state["complete"] = False
                             return
-                        if (
-                            fast_html_catalog
-                            and len(detail_queue) >= 2
-                            and not prefetched_html
-                        ):
-                            batch_cap = (
-                                max(1, min(24, limit - emitted))
+                        prefer_nav_discovery = (
+                            prefetcher is not None
+                            and limit == 0
+                            and bool(navigation_queue)
+                            and navigation_pages < max_pages
+                            and len(detail_queue) < 24
+                        )
+                        if prefetcher is not None:
+                            window_cap = (
+                                max(1, min(32, limit - emitted))
                                 if limit > 0
-                                else 24
+                                else 32
                             )
-                            to_prefetch: list[tuple[str, bool]] = []
-                            seen_pf: set[str] = set()
-                            for cand_u, _ in detail_queue:
-                                if len(to_prefetch) >= batch_cap:
-                                    break
-                                eff_u = _preferred_course_info_url(cand_u, params)
-                                if (
-                                    eff_u is None
-                                    and urlsplit(cand_u).netloc.casefold()
-                                    in prefer_info_hosts
-                                ):
-                                    eff_u = course_info_fallback_url(cand_u)
-                                target_u = eff_u or cand_u
-                                if (
-                                    target_u in visited
-                                    or cand_u in visited
-                                    or target_u in seen_pf
-                                ):
-                                    continue
-                                if not _safe_course_url(crawler, provider, target_u):
-                                    continue
-                                has_hint = (
-                                    card_hints_by_url.get(cand_u) is not None
-                                    or card_hints_by_url.get(target_u) is not None
-                                )
-                                to_prefetch.append((target_u, not has_hint))
-                                seen_pf.add(target_u)
-                            if len(to_prefetch) >= 2:
-                                prefetched_html.update(
-                                    _prefetch_static_html_batch(
-                                        to_prefetch,
-                                        provider.allowed_hosts,
-                                        delay=min(
-                                            0.08,
-                                            float(params.get("request_delay", 0.25)),
-                                        ),
+                            candidate_queues = (
+                                (navigation_queue, detail_queue)
+                                if (limit == 0 and navigation_pages < max_pages)
+                                else (detail_queue,)
+                            )
+                            nav_budget = max(0, max_pages - navigation_pages)
+                            nav_submitted = 0
+                            for q_ref in candidate_queues:
+                                is_nav_q = q_ref is navigation_queue
+                                for cand_u, _ in q_ref:
+                                    if len(prefetched_futures) >= window_cap:
+                                        break
+                                    if is_nav_q and nav_submitted >= nav_budget:
+                                        break
+                                    eff_u = _preferred_course_info_url(cand_u, params)
+                                    if (
+                                        eff_u is None
+                                        and urlsplit(cand_u).netloc.casefold()
+                                        in prefer_info_hosts
+                                    ):
+                                        eff_u = course_info_fallback_url(cand_u)
+                                    target_u = eff_u or cand_u
+                                    if (
+                                        target_u in visited
+                                        or cand_u in visited
+                                        or target_u in prefetched_futures
+                                    ):
+                                        continue
+                                    cand_prof = _fallback_profile_params(
+                                        params, target_u
                                     )
-                                )
-                        queue = detail_queue if detail_queue else navigation_queue
+                                    if (
+                                        cand_u not in seed_urls
+                                        and target_u not in seed_urls
+                                        and not _matches_profile_url(
+                                            target_u, cand_prof
+                                        )
+                                        and not _is_catalog_hub_url(target_u)
+                                    ):
+                                        continue
+                                    if not _safe_course_url(
+                                        crawler, provider, target_u
+                                    ):
+                                        continue
+                                    has_hint = (
+                                        card_hints_by_url.get(cand_u) is not None
+                                        or card_hints_by_url.get(target_u)
+                                        is not None
+                                    )
+                                    prefetched_futures[target_u] = prefetcher.submit(
+                                        target_u, not has_hint
+                                    )
+                                    if is_nav_q:
+                                        nav_submitted += 1
+                                if len(prefetched_futures) >= window_cap:
+                                    break
+                        queue = (
+                            navigation_queue
+                            if prefer_nav_discovery
+                            else (detail_queue if detail_queue else navigation_queue)
+                        )
                         page_url, depth = queue.popleft()
                         requested_url = page_url
                         host_key = urlsplit(page_url).netloc.casefold()
@@ -1864,6 +2040,7 @@ def _html_catalog(
                         if preferred_info_url is not None:
                             page_url = preferred_info_url
                         if requested_url in visited or page_url in visited:
+                            prefetched_futures.pop(page_url, None)
                             continue
                         card_hint = (
                             card_hints_by_url.get(requested_url)
@@ -1930,9 +2107,13 @@ def _html_catalog(
                         )
                         used_browser_fallback = render_page
                         try:
-                            if not render_page and page_url in prefetched_html:
-                                cached_res = prefetched_html.pop(page_url)
-                                if isinstance(cached_res, (NetworkError, ParsingError)):
+                            if not render_page and page_url in prefetched_futures:
+                                cached_res = prefetched_futures.pop(
+                                    page_url
+                                ).result()
+                                if isinstance(
+                                    cached_res, (NetworkError, ParsingError)
+                                ):
                                     raise cached_res
                                 html = cached_res
                             else:
@@ -2066,7 +2247,7 @@ def _html_catalog(
                             if page_url == requested_url
                             else None
                         )
-                        html_for_parse = html
+                        active_badge_index: tuple[set[str], set[str]] | None = None
                         if (
                             (matches_detail_profile or potential_info_fallback is not None)
                             and fast_html_catalog
@@ -2078,9 +2259,13 @@ def _html_catalog(
                             )
                             origin_key = page_origin.casefold()
                             if origin_key not in origin_badge_index:
-                                origin_badge_index[origin_key] = _load_origin_badge_index(
-                                    page_origin,
-                                    provider.allowed_hosts,
+                                origin_badge_index[origin_key] = (
+                                    _load_origin_badge_index(
+                                        page_origin,
+                                        provider.allowed_hosts,
+                                        cache_dir=cache_root,
+                                        prefetcher=prefetcher,
+                                    )
                                 )
                             b_slugs, b_codes = origin_badge_index[origin_key]
                             req_slug = (
@@ -2089,33 +2274,18 @@ def _html_catalog(
                                 .rsplit("/", 1)[-1]
                                 .casefold()
                             )
-                            m_canon = _CANONICAL_LINK_RE.search(html)
-                            canon_href = (
-                                (m_canon.group(1) or m_canon.group(2) or "")
-                                if m_canon
-                                else ""
-                            )
-                            canon_slug = (
-                                urlsplit(canon_href)
-                                .path.rstrip("/")
-                                .rsplit("/", 1)[-1]
-                                .casefold()
-                                if canon_href
-                                else ""
-                            )
-                            m_cc = _SIDEBAR_COURSE_CODE_RE.search(html)
-                            c_code = m_cc.group(1).strip().upper() if m_cc else ""
-                            if (
-                                req_slug in b_slugs
-                                or (canon_slug and canon_slug in b_slugs)
-                                or (c_code and c_code in b_codes)
-                            ):
-                                html_for_parse = (
-                                    f'{html}<a href="/badges/verified-course-badge"></a>'
-                                )
+                            if req_slug in b_slugs:
+                                b_slugs = {
+                                    *b_slugs,
+                                    urlsplit(page_url)
+                                    .path.rstrip("/")
+                                    .rsplit("/", 1)[-1]
+                                    .casefold(),
+                                }
+                            active_badge_index = (b_slugs, b_codes)
                         parsed = (
                             CoursehoodGate.parse_page(
-                                html_for_parse,
+                                html,
                                 page_url,
                                 _course_defaults(provider),
                                 profile_params,
@@ -2123,6 +2293,7 @@ def _html_catalog(
                                     params.get("allow_dom_fallback", True)
                                 ),
                                 card_hint=card_hint,
+                                badge_index=active_badge_index,
                             )
                             if (matches_detail_profile or potential_info_fallback is not None)
                             else None
