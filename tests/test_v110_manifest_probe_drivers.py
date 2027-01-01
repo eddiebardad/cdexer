@@ -774,3 +774,119 @@ def test_browser_transport_uses_fixed_public_dns_pins_and_blocks_unknown_hosts(
         for arg in launch_args
     )
     assert route_results == ["continue", "abort"]
+
+
+
+def test_declarative_drivers_tolerate_none_and_slotted_adapters(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from core.exceptions import HTTPStatusError
+    from core.manifest import ProviderDefinition
+
+    root = "https://declarative-none.example.test"
+    seed_url = f"{root}/catalog"
+    good_url = f"{root}/learn/intro-data"
+    broken_url = f"{root}/learn/broken-item"
+    pages = {
+        seed_url: (
+            f'<html><body><main>'
+            f'<a href="{good_url}">Intro Data</a>'
+            f'<a href="{broken_url}">Broken</a>'
+            f'</main></body></html>'
+        ),
+        good_url: (
+            '<html lang="en"><body><main>'
+            '<h1>Intro to Data Engineering</h1>'
+            '<p>Build reliable ETL pipelines, data warehouses, guided exercises, '
+            'and module quizzes with a free completion certificate.</p>'
+            '</main></body></html>'
+        ),
+    }
+
+    class _PartialCrawler:
+        def __init__(self, **kwargs: object) -> None:
+            del kwargs
+            self.last_final_url = ""
+            self.last_redirect_history: list[str] = []
+
+        def __enter__(self) -> _PartialCrawler:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            del args
+
+        def _validate_safe_url(
+            self,
+            url: str,
+            allowed_hosts: object = None,
+            **kwargs: object,
+        ) -> str:
+            del allowed_hosts, kwargs
+            return url
+
+        def get(self, url: str, **kwargs: object) -> str:
+            del kwargs
+            self.last_final_url = url
+            self.last_redirect_history = []
+            if url not in pages:
+                raise HTTPStatusError(404, url)
+            return pages[url]
+
+        def get_bytes(self, url: str, **kwargs: object) -> bytes:
+            return self.get(url, **kwargs).encode("utf-8")
+
+    monkeypatch.setattr(drivers, "Crawler", _PartialCrawler)
+    provider = ProviderDefinition.model_validate(
+        {
+            "id": "stateless_test",
+            "name": "Stateless Test",
+            "base_url": seed_url,
+            "allowed_hosts": ["declarative-none.example.test"],
+            "default_language": "en",
+            "recommended_limit": 0,
+            "requires_browser": False,
+            "datacenter_waf_sensitive": False,
+            "strategies": [
+                {
+                    "driver": "html_catalog",
+                    "params": {
+                        "seed_urls": [seed_url],
+                        "url_include": ["/learn/"],
+                        "allow_dom_fallback": True,
+                    },
+                }
+            ],
+        }
+    )
+    for stateless_adapter in (None, object()):
+        extracted = list(
+            drivers.run_driver(
+                "html_catalog",
+                stateless_adapter,
+                seed_url,
+                provider,
+                provider.strategies[0].params,
+                limit=5,
+                enable_modules=False,
+            )
+        )
+        assert len(extracted) == 1
+        assert extracted[0].name == "Intro to Data Engineering"
+
+    mutable_adapter = SimpleNamespace(url_error_count=0, enumeration_complete=True)
+    extracted_mut = list(
+        drivers.run_driver(
+            "html_catalog",
+            mutable_adapter,
+            seed_url,
+            provider,
+            provider.strategies[0].params,
+            limit=5,
+            enable_modules=False,
+        )
+    )
+    assert len(extracted_mut) == 1
+    assert mutable_adapter.url_error_count == 1
+    assert mutable_adapter.enumeration_complete is False

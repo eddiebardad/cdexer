@@ -291,6 +291,21 @@ def _openlearn_browser(
     )
 
 
+def _sync_adapter_status(
+    adapter: Any,
+    *,
+    url_error_count: int,
+    enumeration_complete: bool,
+) -> None:
+    if adapter is None:
+        return
+    try:
+        adapter.url_error_count = url_error_count
+        adapter.enumeration_complete = enumeration_complete
+    except AttributeError:
+        return
+
+
 class SitemapJsonLdDriver:
     """Fetch Course records from sitemap URLs and their JSON-LD pages."""
 
@@ -581,8 +596,11 @@ def _sitemap_jsonld(
             try:
                 yield from driver.iter_scrape()
             finally:
-                adapter.url_error_count = driver.url_error_count
-                adapter.enumeration_complete = driver.enumeration_complete
+                _sync_adapter_status(
+                    adapter,
+                    url_error_count=driver.url_error_count,
+                    enumeration_complete=driver.enumeration_complete,
+                )
 
     return iter_courses()
 
@@ -1366,9 +1384,12 @@ def _sitemap_json_detail(
                             state["complete"] = False
                             return
         finally:
-            adapter.url_error_count = state["url_error_count"]
-            adapter.enumeration_complete = bool(
-                state["complete"] and state["url_error_count"] == 0
+            _sync_adapter_status(
+                adapter,
+                url_error_count=state["url_error_count"],
+                enumeration_complete=bool(
+                    state["complete"] and state["url_error_count"] == 0
+                ),
             )
 
     return iter_courses()
@@ -1447,9 +1468,12 @@ def _sitemap_html(
                         state["complete"] = False
                         break
         finally:
-            adapter.url_error_count = state["url_error_count"]
-            adapter.enumeration_complete = bool(
-                state["complete"] and state["url_error_count"] == 0
+            _sync_adapter_status(
+                adapter,
+                url_error_count=state["url_error_count"],
+                enumeration_complete=bool(
+                    state["complete"] and state["url_error_count"] == 0
+                ),
             )
 
     return iter_courses()
@@ -1543,11 +1567,14 @@ def _jsonld_itemlist(
                         state["complete"] = False
                         break
         finally:
-            adapter.url_error_count = state["url_error_count"]
-            adapter.enumeration_complete = bool(
-                enumeration_verified
-                and state["complete"]
-                and state["url_error_count"] == 0
+            _sync_adapter_status(
+                adapter,
+                url_error_count=state["url_error_count"],
+                enumeration_complete=bool(
+                    enumeration_verified
+                    and state["complete"]
+                    and state["url_error_count"] == 0
+                ),
             )
 
     return iter_courses()
@@ -2586,11 +2613,14 @@ def _html_catalog(
                     for course in CoursehoodGate.filter_batch(records()):
                         yield course
         finally:
-            adapter.url_error_count = state["url_error_count"]
-            adapter.enumeration_complete = bool(
-                params.get("complete_when_exhausted", True)
-                and state["complete"]
-                and state["url_error_count"] == 0
+            _sync_adapter_status(
+                adapter,
+                url_error_count=state["url_error_count"],
+                enumeration_complete=bool(
+                    params.get("complete_when_exhausted", True)
+                    and state["complete"]
+                    and state["url_error_count"] == 0
+                ),
             )
 
     return iter_courses()
@@ -2707,9 +2737,12 @@ def _rss_catalog(
                         state["complete"] = False
                         break
         finally:
-            adapter.url_error_count = state["url_error_count"]
-            adapter.enumeration_complete = bool(
-                state["complete"] and limit == 0 and state["url_error_count"] == 0
+            _sync_adapter_status(
+                adapter,
+                url_error_count=state["url_error_count"],
+                enumeration_complete=bool(
+                    state["complete"] and limit == 0 and state["url_error_count"] == 0
+                ),
             )
 
     return iter_courses()
@@ -2997,8 +3030,11 @@ def _freecodecamp_curriculum(
                 if limit > 0 and emitted >= limit:
                     state["complete"] = False
                     break
-        adapter.url_error_count = state["url_error_count"]
-        adapter.enumeration_complete = state["complete"] and limit == 0
+        _sync_adapter_status(
+            adapter,
+            url_error_count=state["url_error_count"],
+            enumeration_complete=bool(state["complete"] and limit == 0),
+        )
 
     return iter_courses()
 
@@ -4223,8 +4259,11 @@ def _openedx_courses_api(
             for course, _ in kept.values():
                 yield course
                 emitted += 1
-        adapter.url_error_count = state["url_error_count"]
-        adapter.enumeration_complete = state["complete"] and limit == 0
+        _sync_adapter_status(
+            adapter,
+            url_error_count=state["url_error_count"],
+            enumeration_complete=bool(state["complete"] and limit == 0),
+        )
 
     return iter_courses()
 
