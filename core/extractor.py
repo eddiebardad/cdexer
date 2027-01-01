@@ -9,6 +9,7 @@ import json
 import re
 import threading
 import unicodedata
+import warnings
 from collections.abc import Iterator
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -26,7 +27,7 @@ from urllib.parse import (
     urlsplit as _url_split,
 )
 
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, XMLParsedAsHTMLWarning
 from bs4.element import Tag
 
 from schemas.models import (
@@ -1091,6 +1092,144 @@ def _is_learning_objectives_marker(value: str) -> bool:
     )
 
 
+warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
+
+_LICENSE_OR_COOKIE_BOILERPLATE_RE = re.compile(
+    r"(?:creative\s+commons(?:\s+license)?|licencia\s+(?:de\s+)?creative\s+commons|"
+    r"licensed\s+under\s+a?\s*creative\s+commons|litzentziapean|"
+    r"utilizamos\s+cookies|we\s+use\s+cookies\s+to\s+ensure)",
+    re.IGNORECASE,
+)
+_GENERIC_SECTION_HEADINGS = frozenset(
+    {
+        "avisos",
+        "announcements",
+        "bibliography",
+        "bibliografia",
+        "calendario",
+        "evaluacion",
+        "evaluation",
+        "foro",
+        "forum",
+        "general",
+        "information",
+        "informacion",
+        "introduction",
+        "introduccion",
+        "news",
+        "noticias",
+        "presentacion",
+        "resources",
+        "recursos",
+        "syllabus",
+        "temario",
+        "topic outline",
+        "weekly outline",
+    }
+)
+_TITLE_STOPWORDS = frozenset(
+    {
+        "about",
+        "course",
+        "courses",
+        "curso",
+        "cursos",
+        "de",
+        "del",
+        "der",
+        "des",
+        "die",
+        "el",
+        "en",
+        "for",
+        "free",
+        "from",
+        "fundamentals",
+        "guide",
+        "introduccion",
+        "introduction",
+        "la",
+        "las",
+        "learn",
+        "learning",
+        "les",
+        "los",
+        "online",
+        "para",
+        "part",
+        "por",
+        "the",
+        "und",
+        "una",
+        "with",
+    }
+)
+
+
+def _is_license_or_cookie_boilerplate(text: str) -> bool:
+    return len(text) < 200 and bool(_LICENSE_OR_COOKIE_BOILERPLATE_RE.search(text))
+
+
+_FRAGMENT_CTA_LEAD_RE = re.compile(
+    r"^(?:and|or|to)\s+(?:get\s+access|get\s+started|start\s+learning|continue|join\s+the)\b",
+    re.IGNORECASE,
+)
+_TECH_ACRONYM_TOKENS = frozenset(
+    {"3d", "5g", "ai", "bi", "ci", "cv", "db", "dl", "ia", "js", "ki", "ml", "qa", "rl", "ui", "ux"}
+)
+
+
+def _topical_title_tokens(text: str | None) -> set[str]:
+    if not text:
+        return set()
+    norm = _normalize_keyword_text(text)
+    tokens = {
+        tok
+        for tok in re.findall(r"[a-zA-ZÀ-ÿ0-9]{3,}", norm)
+        if tok not in _TITLE_STOPWORDS and not tok.isdigit()
+    }
+    for short_tok in re.findall(r"\b[a-z0-9]{2}\b", norm):
+        if short_tok in _TECH_ACRONYM_TOKENS:
+            tokens.add(short_tok)
+    return tokens
+
+
+def _specific_course_title_tokens(course_name: Any) -> set[str]:
+    if not isinstance(course_name, str) or not course_name.strip():
+        return set()
+    if ":" in course_name:
+        _, subtitle = course_name.split(":", 1)
+        sub_tokens = _topical_title_tokens(subtitle)
+        if sub_tokens:
+            return sub_tokens
+    return _topical_title_tokens(course_name)
+
+
+def _tokens_match_loosely(a: str, b: str) -> bool:
+    if a == b:
+        return True
+    a_sing = a.rstrip("s")
+    b_sing = b.rstrip("s")
+    if len(a_sing) >= 3 and a_sing == b_sing:
+        return True
+    if len(a) >= 6 and len(b) >= 6 and a.replace("s", "") == b.replace("s", ""):
+        return True
+    return False
+
+
+def _title_token_overlap_count(
+    title_tokens: set[str],
+    candidate_tokens: set[str],
+) -> int:
+    if not title_tokens or not candidate_tokens:
+        return 0
+    return sum(
+        1
+        for t_tok in title_tokens
+        if any(_tokens_match_loosely(t_tok, c_tok) for c_tok in candidate_tokens)
+    )
+
+
 def _detail_summary_paragraphs(
     main: Tag,
     course_name: Any,
@@ -1098,46 +1237,127 @@ def _detail_summary_paragraphs(
     course_name_key = _normalize_keyword_text(
         course_name if isinstance(course_name, str) else ""
     )
+    has_main_h1 = main.find("h1") is not None
+    seen_h1 = not has_main_h1
+    pre_h1_paragraphs: list[str] = []
+    short_lead_paragraphs: list[str] = []
     paragraphs: list[str] = []
     seen: set[str] = set()
     for element in main.find_all(["h1", "h2", "h3", "h4", "p"]):
         if element.name != "p":
-            if paragraphs:
+            if element.name == "h1":
+                seen_h1 = True
+            heading_txt = clean_text_field(element.get_text(" ", strip=True)) or ""
+            if _is_learning_objectives_marker(heading_txt) and seen_h1 and (
+                paragraphs or short_lead_paragraphs
+            ):
                 break
+            if paragraphs:
+                if sum(len(p) for p in paragraphs) >= 60:
+                    break
+                short_lead_paragraphs = list(paragraphs)
+                paragraphs = []
             continue
         text = clean_text_field(element.get_text(" ", strip=True))
         if not text:
             continue
         text_key = _normalize_keyword_text(text)
         if _is_learning_objectives_marker(text):
-            break
+            if seen_h1:
+                break
+            continue
         if (
             len(text) < 30
+            or (len(text) < 90 and _FRAGMENT_CTA_LEAD_RE.search(text) is not None)
             or _is_image_credit_caption(text)
+            or _is_license_or_cookie_boilerplate(text)
             or (course_name_key and text_key == course_name_key)
             or text_key in seen
         ):
             continue
         seen.add(text_key)
-        paragraphs.append(text)
+        if seen_h1:
+            paragraphs.append(text)
+        else:
+            pre_h1_paragraphs.append(text)
 
-    if not paragraphs:
-        for element in main.select(".summary, [class*='description'], [class*='excerpt']"):
-            if element.find_parent("form"):
+    if not paragraphs and short_lead_paragraphs:
+        paragraphs = short_lead_paragraphs
+    if not paragraphs and pre_h1_paragraphs:
+        paragraphs = pre_h1_paragraphs
+
+    if len(paragraphs) >= 2 and len(paragraphs[0]) >= 180:
+        specific_tokens = _specific_course_title_tokens(course_name)
+        first_tokens = _topical_title_tokens(paragraphs[0])
+        if (
+            specific_tokens
+            and _title_token_overlap_count(specific_tokens, first_tokens) == 0
+        ):
+            for idx_p, cand_p in enumerate(paragraphs[1:4], start=1):
+                if len(cand_p) >= 60 and (
+                    _title_token_overlap_count(
+                        specific_tokens, _topical_title_tokens(cand_p)
+                    )
+                    > 0
+                ):
+                    paragraphs = [
+                        cand_p,
+                        *paragraphs[:idx_p],
+                        *paragraphs[idx_p + 1 :],
+                    ]
+                    break
+
+    if sum(len(p) for p in paragraphs) < 60:
+        for element in main.select(
+            "[class*='summary'], [class*='description'], [class*='excerpt'], .no-overflow"
+        ):
+            if element.find_parent("form") or element.find_parent(["nav", "footer"]):
                 continue
             text = clean_text_field(element.get_text(" ", strip=True))
             if not text:
                 continue
             text_key = _normalize_keyword_text(text)
             if (
-                len(text) >= 30
+                30 <= len(text) <= 2400
                 and not _is_image_credit_caption(text)
+                and not _is_license_or_cookie_boilerplate(text)
                 and not _is_learning_objectives_marker(text)
                 and (not course_name_key or text_key != course_name_key)
                 and text_key not in seen
             ):
                 seen.add(text_key)
                 paragraphs.append(text)
+                if sum(len(p) for p in paragraphs) >= 320:
+                    break
+
+    if sum(len(p) for p in paragraphs) < 60:
+        section_titles: list[str] = []
+        for sec in main.select(
+            ".sectionname, .section-title, .course-section-header h3, li.section h3"
+        ):
+            sec_txt = clean_text_field(sec.get_text(" ", strip=True))
+            if not sec_txt or len(sec_txt) < 4 or len(sec_txt) > 120:
+                continue
+            sec_key = _normalize_keyword_text(sec_txt)
+            numbered_unit = re.fullmatch(
+                r"(?:tema|topic|unit|unidad|modulo|module|week|semana)\s*\d+",
+                sec_key,
+            )
+            if (
+                sec_key in _GENERIC_SECTION_HEADINGS
+                or sec_key == course_name_key
+                or numbered_unit is not None
+                or sec_key in seen
+            ):
+                continue
+            seen.add(sec_key)
+            section_titles.append(sec_txt)
+            if len(section_titles) >= 8:
+                break
+        if len(section_titles) >= 3:
+            joined_sections = "; ".join(section_titles)
+            if len(joined_sections) >= 55:
+                paragraphs.append(joined_sections)
     return paragraphs
 
 
@@ -1318,6 +1538,17 @@ def enrich_course_candidate_from_html(
         access_from_pairs = AccessType.free_with_certificate
     if is_free_from_pairs is False and not _STRUCTURED_ZERO_PRICE_RE.search(html):
         enriched["is_accessible_for_free"] = False
+    elif (
+        enriched.get("is_accessible_for_free") is False
+        and is_free_from_pairs is not False
+        and re.search(
+            r"\b(?:register|enroll|sign\s*up)\s*\|\s*free\b",
+            soup.get_text(" ", strip=True),
+            re.IGNORECASE,
+        )
+        is not None
+    ):
+        enriched["is_accessible_for_free"] = True
     if not enriched.get("access_type"):
         if access_from_pairs is not None:
             enriched["access_type"] = access_from_pairs
@@ -1359,10 +1590,47 @@ def enrich_course_candidate_from_html(
             _normalize_keyword_text(description)
         )
     )
+    title_tokens = _topical_title_tokens(
+        enriched.get("name") if isinstance(enriched.get("name"), str) else None
+    )
+    desc_tokens = _topical_title_tokens(description)
+    summary_tokens = _topical_title_tokens(summary)
+    specific_tokens = _specific_course_title_tokens(enriched.get("name"))
+    desc_overlap = _title_token_overlap_count(title_tokens, desc_tokens)
+    summary_overlap = _title_token_overlap_count(title_tokens, summary_tokens)
+    spec_desc_overlap = _title_token_overlap_count(specific_tokens, desc_tokens)
+    spec_summary_overlap = _title_token_overlap_count(
+        specific_tokens, summary_tokens
+    )
+    meta_looks_generic_slogan = bool(
+        description
+        and summary
+        and len(summary) >= 120
+        and title_tokens
+        and (
+            (
+                desc_overlap == 0
+                and (
+                    summary_overlap > 0
+                    or len(summary) >= max(240, len(description) * 2)
+                )
+            )
+            or (
+                summary_overlap > desc_overlap
+                and len(summary) >= max(180, int(len(description) * 1.4))
+            )
+            or (
+                spec_desc_overlap == 0
+                and spec_summary_overlap > 0
+                and len(summary) >= 140
+            )
+        )
+    )
     should_replace_description = bool(
         not description
         or len(description) < 60
         or summary_is_prefix
+        or meta_looks_generic_slogan
     )
     if summary and len(summary) >= 60 and should_replace_description:
         enriched["description"] = summary

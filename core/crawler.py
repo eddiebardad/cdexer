@@ -805,6 +805,7 @@ class Crawler:
             raise ValueError("max_bytes must be positive")
 
         current_url = url
+        redirect_history: list[httpx.Response] = []
         for redirect_count in range(self.max_redirects + 1):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -834,6 +835,13 @@ class Crawler:
                         break
                     if redirect_count == self.max_redirects:
                         raise NetworkError(f"Too many redirects while requesting {url}")
+                    redirect_history.append(
+                        httpx.Response(
+                            status_code=response.status_code,
+                            headers=dict(response.headers),
+                            request=response.request,
+                        )
+                    )
                     current_url = urljoin(str(response.url), location)
                     self._validate_safe_url(current_url, allowed_hosts, reject_login_path)
                     continue
@@ -869,6 +877,7 @@ class Crawler:
                     headers=response_headers,
                     content=bytes(content),
                     request=response.request,
+                    history=redirect_history,
                 )
 
         raise NetworkError(f"Could not follow redirect while requesting {url}")

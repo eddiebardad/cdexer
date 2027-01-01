@@ -9,12 +9,13 @@ import re
 import tempfile
 import unicodedata
 import urllib.parse
+import warnings
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator
 from datetime import datetime
 from typing import Any, TypedDict
 
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, XMLParsedAsHTMLWarning
 from bs4.element import Tag
 from pydantic import ValidationError
 
@@ -52,26 +53,98 @@ class CatalogCardHint(TypedDict):
     summary_unique: bool
 
 
+warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
+
+_NON_HTML_RESOURCE_EXTENSIONS = (
+    ".xml",
+    ".gz",
+    ".pdf",
+    ".zip",
+    ".rar",
+    ".7z",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".webp",
+    ".svg",
+    ".ico",
+    ".mp4",
+    ".mp3",
+    ".wav",
+    ".avi",
+    ".mov",
+    ".doc",
+    ".docx",
+    ".xls",
+    ".xlsx",
+    ".ppt",
+    ".pptx",
+    ".csv",
+    ".rss",
+    ".atom",
+    ".css",
+    ".js",
+    ".woff",
+    ".woff2",
+)
+
 _NON_COURSE_PATHS = {
     "about",
     "auth",
+    "aviso-legal",
     "cart",
     "checkout",
     "contact",
+    "cookie-policy",
     "cookies",
     "faq",
+    "faqs",
     "help",
+    "institution_detail",
+    "institution-detail",
+    "institutions",
     "legal",
+    "mapa-web",
+    "mapa_web",
+    "log-in",
+    "log_in",
     "login",
+    "politica-cookies",
+    "politica-de-cookies",
+    "politica-de-privacidad",
+    "politica-privacidad",
     "privacy",
+    "privacy-policy",
     "register",
     "search",
+    "sign-in",
+    "sign_in",
+    "sign-up",
+    "sign_up",
     "signin",
     "signup",
+    "support",
     "terms",
+    "terms-of-service",
 }
 _GENERIC_COURSE_TITLES = {
     "about this course",
+    "breadcrumb",
+    "breadcrumbs",
+    "footer",
+    "footer navigation",
+    "header navigation",
+    "main menu",
+    "main navigation",
+    "navigation",
+    "primary navigation",
+    "secondary navigation",
+    "skip to content",
+    "skip to main content",
+    "topic outline",
+    "topics outline",
+    "weekly outline",
     "activity info",
     "activity information",
     "all courses",
@@ -209,40 +282,113 @@ def _is_generic_course_title(title: str | None) -> bool:
     )
 
 
-def _course_title_from_page(soup: BeautifulSoup, url: str | None = None) -> str | None:
-    main = soup.find(["main", "article"]) or soup.find(id=re.compile("region-main", re.I))
-    headings = main.find_all(["h1", "h2"]) if isinstance(main, Tag) else []
-    headings.extend(soup.find_all(["h1", "h2"]))
+_HIDDEN_HEADING_CLASSES = frozenset(
+    {
+        "accesshide",
+        "d-none",
+        "hidden",
+        "hide",
+        "screen-reader-only",
+        "screen-reader-text",
+        "sr-only",
+        "u-visually-hidden",
+        "visually-hidden",
+        "visuallyhidden",
+    }
+)
+
+
+def _is_navigation_or_hidden_heading(tag: Tag) -> bool:
+    if str(tag.attrs.get("aria-hidden", "")).casefold() == "true":
+        return True
+    raw_cls: object = tag.attrs.get("class", [])
+    cls_tokens = (
+        {str(c).casefold() for c in raw_cls}
+        if isinstance(raw_cls, list)
+        else set(str(raw_cls).casefold().split())
+    )
+    if tag.name != "h1" and cls_tokens & _HIDDEN_HEADING_CLASSES:
+        return True
+    for parent in tag.parents:
+        if not isinstance(parent, Tag):
+            continue
+        role = str(parent.attrs.get("role", "")).casefold()
+        if parent.name in {"nav", "footer", "aside"} or role in {
+            "navigation",
+            "contentinfo",
+            "menubar",
+            "menu",
+        }:
+            return True
+        if tag.name != "h1" and parent.name == "header":
+            return True
+    return False
+
+
+def _clean_heading_candidate(tag: Tag | None) -> str | None:
+    if tag is None:
+        return None
+    title = clean_text_field(tag.get_text(" ", strip=True))
+    if title:
+        title = re.sub(r"^[^\w]+", "", title)
+    return title or None
+
+
+def _course_title_from_page(
+    soup: BeautifulSoup,
+    url: str | None = None,
+) -> str | None:
+    main = soup.find(["main", "article"]) or soup.find(
+        id=re.compile("region-main", re.I)
+    )
     detail_page = url is not None and _is_course_detail_path(url)
-    if headings and not detail_page:
-        first_title = clean_text_field(headings[0].get_text(" ", strip=True))
-        if first_title:
-            first_title = re.sub(r"^[^\w]+", "", first_title)
+
+    ordered_headings: list[Tag] = []
+    seen_ids: set[int] = set()
+    all_h1 = soup.find_all("h1")
+    candidates_pool: list[Tag] = []
+    if isinstance(main, Tag):
+        candidates_pool.extend(main.find_all("h1"))
+    candidates_pool.extend(
+        h for h in all_h1 if h.find_parent("header") is None
+    )
+    if isinstance(main, Tag):
+        candidates_pool.extend(main.find_all("h2"))
+    candidates_pool.extend(all_h1)
+    candidates_pool.extend(soup.find_all("h2"))
+    for h in candidates_pool:
+        if id(h) not in seen_ids and not _is_navigation_or_hidden_heading(h):
+            seen_ids.add(id(h))
+            ordered_headings.append(h)
+
+    if ordered_headings and not detail_page:
+        first_title = _clean_heading_candidate(ordered_headings[0])
         return (
             first_title
             if first_title and not _is_generic_course_title(first_title)
             else None
         )
+
     if detail_page:
-        primary_heading = soup.find("h1")
-        primary_title = (
-            clean_text_field(primary_heading.get_text(" ", strip=True))
-            if primary_heading is not None
-            else None
-        )
-        if primary_title:
-            primary_title = re.sub(r"^[^\w]+", "", primary_title)
-        if primary_title and not _is_generic_course_title(primary_title):
-            return primary_title
+        for h in ordered_headings:
+            if h.name != "h1":
+                continue
+            primary_title = _clean_heading_candidate(h)
+            if primary_title and not _is_generic_course_title(primary_title):
+                return primary_title
 
         raw_title = (
             Parser._meta_content(soup, property_name="og:title")
-            or Parser._meta_content(soup, property_name="twitter:title", name=True)
+            or Parser._meta_content(
+                soup, property_name="twitter:title", name=True
+            )
         )
         if not raw_title:
             title_tag = soup.find("title")
             raw_title = (
-                title_tag.get_text(" ", strip=True) if title_tag is not None else None
+                title_tag.get_text(" ", strip=True)
+                if title_tag is not None
+                else None
             )
         title = clean_text_field(raw_title)
         if title:
@@ -250,18 +396,22 @@ def _course_title_from_page(soup: BeautifulSoup, url: str | None = None) -> str 
             for piece in pieces:
                 candidate = piece.strip()
                 if ":" in candidate:
-                    before, after = (part.strip() for part in candidate.split(":", 1))
-                    if _is_generic_course_title(before) and not _is_generic_course_title(after):
+                    before, after = (
+                        part.strip() for part in candidate.split(":", 1)
+                    )
+                    if _is_generic_course_title(
+                        before
+                    ) and not _is_generic_course_title(after):
                         candidate = after
-                    elif _is_generic_course_title(after) and not _is_generic_course_title(before):
+                    elif _is_generic_course_title(
+                        after
+                    ) and not _is_generic_course_title(before):
                         candidate = before
                 if candidate and not _is_generic_course_title(candidate):
                     return candidate
 
-    for heading in headings:
-        title = clean_text_field(heading.get_text(" ", strip=True))
-        if title:
-            title = re.sub(r"^[^\w]+", "", title)
+    for heading in ordered_headings:
+        title = _clean_heading_candidate(heading)
         if title and not _is_generic_course_title(title):
             return title
 
@@ -312,6 +462,14 @@ def _is_course_detail_path(url: str) -> bool:
         and bool(query.get("id", [""])[0])
     ):
         return True
+    if (
+        re.search(r"/(?:course|curso)[_-]?details?(?:\.php)?$", path)
+        and any(
+            bool(query.get(k, [""])[0])
+            for k in ("courseid", "course_id", "cid", "id")
+        )
+    ):
+        return True
     segments = [
         urllib.parse.unquote(segment).casefold()
         for segment in parsed_url.path.strip("/").split("/")
@@ -333,6 +491,26 @@ def _is_course_detail_path(url: str) -> bool:
             and tail[1]
         ):
             return True
+        if (
+            segment in {
+                "activity",
+                "learn",
+                "learning-journeys",
+                "learning-paths",
+                "path",
+                "paths",
+            }
+            and len(tail) == 1
+            and tail[0]
+            and tail[0] not in {"all", "browse", "catalog", "list"}
+        ):
+            return True
+    if (
+        len(segments) == 2
+        and segments[0] not in _NON_COURSE_PATHS
+        and re.fullmatch(r"[a-z]{2,8}-\d{2,4}[a-z]?", segments[1]) is not None
+    ):
+        return True
     return False
 
 
@@ -418,25 +596,33 @@ class Parser:
         same_site: Callable[[str, str], bool] | None = None,
     ) -> list[str]:
         """Prioritize likely course/detail links while retaining query identifiers."""
-        cache_key: tuple[str, int, tuple[str, ...] | None] | None = None
-        if same_site is None:
-            norm_allowed = (
-                tuple(sorted({str(h).casefold().rstrip(".") for h in allowed_hosts}))
-                if allowed_hosts is not None
-                else None
-            )
-            cache_key = (base_url, max_results, norm_allowed)
-            soup_links: dict[tuple[str, int, tuple[str, ...] | None], list[str]] | None = (
-                soup.__dict__.get("_cdexer_links")
-            )
-            if soup_links is not None and cache_key in soup_links:
-                return list(soup_links[cache_key])
+        norm_allowed = (
+            tuple(sorted({str(h).casefold().rstrip(".") for h in allowed_hosts}))
+            if allowed_hosts is not None
+            else None
+        )
+        same_site_tag: str | None = (
+            None
+            if same_site is None
+            else str(getattr(same_site, "__qualname__", None) or repr(same_site))
+        )
+        cache_key = (base_url, max_results, norm_allowed, same_site_tag)
+        soup_links: (
+            dict[tuple[str, int, tuple[str, ...] | None, str | None], list[str]]
+            | None
+        ) = soup.__dict__.get("_cdexer_links")
+        if soup_links is not None and cache_key in soup_links:
+            return list(soup_links[cache_key])
         base_host = (urllib.parse.urlsplit(base_url).hostname or "").casefold()
         permitted_hosts = {
             host.casefold().rstrip(".") for host in (allowed_hosts or ())
         }
         route_markers = {
+            "activity",
+            "asignatura",
+            "asignaturas",
             "catalog",
+            "catalogue",
             "catalogo",
             "category",
             "collection",
@@ -444,17 +630,33 @@ class Parser:
             "courses",
             "curso",
             "cursos",
+            "journey",
+            "journeys",
             "learn",
             "learning",
+            "learning-journeys",
+            "learning-paths",
+            "mooc",
+            "moocs",
+            "ocw",
             "path",
+            "paths",
+            "pathway",
+            "pathways",
+            "product-category",
             "program",
+            "programs",
+            "programa",
+            "programas",
             "training",
         }
         query_identifiers = {
+            "category_ids",
             "categoryid",
             "cid",
             "collection_id",
             "course_id",
+            "courseid",
             "id",
             "path_id",
         }
@@ -462,12 +664,18 @@ class Parser:
             "account",
             "admin",
             "about-us",
+            "badges",
+            "calendar",
+            "mod",
             "pricing",
+            "tag",
+            "theme",
+            "themes",
+            "user",
         }
-        ranked: list[tuple[int, int, bool, str]] = []
+        best_by_url: dict[str, tuple[int, int, bool, str]] = {}
         pagination_links: list[tuple[int, str]] = []
-        seen: set[str] = set()
-        single_segment_cards: list[tuple[int, str, str, bool]] = []
+        single_segment_cards: dict[str, tuple[int, str, str, bool]] = {}
         card_hints = {
             hint["url"]: hint
             for hint in Parser.extract_catalog_cards(
@@ -502,13 +710,15 @@ class Parser:
             url = urllib.parse.urlunsplit(
                 (parsed.scheme, parsed.netloc, parsed.path, parsed.query, "")
             )
-            if url in seen:
-                continue
-            seen.add(url)
-            segments = [part for part in parsed.path.strip("/").split("/") if part]
+            segments = [
+                part for part in parsed.path.strip("/").split("/") if part
+            ]
+            lowered_segments = [part.casefold() for part in segments]
             if (
                 not segments
-                or segments[0].casefold() in blocked_segments
+                or parsed.path.casefold().endswith(_NON_HTML_RESOURCE_EXTENSIONS)
+                or lowered_segments[0] in blocked_segments
+                or any(seg in {"user", "mod"} for seg in lowered_segments[:-1])
                 or _is_institutional_about_path(parsed.path)
             ):
                 continue
@@ -623,22 +833,37 @@ class Parser:
             ):
                 score += 10
             if len(segments) == 1 and card_class:
-                single_segment_cards.append((position, url, class_text, in_navigation))
+                prev_sc = single_segment_cards.get(url)
+                if prev_sc is None or (prev_sc[3] and not in_navigation):
+                    single_segment_cards[url] = (
+                        position,
+                        url,
+                        class_text,
+                        in_navigation,
+                    )
             if score:
-                ranked.append((score, position, in_navigation, url))
+                candidate_item = (score, position, in_navigation, url)
+                prev_item = best_by_url.get(url)
+                if prev_item is None or (
+                    (not in_navigation, score, -position)
+                    > (not prev_item[2], prev_item[0], -prev_item[1])
+                ):
+                    best_by_url[url] = candidate_item
 
-        repeated_card_slugs = len({url for _, url, _, _ in single_segment_cards}) >= 2
+        repeated_card_slugs = len(single_segment_cards) >= 2
         if repeated_card_slugs:
-            ranked.extend(
-                (
-                    15 if url in card_hints else 3,
-                    position,
-                    in_navigation,
-                    url,
-                )
-                for position, url, _, in_navigation in single_segment_cards
-            )
-        content_candidates_exist = any(not in_navigation for _, _, in_navigation, _ in ranked)
+            for position, url, _, in_navigation in single_segment_cards.values():
+                sc_val = 15 if url in card_hints else 3
+                prev_item = best_by_url.get(url)
+                if prev_item is None or (
+                    (not in_navigation, sc_val, -position)
+                    > (not prev_item[2], prev_item[0], -prev_item[1])
+                ):
+                    best_by_url[url] = (sc_val, position, in_navigation, url)
+        ranked = list(best_by_url.values())
+        content_candidates_exist = any(
+            not in_navigation for _, _, in_navigation, _ in ranked
+        )
         ranked.sort(
             key=lambda item: (
                 int(content_candidates_exist and item[2]),
@@ -662,13 +887,11 @@ class Parser:
             *ranked_urls[:regular_limit],
             *pagination_urls[:max_results],
         ]
-        if cache_key is not None:
-            links_store: dict[tuple[str, int, tuple[str, ...] | None], list[str]] = (
-                soup.__dict__.setdefault("_cdexer_links", {})
-            )
-            links_store[cache_key] = result_urls
-            return list(result_urls)
-        return result_urls
+        links_store: dict[
+            tuple[str, int, tuple[str, ...] | None, str | None], list[str]
+        ] = soup.__dict__.setdefault("_cdexer_links", {})
+        links_store[cache_key] = result_urls
+        return list(result_urls)
 
     @staticmethod
     def extract_catalog_cards(
@@ -679,31 +902,38 @@ class Parser:
         same_site: Callable[[str, str], bool] | None = None,
     ) -> list[CatalogCardHint]:
         """Return evidence from repeated course-card clusters in the main content."""
-        cards_key: tuple[str, tuple[str, ...] | None] | None = None
-        if same_site is None:
-            norm_allowed = (
-                tuple(sorted({str(h).casefold().rstrip(".") for h in allowed_hosts}))
-                if allowed_hosts is not None
-                else None
-            )
-            cards_key = (base_url, norm_allowed)
-            soup_cards: dict[tuple[str, tuple[str, ...] | None], list[CatalogCardHint]] | None = (
-                soup.__dict__.get("_cdexer_cards")
-            )
-            if soup_cards is not None and cards_key in soup_cards:
-                return [
-                    CatalogCardHint(
-                        url=item["url"],
-                        title=item["title"],
-                        summary=item["summary"],
-                        duration_hint=item["duration_hint"],
-                        level_hint=item["level_hint"],
-                        category_hint=item["category_hint"],
-                        cluster_verified=item["cluster_verified"],
-                        summary_unique=item["summary_unique"],
-                    )
-                    for item in soup_cards[cards_key]
-                ]
+        norm_allowed = (
+            tuple(sorted({str(h).casefold().rstrip(".") for h in allowed_hosts}))
+            if allowed_hosts is not None
+            else None
+        )
+        same_site_tag: str | None = (
+            None
+            if same_site is None
+            else str(getattr(same_site, "__qualname__", None) or repr(same_site))
+        )
+        cards_key = (base_url, norm_allowed, same_site_tag)
+        soup_cards: (
+            dict[
+                tuple[str, tuple[str, ...] | None, str | None],
+                list[CatalogCardHint],
+            ]
+            | None
+        ) = soup.__dict__.get("_cdexer_cards")
+        if soup_cards is not None and cards_key in soup_cards:
+            return [
+                CatalogCardHint(
+                    url=item["url"],
+                    title=item["title"],
+                    summary=item["summary"],
+                    duration_hint=item["duration_hint"],
+                    level_hint=item["level_hint"],
+                    category_hint=item["category_hint"],
+                    cluster_verified=item["cluster_verified"],
+                    summary_unique=item["summary_unique"],
+                )
+                for item in soup_cards[cards_key]
+            ]
         base_host = (urllib.parse.urlsplit(base_url).hostname or "").casefold()
         permitted_hosts = {
             host.casefold().rstrip(".") for host in (allowed_hosts or ())
@@ -876,25 +1106,24 @@ class Parser:
                         ),
                     }
                 )
-        if cards_key is not None:
-            cards_store: dict[tuple[str, tuple[str, ...] | None], list[CatalogCardHint]] = (
-                soup.__dict__.setdefault("_cdexer_cards", {})
+        cards_store: dict[
+            tuple[str, tuple[str, ...] | None, str | None],
+            list[CatalogCardHint],
+        ] = soup.__dict__.setdefault("_cdexer_cards", {})
+        cards_store[cards_key] = hints
+        return [
+            CatalogCardHint(
+                url=item["url"],
+                title=item["title"],
+                summary=item["summary"],
+                duration_hint=item["duration_hint"],
+                level_hint=item["level_hint"],
+                category_hint=item["category_hint"],
+                cluster_verified=item["cluster_verified"],
+                summary_unique=item["summary_unique"],
             )
-            cards_store[cards_key] = hints
-            return [
-                CatalogCardHint(
-                    url=item["url"],
-                    title=item["title"],
-                    summary=item["summary"],
-                    duration_hint=item["duration_hint"],
-                    level_hint=item["level_hint"],
-                    category_hint=item["category_hint"],
-                    cluster_verified=item["cluster_verified"],
-                    summary_unique=item["summary_unique"],
-                )
-                for item in hints
-            ]
-        return hints
+            for item in hints
+        ]
 
     @staticmethod
     def detect_course_page(soup: BeautifulSoup) -> bool:
@@ -906,16 +1135,28 @@ class Parser:
         )
 
     @staticmethod
+    def _has_explicit_non_course_segment(url: str) -> bool:
+        raw_path = urllib.parse.unquote(urllib.parse.urlsplit(url).path)
+        if raw_path.casefold().endswith(_NON_HTML_RESOURCE_EXTENSIONS):
+            return True
+        path = raw_path.strip("/")
+        if not path:
+            return False
+        if _is_institutional_about_path(path):
+            return True
+        segs = [segment.casefold() for segment in path.split("/") if segment]
+        if any(segment in (_NON_COURSE_PATHS - {"about"}) for segment in segs):
+            return True
+        return any(
+            seg in {"user", "mod", "theme", "themes"} for seg in segs[:-1]
+        )
+
+    @staticmethod
     def _blocked_fallback_path(url: str) -> bool:
         path = urllib.parse.urlsplit(url).path.strip("/")
         if not path:
             return True
-        if _is_institutional_about_path(path):
-            return True
-        return any(
-            segment.casefold() in _NON_COURSE_PATHS - {"about"}
-            for segment in path.split("/")
-        )
+        return Parser._has_explicit_non_course_segment(url)
 
     @staticmethod
     def _meta_content(soup: BeautifulSoup, *, property_name: str, name: bool = False) -> str | None:
@@ -995,6 +1236,8 @@ class Parser:
         allow_dom_fallback: bool = True,
         defaults: dict[str, Any] | None = None,
     ) -> Course | None:
+        if Parser._has_explicit_non_course_segment(url):
+            return None
         candidates = extract_course_candidates(html, url)
         detected_access_type = detect_access_type_from_html(html)
         for candidate in candidates:
@@ -1029,7 +1272,25 @@ class CoursehoodGate:
     """Require course evidence before accepting declarative catalog pages."""
 
     _CURRICULUM_SIGNALS = (
+        "asignatura",
+        "assignment",
+        "assignments",
         "assessment",
+        "bibliografia",
+        "bibliography",
+        "chapter",
+        "chapters",
+        "courseware",
+        "ejercicio",
+        "ejercicios",
+        "exam",
+        "exams",
+        "lecture",
+        "lectures",
+        "reading",
+        "readings",
+        "subject",
+        "subjects",
         "aula",
         "badge",
         "capitulo",
@@ -1198,20 +1459,29 @@ class CoursehoodGate:
             page_text = _normalized_page_text(main.get_text(" ", strip=True))
             headings = main.find_all(["h1", "h2"])
             page_path = urllib.parse.urlsplit(url).path.casefold().rstrip("/")
-            is_catalog_route = page_path.endswith(
-                (
-                    "/browse",
-                    "/catalog",
-                    "/catalogue",
-                    "/catalogo",
-                    "/course",
-                    "/course/index.php",
-                    "/courses",
-                    "/courses/index.php",
-                    "/cursos",
-                    "/learn",
-                    "/learning",
+            is_catalog_route = (
+                page_path.endswith(
+                    (
+                        "/browse",
+                        "/catalog",
+                        "/catalogue",
+                        "/catalogo",
+                        "/course",
+                        "/course/index.php",
+                        "/courses",
+                        "/courses/index.php",
+                        "/cursos",
+                        "/learn",
+                        "/learning",
+                        "/learning-journeys",
+                        "/learning-paths",
+                        "/paths",
+                        "/pathways",
+                        "/programs",
+                    )
                 )
+                or "/browse/" in f"{page_path}/"
+                or "/programs/" in f"{page_path}/"
             )
             has_collection_cues = bool(
                 re.search(

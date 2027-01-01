@@ -3131,3 +3131,366 @@ def test_generic_drivers_mark_clean_exact_page_cap_complete(
     assert adapter.url_error_count == 0
     assert adapter.enumeration_complete is True
 
+
+
+def test_stage3_r1_nav_links_do_not_shadow_main_cards_and_hidden_nav_headings_ignored() -> None:
+    html = """
+    <html lang="en">
+      <head>
+        <meta name="description" content="Global learning platform empowering developers around the world for free.">
+      </head>
+      <body>
+        <header>
+          <nav role="navigation">
+            <h2 class="visually-hidden">Main navigation</h2>
+            <a href="/learn/html-fundamentals">HTML</a>
+            <a href="/learn/css-architecture">CSS</a>
+          </nav>
+        </header>
+        <main>
+          <article class="course-card">
+            <a href="/learn/html-fundamentals"><h3>HTML Fundamentals</h3></a>
+            <p>Master semantic markup, accessibility landmarks, and forms through structured lessons.</p>
+          </article>
+          <article class="course-card">
+            <a href="/learn/css-architecture"><h3>CSS Architecture</h3></a>
+            <p>Build resilient layouts with Grid, Flexbox, cascade layers, and responsive modules.</p>
+          </article>
+        </main>
+      </body>
+    </html>
+    """
+    soup = Parser.parse_html(html)
+    links = Parser.extract_catalog_links(
+        soup, "https://academy.example.test/learn"
+    )
+    assert "https://academy.example.test/learn/html-fundamentals" in links
+    assert "https://academy.example.test/learn/css-architecture" in links
+
+    detail_html = """
+    <html lang="en">
+      <head>
+        <meta name="description" content="Global learning platform empowering developers around the world for free.">
+      </head>
+      <body>
+        <nav role="navigation"><h2 class="visually-hidden">Breadcrumb</h2></nav>
+        <h1 class="page-title">Distributed Systems Engineering</h1>
+        <main>
+          <p>This work is licensed under a Creative Commons Attribution 4.0 International License.</p>
+          <h2>Syllabus</h2>
+          <p>Distributed Systems Engineering explores consensus protocols, fault tolerance, replication lessons, and practical module assessments for software engineers.</p>
+        </main>
+      </body>
+    </html>
+    """
+    parsed = CoursehoodGate.parse_page(
+        detail_html,
+        "https://academy.example.test/astronomy/cs-410",
+        {"provider": "Example University", "in_language": "en"},
+        {
+            "url_include": [
+                r"^https://academy\.example\.test/[a-zA-Z0-9_-]{2,64}/[a-zA-Z]{2,8}-[0-9]{2,4}"
+            ]
+        },
+        allow_dom_fallback=True,
+    )
+    assert parsed is not None
+    course, _ = parsed
+    assert course.name == "Distributed Systems Engineering"
+    assert "consensus protocols" in (course.description or "")
+    assert "Creative Commons" not in (course.description or "")
+
+
+def test_stage3_r1_probe_autodetects_openedx_courses_api_on_spa_shell() -> None:
+    root = "https://edx-spa.example.test"
+    seed_url = f"{root}/"
+    spa_html = (
+        '<!doctype html><html lang="es"><body><div id="root"></div>'
+        '<script type="application/json">{"app":"mfe"}</script></body></html>'
+    )
+    api_list = {
+        "pagination": {"count": 2},
+        "results": [
+            {
+                "course_id": "course-v1:Uni+DS101+2027",
+                "name": "Ciencia de Datos Aplicada",
+                "org": "Uni",
+                "number": "DS101",
+                "short_description": (
+                    "Curso práctico de análisis exploratorio, modelado estadístico "
+                    "y visualización de datos con ejercicios guiados."
+                ),
+                "media": {
+                    "image": {
+                        "raw": "/asset-v1:Uni+DS101+2027+type@asset+block@cover.png"
+                    }
+                },
+            },
+            {
+                "course_id": "course-v1:Uni+AI202+2027",
+                "name": "Redes Neuronales Profundas",
+                "org": "Uni",
+                "number": "AI202",
+                "short_description": (
+                    "Fundamentos de aprendizaje profundo, arquitecturas "
+                    "convolucionales y evaluación práctica con proyectos abiertos."
+                ),
+                "media": {
+                    "image": {
+                        "raw": "/asset-v1:Uni+AI202+2027+type@asset+block@cover2.png"
+                    }
+                },
+            },
+        ],
+    }
+    responses = {
+        seed_url: _Response(body=spa_html.encode()),
+        f"{root}/robots.txt": _Response(status=404),
+        f"{root}/sitemap.xml": _Response(status=404),
+        f"{root}/api/courses/v1/courses/?page_size=20": _Response(
+            headers={"content-type": "application/json"},
+            body=json.dumps(api_list).encode(),
+        ),
+    }
+    base_factory = _client_factory(responses)
+
+    class _ClosingClientProxy:
+        def __init__(self, inner: Any) -> None:
+            self._inner = inner
+            self._closed = False
+
+        def __enter__(self) -> _ClosingClientProxy:
+            self._inner.__enter__()
+            return self
+
+        def __exit__(self, *args: object) -> Any:
+            self._closed = True
+            return self._inner.__exit__(*args)
+
+        def stream(self, *args: Any, **kwargs: Any) -> Any:
+            if self._closed:
+                raise RuntimeError(
+                    "Cannot send a request, as the client has been closed."
+                )
+            return self._inner.stream(*args, **kwargs)
+
+    def strict_closing_factory(**kwargs: Any) -> Any:
+        return _ClosingClientProxy(base_factory(**kwargs))
+
+    result = probe.probe_site(
+        seed_url,
+        resolver=_resolver,
+        client_factory=strict_closing_factory,
+        sample_size=4,
+    )
+    assert result["compatible"] is True
+    assert result["valid_samples"] == 2
+    suggested = ProviderDefinition.model_validate(result["suggested_provider"])
+    assert suggested.strategies[0].driver == "openedx_courses_api"
+
+
+
+def test_stage3_r2_pre_h1_banner_and_series_meta_do_not_hide_course_summary() -> None:
+    html = """
+    <html lang="de">
+      <head>
+        <meta name="description" content="Das Digitalkolleg bietet kostenlose digitale Workshops für Jugendliche rund um Zukunftsthemen.">
+      </head>
+      <body>
+        <main>
+          <p>get access to the augmented documentation experience across all chapters</p>
+          <h1>Digitalkolleg: Gamedesign Grundlagen</h1>
+          <p>Im Kurs Gamedesign Grundlagen entwickeln Teilnehmende eigene Spielmechaniken, Level-Architekturen und interaktive Prototypen mit strukturierten Übungen.</p>
+          <p>Alle Lektionen schließen mit einem Quiz und einem Zertifikat ab.</p>
+        </main>
+      </body>
+    </html>
+    """
+    enriched = enrich_course_candidate_from_html(
+        {
+            "name": "Digitalkolleg: Gamedesign Grundlagen",
+            "description": "Das Digitalkolleg bietet kostenlose digitale Workshops für Jugendliche rund um Zukunftsthemen.",
+            "url": "https://academy.example.test/learn/gamedesign-101",
+        },
+        html,
+        "https://academy.example.test/learn/gamedesign-101",
+    )
+    assert "Spielmechaniken" in (enriched.get("description") or "")
+    assert "augmented documentation" not in (enriched.get("description") or "")
+
+
+def test_stage3_r2_suggested_include_handles_courseid_and_academic_dept_codes() -> None:
+    courseid_patterns = probe._suggested_include(
+        [
+            "https://portal.example.test/lms/course_details.php?courseid=700",
+            "https://portal.example.test/lms/course_details.php?courseid=590",
+        ]
+    )
+    assert courseid_patterns
+    assert any(
+        re.search(
+            pat,
+            "https://portal.example.test/lms/course_details.php?courseid=700",
+        )
+        for pat in courseid_patterns
+    )
+
+    dept_patterns = probe._suggested_include(
+        [
+            "https://ocw.example.test/astronomy/astr-160",
+            "https://ocw.example.test/american-studies/amst-246",
+        ]
+    )
+    assert dept_patterns
+    assert any(
+        re.search(pat, "https://ocw.example.test/astronomy/astr-160")
+        for pat in dept_patterns
+    )
+
+
+
+def test_stage3_r3_subheading_after_short_cta_fragment_reads_real_course_paragraphs() -> None:
+    html = """
+    <html lang="en">
+      <head>
+        <meta name="description" content="We are on a journey to advance open source artificial intelligence across the community.">
+      </head>
+      <body>
+        <main>
+          <h1>LLM Course</h1>
+          <p>and get access to the augmented documentation experience</p>
+          <p>to get started</p>
+          <h1>Introduction</h1>
+          <h2>Welcome to the Course</h2>
+          <p>This course will teach you about large language models (LLMs) and natural language processing with hands-on exercises and module assessments.</p>
+          <p>Learners build practical transformer pipelines and earn a certificate upon completion.</p>
+        </main>
+      </body>
+    </html>
+    """
+    enriched = enrich_course_candidate_from_html(
+        {
+            "name": "LLM Course",
+            "description": "We are on a journey to advance open source artificial intelligence across the community.",
+            "url": "https://academy.example.test/learn/llm-course",
+        },
+        html,
+        "https://academy.example.test/learn/llm-course",
+    )
+    desc = enriched.get("description") or ""
+    assert "large language models" in desc
+    assert "augmented documentation" not in desc
+
+
+def test_stage3_r3_series_blurb_promotes_course_specific_second_paragraph() -> None:
+    html = """
+    <html lang="de">
+      <body>
+        <main>
+          <h1>Digitalkolleg: KI-Einsteiger Dienstag</h1>
+          <p>Du bist ein Digital Native und willst wissen, wie du die Digitale Zukunft selbst gestalten kannst? Das Digitalkolleg bietet Jugendlichen kostenlose Einblicke in moderne Technologien und digitale Kompetenzen mit spannenden Praxisprojekten.</p>
+          <p>Der KI-Einsteiger Kurs richtet sich an Jugendliche ab 13 Jahren, die neuronale Netze, maschinelles Lernen und praktische Übungen mit Zertifikat kennenlernen möchten.</p>
+        </main>
+      </body>
+    </html>
+    """
+    enriched = enrich_course_candidate_from_html(
+        {
+            "name": "Digitalkolleg: KI-Einsteiger Dienstag",
+            "url": "https://academy.example.test/learn/dk2627-ki-einsteiger",
+        },
+        html,
+        "https://academy.example.test/learn/dk2627-ki-einsteiger",
+    )
+    built = CoursehoodGate.make_course(
+        enriched,
+        "https://academy.example.test/learn/dk2627-ki-einsteiger",
+        {"provider": "Example Academy", "in_language": "de"},
+    )
+    assert built is not None
+    assert "KI-Einsteiger Kurs" in (built.description or "")
+
+
+def test_stage3_r3_probe_diversifies_cohort_slugs_and_prioritizes_course_routes_over_generic_cards() -> None:
+    root = "https://catalog-r3.example.test"
+    seed_url = f"{root}/learn"
+    seed_html = """
+    <html lang="en"><body><main>
+      <div class="card"><a href="/products"><h3>Products</h3></a><p>Explore enterprise products and tools.</p></div>
+      <div class="card"><a href="/videos"><h3>Videos</h3></a><p>Watch short promotional product clips.</p></div>
+      <a href="/learn/dk2627-gamedesign2">Gamedesign Thu</a>
+      <a href="/learn/dk2627-gamedesign">Gamedesign Mon</a>
+      <a href="/learn/data-structures">Data Structures</a>
+    </main></body></html>
+    """
+    c1 = """
+    <html lang="en"><body><main>
+      <h1>Gamedesign Foundations</h1>
+      <p>Design interactive levels, game loops, mechanics, and player feedback systems through guided lessons and a final project certificate.</p>
+    </main></body></html>
+    """
+    c2 = """
+    <html lang="en"><body><main>
+      <h1>Data Structures</h1>
+      <p>Master trees, hash tables, graphs, algorithmic complexity, and coding assessments in this self-paced computer science curriculum.</p>
+    </main></body></html>
+    """
+    responses = {
+        seed_url: _Response(body=seed_html.encode()),
+        f"{root}/robots.txt": _Response(status=404),
+        f"{root}/sitemap.xml": _Response(status=404),
+        f"{root}/learn/dk2627-gamedesign2": _Response(body=c1.encode()),
+        f"{root}/learn/data-structures": _Response(body=c2.encode()),
+    }
+    result = probe.probe_site(
+        seed_url,
+        resolver=_resolver,
+        client_factory=_client_factory(responses),
+        sample_size=2,
+    )
+    assert result["compatible"] is True
+    assert result["valid_samples"] == 2
+
+
+
+def test_stage3_r31_query_php_endpoints_do_not_collide_in_cohort_diversification() -> None:
+    root = "https://moodle-r31.example.test"
+    seed_url = f"{root}/"
+    seed_html = """
+    <html lang="en"><body><main>
+      <a href="/course/view.php?id=101">Course 101</a>
+      <a href="/course/view.php?id=102">Course 102</a>
+      <a href="/general/announcements">Announcements</a>
+      <a href="/general/calendar-info">Calendar Info</a>
+    </main></body></html>
+    """
+    c1 = """
+    <html lang="en"><body><main>
+      <h1> Environmental Governance 101 </h1>
+      <p>Learn international environmental treaties, climate governance frameworks, guided lessons, and final module assessments with a free certificate.</p>
+    </main></body></html>
+    """
+    c2 = """
+    <html lang="en"><body><main>
+      <h1> Biodiversity Policy 102 </h1>
+      <p>Explore ecosystem conservation strategies, biodiversity indicators, practical case exercises, and self-paced quizzes for policy practitioners.</p>
+    </main></body></html>
+    """
+    non_course = "<html lang='en'><body><main><h1>Portal Page</h1><p>Short note.</p></main></body></html>"
+    responses = {
+        seed_url: _Response(body=seed_html.encode()),
+        f"{root}/robots.txt": _Response(status=404),
+        f"{root}/sitemap.xml": _Response(status=404),
+        f"{root}/course/view.php?id=101": _Response(body=c1.encode()),
+        f"{root}/course/view.php?id=102": _Response(body=c2.encode()),
+        f"{root}/general/announcements": _Response(body=non_course.encode()),
+        f"{root}/general/calendar-info": _Response(body=non_course.encode()),
+    }
+    result = probe.probe_site(
+        seed_url,
+        resolver=_resolver,
+        client_factory=_client_factory(responses),
+        sample_size=2,
+    )
+    assert result["compatible"] is True
+    assert result["valid_samples"] == 2

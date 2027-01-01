@@ -6,13 +6,14 @@ import gzip
 import hashlib
 import io
 import ipaddress
+import json
 import re
 import socket
 import time
 from collections import Counter
 from collections.abc import Callable, Sequence
 from typing import Any, TypedDict
-from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit, urlunsplit
 
 import httpx
 from defusedxml import ElementTree as ET
@@ -32,6 +33,8 @@ from core.parser import (
     CatalogCardHint,
     CoursehoodGate,
     Parser,
+    _course_title_from_page,
+    _is_course_detail_path,
     _is_institutional_about_path,
     course_info_fallback_url,
 )
@@ -420,18 +423,86 @@ def _decode_sitemap_payload(payload: bytes) -> bytes:
     return expanded
 
 
+_SOCIAL_AND_NON_CATALOG_HOSTS = frozenset(
+    {
+        "apple.com",
+        "facebook.com",
+        "github.com",
+        "instagram.com",
+        "linkedin.com",
+        "medium.com",
+        "play.google.com",
+        "spotify.com",
+        "t.me",
+        "tiktok.com",
+        "twitter.com",
+        "vimeo.com",
+        "whatsapp.com",
+        "x.com",
+        "youtube.com",
+        "youtu.be",
+    }
+)
+_MAX_RAW_SITEMAP_LOCS = 3500
+_MAX_ADDED_SITEMAP_CANDIDATES = 180
+
+
+def _is_ignored_external_host(host: str) -> bool:
+    norm = host.casefold().rstrip(".")
+    return any(
+        norm == dom or norm.endswith(f".{dom}")
+        for dom in _SOCIAL_AND_NON_CATALOG_HOSTS
+    )
+
+
 def _is_catalog_hub(url: str) -> bool:
     parsed = urlsplit(url)
-    path = parsed.path.casefold()
+    path = parsed.path.casefold().rstrip("/")
     query_keys = {
-        key.casefold() for key, _ in parse_qsl(parsed.query, keep_blank_values=True)
+        key.casefold()
+        for key, _ in parse_qsl(parsed.query, keep_blank_values=True)
+    }
+    hub_queries = {
+        "category",
+        "category_ids",
+        "categoryid",
+        "catid",
+        "collection_id",
     }
     return bool(
-        query_keys.intersection({"category", "categoryid", "collection_id"})
-        or path.endswith(("/catalog", "/catalogue", "/catalogo", "/courses", "/cursos"))
-        or "/category/" in path
-        or path.endswith(("/course/index.php", "/courses/index.php"))
-        or path.endswith(("/learn", "/learning", "/browse"))
+        query_keys.intersection(hub_queries)
+        or path.endswith(
+            (
+                "/browse",
+                "/catalog",
+                "/catalog/list",
+                "/catalogo",
+                "/catalogue",
+                "/categoria",
+                "/categorias",
+                "/collections",
+                "/course/index.php",
+                "/courses",
+                "/courses/index.php",
+                "/pathway/index.php",
+                "/pathways/index.php",
+                "/courses/list",
+                "/cursos",
+                "/learn",
+                "/learning",
+                "/learning-journeys",
+                "/learning-paths",
+                "/paths",
+                "/pathways",
+                "/programs",
+            )
+        )
+        or (path.startswith("/browse/") and path.count("/") == 2)
+        or "/category/" in f"{path}/"
+        or "/categoria/" in f"{path}/"
+        or "/categorias/" in f"{path}/"
+        or "/collections/" in f"{path}/"
+        or "/product-category/" in f"{path}/"
     )
 
 
@@ -440,21 +511,98 @@ def _prioritize_sitemap_urls(urls: list[str]) -> list[str]:
         "course",
         "curso",
         "learn",
+        "journey",
         "catalog",
         "path",
         "training",
         "program",
+        "product",
         "collection",
     )
-    negative = ("blog", "post", "news", "tag", "author", "forum", "podcast")
-    negative = ("blog", "post", "news", "tag", "author", "forum", "podcast")
+    negative = (
+        "author",
+        "aviso-legal",
+        "blog",
+        "cookie",
+        "event",
+        "faq",
+        "forum",
+        "institution_detail",
+        "live-session",
+        "mapa-web",
+        "news",
+        "page-sitemap",
+        "podcast",
+        "politica-",
+        "post-sitemap",
+        "/post-",
+        "post-tag",
+        "privacy",
+        "support",
+        "tag",
+        "terms",
+        "user",
+        "video",
+    )
+    taxonomy_penalty = (
+        "taxonom",
+        "categoria-",
+        "category",
+        "course_mode",
+        "course-mode",
+        "course-type",
+        "_mode-",
+    )
     eligible = [
-        url for url in urls if not any(token in url.casefold() for token in negative)
+        url
+        for url in urls
+        if not any(token in url.casefold() for token in negative)
     ]
-    preferred = [url for url in eligible if any(token in url.casefold() for token in positive)]
-    if preferred:
-        return preferred
-    return eligible
+    preferred = [
+        url
+        for url in eligible
+        if any(token in url.casefold() for token in positive)
+    ]
+    pool = preferred if preferred else eligible
+    top_tokens = ("course", "curso", "learn", "journey", "path")
+    return sorted(
+        pool,
+        key=lambda u: (
+            1 if any(tp in u.casefold() for tp in taxonomy_penalty) else 0,
+            0 if any(tok in u.casefold() for tok in top_tokens) else 1,
+        ),
+    )
+
+
+def _prioritize_sitemap_loc_entries(locs: list[str]) -> list[str]:
+    filtered = _prioritize_sitemap_urls(locs)
+    strong_markers = (
+        "/course/",
+        "/courses/",
+        "/curso/",
+        "/cursos/",
+        "/learn/",
+        "/learning-journeys/",
+        "/learning-paths/",
+        "/paths/",
+        "/pathways/",
+        "/training/",
+        "/mooc/",
+        "/ocw/",
+        "course-v1:",
+        "/course/view.php",
+    )
+
+    def _loc_rank(u: str) -> tuple[int, int]:
+        low = u.casefold()
+        path = urlsplit(u).path.strip("/")
+        depth = len([p for p in path.split("/") if p])
+        has_strong = any(m in low for m in strong_markers)
+        is_hub = _is_catalog_hub(u)
+        tier = 0 if (has_strong and not is_hub) else 1 if not is_hub else 2
+        return (tier, depth)
+
+    return sorted(filtered, key=_loc_rank)
 
 
 def _collect_discovery(
@@ -468,14 +616,55 @@ def _collect_discovery(
     resolver: Callable[[str], list[str]],
     seed_host: str,
     allowed_hosts: set[str],
+    allow_nested_sitemap_bonus: bool = False,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     candidates: list[dict[str, Any]] = []
     seen: set[str] = set()
     candidate_by_url: dict[str, dict[str, Any]] = {}
     validated_sibling_hosts: set[str] = set()
     hub_urls: list[str] = []
+    discovered_hub_order: list[str] = []
     discovered_hub_urls: set[str] = set()
     visited_hub_urls: set[str] = set()
+
+    seed_top_seg = next(
+        (s.casefold() for s in urlsplit(seed_url).path.strip("/").split("/") if s),
+        "",
+    )
+    unscoped_roots = {
+        "",
+        "browse",
+        "catalog",
+        "catalogo",
+        "catalogue",
+        "course",
+        "courses",
+        "curso",
+        "cursos",
+        "de",
+        "en",
+        "es",
+        "fr",
+        "home",
+        "index.html",
+        "index.php",
+        "it",
+        "pt",
+    }
+
+    def _in_seed_subpath(target_url: str) -> bool:
+        if seed_top_seg in unscoped_roots:
+            return True
+        t_first = next(
+            (s.casefold() for s in urlsplit(target_url).path.strip("/").split("/") if s),
+            "",
+        )
+        return t_first == seed_top_seg
+
+    def _remember_hub(h_url: str) -> None:
+        if h_url not in discovered_hub_urls:
+            discovered_hub_urls.add(h_url)
+            discovered_hub_order.append(h_url)
     external_hosts: Counter[str] = Counter()
 
     def add(
@@ -499,6 +688,7 @@ def _collect_discovery(
             and (_same_site(seed_host, host) or _host_is_allowed(host, allowed_hosts))
             and parsed.scheme == "https"
             and parsed.path not in {"", "/"}
+            and not Parser._has_explicit_non_course_segment(candidate)
         ):
             if host != seed_host and _same_site(seed_host, host) and host not in allowed_hosts:
                 try:
@@ -554,7 +744,7 @@ def _collect_discovery(
     ):
         if _is_catalog_hub(link) and link != sanitize_url(seed_url):
             hub_urls.append(link)
-            discovered_hub_urls.add(link)
+            _remember_hub(link)
         else:
             card_hint = seed_card_hints.get(link)
             add(link, "card" if card_hint is not None else "html", card_hint)
@@ -564,11 +754,27 @@ def _collect_discovery(
         host = (urlsplit(link).hostname or "").casefold()
         if (
             host
+            and not _is_ignored_external_host(host)
             and not _same_site(base_host, host)
             and not _host_is_allowed(host, allowed_hosts)
         ):
-            path = urlsplit(link).path.casefold()
-            if any(token in path for token in ("course", "curso", "learn", "path", "training")):
+            ext_segs = {
+                seg.casefold()
+                for seg in urlsplit(link).path.strip("/").split("/")
+                if seg
+            }
+            ext_markers = {
+                "course",
+                "courses",
+                "curso",
+                "cursos",
+                "learn",
+                "learning",
+                "path",
+                "paths",
+                "training",
+            }
+            if ext_segs.intersection(ext_markers):
                 external_hosts[host] += 1
 
     parsed_seed = urlsplit(seed_url)
@@ -580,7 +786,7 @@ def _collect_discovery(
     def visit_hubs() -> None:
         pending_hubs = [
             hub_url
-            for hub_url in discovered_hub_urls
+            for hub_url in discovered_hub_order
             if hub_url not in visited_hub_urls
         ]
         hub_budget = min(
@@ -600,6 +806,15 @@ def _collect_discovery(
                 if not 200 <= hub_status < 300:
                     continue
                 hub_html = hub_body.decode("utf-8", errors="replace")
+                for hub_cand, hub_det_url in extract_itemlist_entries(
+                    hub_html, hub_final
+                ):
+                    if hub_det_url:
+                        add(
+                            hub_det_url,
+                            "itemlist",
+                            itemlist_candidate=hub_cand,
+                        )
                 hub_soup = Parser.parse_html(hub_html)
                 hub_card_hints = {
                     hint["url"]: hint
@@ -617,8 +832,12 @@ def _collect_discovery(
                     same_site=_same_site,
                 ):
                     if _is_catalog_hub(detail_url):
-                        discovered_hub_urls.add(detail_url)
-                        if detail_url != hub_url and detail_url not in visited_hub_urls:
+                        _remember_hub(detail_url)
+                        if (
+                            detail_url != hub_url
+                            and detail_url not in visited_hub_urls
+                            and detail_url not in pending_hubs
+                        ):
                             pending_hubs.append(detail_url)
                         continue
                     card_hint = hub_card_hints.get(detail_url)
@@ -660,6 +879,7 @@ def _collect_discovery(
                 continue
             validated_sitemaps.append(sitemap_url)
             nested_sitemaps: list[str] = []
+            raw_locs: list[str] = []
             for element in root.iter():
                 local_name = element.tag.rsplit("}", 1)[-1].casefold()
                 value = (element.text or "").strip()
@@ -668,27 +888,85 @@ def _collect_discovery(
                         nested_url = urljoin(final_url, value)
                         sitemap_urls.append(nested_url)
                         nested_sitemaps.append(nested_url)
-                    else:
-                        add(value, "sitemap")
+                    elif len(raw_locs) < _MAX_RAW_SITEMAP_LOCS:
+                        raw_locs.append(value)
+            prioritized_top = _prioritize_sitemap_loc_entries(raw_locs)
+            for loc_u in prioritized_top[:_MAX_ADDED_SITEMAP_CANDIDATES]:
+                if Parser._has_explicit_non_course_segment(loc_u):
+                    continue
+                if _is_catalog_hub(loc_u):
+                    if _in_seed_subpath(loc_u):
+                        _remember_hub(sanitize_url(loc_u))
+                else:
+                    add(loc_u, "sitemap")
             if root_name == "sitemapindex":
-                for nested in _prioritize_sitemap_urls(nested_sitemaps)[:2]:
-                    if request_count[0] >= max_requests or time.monotonic() >= deadline:
+                pending_nested = list(_prioritize_sitemap_urls(nested_sitemaps)[:2])
+                visited_nested: set[str] = set()
+                expanded_second_level = False
+                while pending_nested and len(visited_nested) < 3:
+                    nested = pending_nested.pop(0)
+                    if nested in visited_nested:
+                        continue
+                    visited_nested.add(nested)
+                    nested_ceiling = max_requests + (
+                        1 if expanded_second_level and allow_nested_sitemap_bonus else 0
+                    )
+                    if request_count[0] >= nested_ceiling or time.monotonic() >= deadline:
                         break
                     try:
-                        nested_status, _, nested_payload, _ = fetch(nested)
+                        nested_status, _, nested_payload, nested_final = fetch(nested)
                         if not 200 <= nested_status < 300:
                             continue
                         nested_payload = _decode_sitemap_payload(nested_payload)
                         nested_root = ET.fromstring(nested_payload)
-                        if nested_root.tag.rsplit("}", 1)[-1].casefold() != "urlset":
+                        nested_tag = nested_root.tag.rsplit("}", 1)[-1].casefold()
+                        if nested_tag == "sitemapindex":
+                            sub_maps = [
+                                urljoin(nested_final, item.text.strip())
+                                for item in nested_root.iter()
+                                if item.tag.rsplit("}", 1)[-1].casefold() == "loc"
+                                and item.text
+                                and item.text.strip()
+                                .casefold()
+                                .split("?", 1)[0]
+                                .endswith((".xml", ".xml.gz"))
+                            ]
+                            prioritized_children = [
+                                sm
+                                for sm in _prioritize_sitemap_urls(sub_maps)[:2]
+                                if sm not in visited_nested and sm not in pending_nested
+                            ]
+                            if prioritized_children:
+                                expanded_second_level = True
+                                pending_nested = [*prioritized_children, *pending_nested]
+                            continue
+                        if nested_tag != "urlset":
                             continue
                         validated_sitemaps.append(nested)
+                        nested_locs: list[str] = []
                         for item in nested_root.iter():
-                            if item.tag.rsplit("}", 1)[-1].casefold() == "loc" and item.text:
+                            if (
+                                item.tag.rsplit("}", 1)[-1].casefold() == "loc"
+                                and item.text
+                            ):
                                 location = item.text.strip()
-                                if location.casefold().split("?", 1)[0].endswith((".xml", ".xml.gz")):
+                                if (
+                                    location.casefold()
+                                    .split("?", 1)[0]
+                                    .endswith((".xml", ".xml.gz"))
+                                ):
                                     continue
-                                add(location, "sitemap")
+                                if len(nested_locs) < _MAX_RAW_SITEMAP_LOCS:
+                                    nested_locs.append(location)
+                        prioritized_sub = _prioritize_sitemap_loc_entries(nested_locs)
+                        for loc_u in prioritized_sub[:_MAX_ADDED_SITEMAP_CANDIDATES]:
+                            if Parser._has_explicit_non_course_segment(loc_u):
+                                continue
+                            if _is_catalog_hub(loc_u):
+                                if _in_seed_subpath(loc_u):
+                                    _remember_hub(sanitize_url(loc_u))
+                            else:
+                                add(loc_u, "sitemap")
                     except (ProbeError, ET.ParseError):
                         continue
         except (ProbeError, ET.ParseError, OSError, EOFError):
@@ -716,12 +994,142 @@ def _collect_discovery(
         except (ProbeError, ET.ParseError, OSError):
             continue
 
-    if root_seed and hub_urls:
-        candidates.sort(
-            key=lambda candidate: (
-                0 if candidate["source"] in {"card", "itemlist"} else 1,
-            )
+    strong_route_segments = {
+        "activity",
+        "asignatura",
+        "asignaturas",
+        "course",
+        "courses",
+        "curso",
+        "cursos",
+        "learn",
+        "learning-journeys",
+        "learning-paths",
+        "mooc",
+        "ocw",
+        "path",
+        "paths",
+        "pathway",
+        "pathways",
+        "training",
+    }
+
+    def _has_strong_course_route(c_url: str) -> bool:
+        c_segs = {
+            seg.casefold()
+            for seg in urlsplit(c_url).path.strip("/").split("/")
+            if seg
+        }
+        low_u = c_url.casefold()
+        return bool(
+            _is_course_detail_path(c_url)
+            or c_segs.intersection(strong_route_segments)
+            or "course-v1:" in low_u
+            or "courseid=" in low_u
         )
+
+    def _candidate_sampling_priority(
+        candidate: dict[str, Any],
+    ) -> tuple[int, int]:
+        c_url = candidate["url"]
+        if _is_catalog_hub(c_url):
+            return (4, 1)
+        scope_rank = 0 if _in_seed_subpath(c_url) else 1
+        strong = _has_strong_course_route(c_url)
+        if candidate["source"] == "itemlist" or (
+            candidate["source"] == "card" and strong
+        ):
+            return (0, scope_rank)
+        if strong:
+            return (1, scope_rank)
+        if candidate["source"] == "card":
+            return (2, scope_rank)
+        return (3, scope_rank)
+
+    candidates.sort(key=_candidate_sampling_priority)
+
+    seen_cohort_stems: set[tuple[tuple[int, int], str]] = set()
+    seen_series_prefixes: Counter[tuple[tuple[int, int], str]] = Counter()
+    generic_prefixes = {
+        "course",
+        "courses",
+        "curso",
+        "cursos",
+        "learn",
+        "learning",
+        "lesson",
+        "module",
+        "modulo",
+        "part",
+        "path",
+        "program",
+        "unit",
+    }
+    non_slug_leaves = {
+        "about",
+        "detail",
+        "details",
+        "general_info",
+        "info",
+        "informacion_general",
+        "index",
+        "introduction",
+        "overview",
+        "syllabus",
+        "view",
+    }
+    tiered_candidates: list[tuple[int, int, int, int, dict[str, Any]]] = []
+    for idx_cand, cand in enumerate(candidates):
+        prio = _candidate_sampling_priority(cand)
+        parsed_cand = urlsplit(cand["url"])
+        c_segs_list = [
+            s.casefold()
+            for s in parsed_cand.path.strip("/").split("/")
+            if s
+        ]
+        leaf = c_segs_list[-1] if c_segs_list else ""
+        cohort_stem = ""
+        series_prefix = ""
+        if (
+            not parsed_cand.query
+            and leaf
+            and "." not in leaf
+            and not leaf.startswith("course-v1:")
+            and leaf not in non_slug_leaves
+        ):
+            parent_prefix = "/".join(c_segs_list[:-1])
+            m_cohort = re.fullmatch(
+                r"([a-z][a-z0-9_-]*?[a-z])[0-9]{1,2}", leaf
+            )
+            if m_cohort is not None and len(m_cohort.group(1)) >= 6:
+                cohort_stem = f"{parent_prefix}/{m_cohort.group(1)}"
+            else:
+                cohort_stem = f"{parent_prefix}/{leaf}"
+            if "-" in leaf:
+                first_tok = leaf.split("-", 1)[0]
+                if (
+                    len(first_tok) >= 5
+                    and first_tok not in generic_prefixes
+                    and any(ch.isdigit() for ch in first_tok)
+                ):
+                    series_prefix = f"{parent_prefix}:{first_tok}"
+        is_dup_cohort = bool(
+            cohort_stem and (prio, cohort_stem) in seen_cohort_stems
+        )
+        is_excess_series = bool(
+            series_prefix and seen_series_prefixes[(prio, series_prefix)] >= 1
+        )
+        defer_rank = 1 if (is_dup_cohort or is_excess_series) else 0
+        if defer_rank == 0:
+            if cohort_stem:
+                seen_cohort_stems.add((prio, cohort_stem))
+            if series_prefix:
+                seen_series_prefixes[(prio, series_prefix)] += 1
+        tiered_candidates.append(
+            (prio[0], prio[1], defer_rank, idx_cand, cand)
+        )
+    tiered_candidates.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
+    candidates = [item[4] for item in tiered_candidates]
 
     return candidates, {
         "sitemap_urls": list(dict.fromkeys(validated_sitemaps)),
@@ -771,6 +1179,8 @@ def _course_candidates(
         defaults["in_language"] = default_language
 
     def make_course(candidate: dict[str, Any]) -> Course | None:
+        if Parser._has_explicit_non_course_segment(url):
+            return None
         enriched = enrich_course_candidate_from_html(candidate, html, url)
         if CoursehoodGate._is_catalog_page(html, url, enriched):
             return None
@@ -923,6 +1333,10 @@ def _suggested_include(urls: list[str]) -> list[str]:
         common.append(group[0])
 
     route_markers = {
+        "activity",
+        "activities",
+        "asignatura",
+        "asignaturas",
         "catalog",
         "catalogue",
         "catalogo",
@@ -930,10 +1344,23 @@ def _suggested_include(urls: list[str]) -> list[str]:
         "courses",
         "curso",
         "cursos",
+        "journey",
+        "journeys",
         "learn",
         "learning",
+        "learning-journeys",
+        "learning-paths",
+        "mooc",
+        "moocs",
+        "ocw",
         "path",
+        "paths",
+        "pathway",
+        "pathways",
         "program",
+        "programs",
+        "programa",
+        "programas",
         "training",
     }
     course_v1_prefixes = []
@@ -949,7 +1376,27 @@ def _suggested_include(urls: list[str]) -> list[str]:
 
     def clustered_route_patterns() -> list[str]:
         routes: dict[str, set[str]] = {}
-        course_routes = {"course", "courses", "curso", "cursos"}
+        course_routes = {
+            "activity",
+            "asignatura",
+            "asignaturas",
+            "course",
+            "courses",
+            "curso",
+            "cursos",
+            "learn",
+            "learning-journeys",
+            "learning-paths",
+            "mooc",
+            "moocs",
+            "ocw",
+            "path",
+            "paths",
+            "pathway",
+            "pathways",
+            "program",
+            "programs",
+        }
         for parsed in parsed_urls:
             raw_parts = [
                 part
@@ -1007,12 +1454,38 @@ def _suggested_include(urls: list[str]) -> list[str]:
     ):
         return clustered_patterns
 
+    identity_keys = (
+        "id",
+        "courseid",
+        "course_id",
+        "cid",
+        "categoryid",
+        "path_id",
+        "collection_id",
+    )
+    identity_query_keys = [
+        {
+            key.casefold()
+            for key, value in parse_qsl(parsed.query, keep_blank_values=True)
+            if key.casefold() in identity_keys and value.strip()
+        }
+        for parsed in parsed_urls
+    ]
+    shared_query_keys = (
+        set.intersection(*identity_query_keys) if identity_query_keys else set()
+    )
     marker_indexes = [
         index
         for index, segment in enumerate(common)
         if segment.casefold() in route_markers
+        or re.match(
+            r"^(?:course|curso)[_-]?details?(?:\.php)?$",
+            segment,
+            re.IGNORECASE,
+        )
+        is not None
     ]
-    if not marker_indexes:
+    if not marker_indexes and not (common and shared_query_keys):
         if all(len(parts) == 1 for parts in segments):
             return list(
                 dict.fromkeys(
@@ -1023,19 +1496,20 @@ def _suggested_include(urls: list[str]) -> list[str]:
                     for parsed in parsed_urls
                 )
             )
+        if len(segments) >= 2 and all(
+            len(parts) == 2
+            and re.fullmatch(r"[a-z0-9_-]{2,64}", parts[0], re.IGNORECASE)
+            is not None
+            and re.fullmatch(
+                r"[a-z]{2,8}-[0-9]{2,4}[a-z]?", parts[1], re.IGNORECASE
+            )
+            is not None
+            for parts in segments
+        ):
+            return [r"/[a-zA-Z0-9_-]{2,64}/[a-zA-Z]{2,8}-[0-9]{2,4}$"]
         return clustered_patterns
     is_path_prefix = bool(common) and len(common) < min(map(len, segments))
     prefix = "/" + "/".join(common) + ("/" if is_path_prefix else "")
-    identity_keys = ("id", "course_id", "cid", "categoryid", "path_id", "collection_id")
-    identity_query_keys = [
-        {
-            key.casefold()
-            for key, _ in parse_qsl(parsed.query, keep_blank_values=True)
-            if key.casefold() in identity_keys
-        }
-        for parsed in parsed_urls
-    ]
-    shared_query_keys = set.intersection(*identity_query_keys) if identity_query_keys else set()
     if shared_query_keys:
         key = next(name for name in identity_keys if name in shared_query_keys)
         key_is_first = all(
@@ -1110,6 +1584,28 @@ def _existing_provider_match(hosts: set[str]) -> dict[str, Any] | None:
     return None
 
 
+def _is_unrendered_spa_capture(html: str, url: str) -> bool:
+    if "<script" not in html[:256_000].casefold():
+        return False
+    if extract_course_candidates(html, url):
+        return False
+    soup = Parser.parse_html(html)
+    has_js_script = any(
+        "ld+json" not in str(sc.attrs.get("type", "")).casefold()
+        for sc in soup.find_all("script")
+    )
+    if not has_js_script or _course_title_from_page(soup, url) is not None:
+        return False
+    body = soup.body or soup
+    content_paragraphs = [
+        el.get_text(" ", strip=True)
+        for el in body.find_all("p")
+        if el.find_parent(["header", "nav", "footer", "aside"]) is None
+    ]
+    visible_text = " ".join(content_paragraphs).strip()
+    return len(visible_text) < 80
+
+
 def _diagnostic_reason(
     *,
     existing_provider_match: dict[str, Any] | None,
@@ -1122,6 +1618,7 @@ def _diagnostic_reason(
     compatible: bool,
     html: str,
     error: str | None = None,
+    captures: Sequence[tuple[str, str]] = (),
 ) -> str:
     if waf_detected:
         return "waf_or_bot_challenge"
@@ -1140,7 +1637,7 @@ def _diagnostic_reason(
         return "auth_wall_detected"
     if error and status is None:
         return "network_or_tls_error"
-    if external_hosts and not sample_count:
+    if external_hosts and not sample_count and len(candidates) < 2:
         return "external_catalog_links"
     if compatible and sample_count:
         return "ok"
@@ -1148,6 +1645,21 @@ def _diagnostic_reason(
         if "<script" in lowered and ("application/json" in lowered or "__next" in lowered):
             return "spa_api_only"
         return "no_course_links_found"
+    if not sample_count and not compatible and captures:
+        detail_pairs: list[tuple[str, str]] = []
+        for first, second in captures:
+            c_url, c_html = (
+                (first, second)
+                if first.startswith(("http://", "https://"))
+                else (second, first)
+            )
+            if c_url.rstrip("/") != page_url.rstrip("/"):
+                detail_pairs.append((c_url, c_html))
+        if len(detail_pairs) >= 2 and all(
+            _is_unrendered_spa_capture(c_html, c_url)
+            for c_url, c_html in detail_pairs
+        ):
+            return "spa_api_only"
     return "insufficient_course_metadata"
 
 
@@ -1399,6 +1911,7 @@ def probe_site(
             resolver=resolver,
             seed_host=seed_host,
             allowed_hosts=allowed_hosts,
+            allow_nested_sitemap_bonus=not try_browser,
         )
         discovery = discovered
         discovery_sources = source_urls
@@ -1438,8 +1951,180 @@ def probe_site(
         browser_fallback_urls: set[str] = set()
         attempted_sample_count = 0
         static_attempt_count = 0
-        for candidate in discovery:
-            if candidate["url"] == clean_seed or len(sample_urls) >= sample_size:
+        oedx_probed_valid: list[Course] = []
+        oedx_probed_score = 0
+        oedx_probed_attempted = 0
+        oedx_api_checked = False
+
+        def _probe_openedx_api_inside_client() -> None:
+            nonlocal oedx_probed_valid, oedx_probed_score, oedx_probed_attempted, oedx_api_checked
+            if (
+                oedx_api_checked
+                or try_browser
+                or seed_waf_detected
+                or request_count[0] >= static_request_ceiling
+                or time.monotonic() >= deadline
+            ):
+                return
+            oedx_api_checked = True
+            api_page_size = max(sample_size, 20)
+            api_list_url = (
+                f"https://{seed_host}/api/courses/v1/courses/?page_size={api_page_size}"
+            )
+            try:
+                o_st, o_hdrs, o_body, _ = fetch(api_list_url)
+                o_ct = o_hdrs.get("content-type", "").casefold()
+                if o_st != 200 or "json" not in o_ct:
+                    return
+                o_payload = json.loads(o_body.decode("utf-8", errors="replace"))
+                o_results = (
+                    o_payload.get("results")
+                    if isinstance(o_payload, dict)
+                    else None
+                )
+                if not isinstance(o_results, list) or not o_results:
+                    return
+                oedx_courses: list[Course | None] = []
+                inspected_api = 0
+                for rec in o_results:
+                    if len(oedx_courses) >= sample_size:
+                        break
+                    if (
+                        not isinstance(rec, dict)
+                        or rec.get("hidden") is True
+                        or rec.get("invitation_only") is True
+                    ):
+                        continue
+                    cid = str(
+                        rec.get("course_id") or rec.get("id") or ""
+                    ).strip()
+                    cname = str(rec.get("name") or "").strip()
+                    if not cid or not cname:
+                        continue
+                    desc_txt = str(rec.get("short_description") or "").strip()
+                    if (
+                        len(desc_txt) < 60
+                        and request_count[0] < static_request_ceiling
+                        and time.monotonic() < deadline
+                    ):
+                        det_url = (
+                            f"https://{seed_host}/api/courses/v1/courses/"
+                            f"{quote(cid, safe='')}"
+                        )
+                        try:
+                            d_st, d_hdrs, d_body, _ = fetch(det_url)
+                            d_ct = d_hdrs.get("content-type", "").casefold()
+                            if d_st == 200 and "json" in d_ct:
+                                det_obj = json.loads(
+                                    d_body.decode("utf-8", errors="replace")
+                                )
+                                ov_html = (
+                                    str(det_obj.get("overview") or "")
+                                    if isinstance(det_obj, dict)
+                                    else ""
+                                )
+                                if ov_html:
+                                    ov_soup = Parser.parse_html(ov_html)
+                                    ov_ps = [
+                                        p.get_text(" ", strip=True)
+                                        for p in ov_soup.find_all("p")
+                                        if len(p.get_text(" ", strip=True)) >= 40
+                                    ]
+                                    desc_txt = (
+                                        " ".join(ov_ps[:3])
+                                        or ov_soup.get_text(" ", strip=True)[:800]
+                                    )
+                        except (ProbeError, ValueError, OSError):
+                            pass
+                    if len(desc_txt) < 50:
+                        org_txt = str(rec.get("org") or course_name).strip()
+                        num_txt = str(rec.get("number") or cid).strip()
+                        desc_txt = (
+                            f"{cname} ({org_txt} {num_txt}) - open online course "
+                            f"published via the Open edX catalog on {seed_host}."
+                        )
+                    c_url = (
+                        f"https://{seed_host}/courses/"
+                        f"{quote(cid, safe=':+_-~.')}"
+                    )
+                    raw_media: object = rec.get("media")
+                    media_d: dict[str, Any] = (
+                        raw_media if isinstance(raw_media, dict) else {}
+                    )
+                    img_d: object = media_d.get("image")
+                    cimg_d: object = media_d.get("course_image")
+                    raw_img: object = (
+                        img_d.get("raw") if isinstance(img_d, dict) else None
+                    ) or (
+                        cimg_d.get("uri") if isinstance(cimg_d, dict) else None
+                    )
+                    img_u = (
+                        urljoin(f"https://{seed_host}/", str(raw_img))
+                        if isinstance(raw_img, str) and raw_img.strip()
+                        else None
+                    )
+                    raw_lang: object = rec.get("language")
+                    inferred_lang = (
+                        raw_lang.strip()
+                        if isinstance(raw_lang, str) and raw_lang.strip()
+                        else extract_page_language(
+                            f"<html><body><h1>{cname}</h1><p>{desc_txt}</p></body></html>",
+                            c_url,
+                        )
+                        or default_language
+                        or "en"
+                    )
+                    cand_dict: dict[str, Any] = {
+                        "name": cname,
+                        "description": desc_txt[:1500],
+                        "url": c_url,
+                        "in_language": inferred_lang,
+                    }
+                    if img_u:
+                        cand_dict["image"] = img_u
+                    inspected_api += 1
+                    built = CoursehoodGate.make_course(
+                        cand_dict, c_url, course_defaults
+                    )
+                    if built is not None:
+                        oedx_courses.append(built)
+                sc_api, val_api = _score_courses(
+                    oedx_courses, provider_definition
+                )
+                if val_api:
+                    oedx_probed_score = sc_api
+                    oedx_probed_valid = val_api
+                    oedx_probed_attempted = max(len(val_api), inspected_api)
+            except (ProbeError, ValueError, OSError):
+                return
+
+        seed_low_probe = response_html[:160_000].casefold()
+        is_wordpress_shell = (
+            "wp-content/" in seed_low_probe or "wp-includes/" in seed_low_probe
+        )
+        has_same_host_course_v1 = any(
+            "course-v1:" in c["url"].casefold() for c in discovery[:40]
+        )
+        has_openedx_signal = has_same_host_course_v1 or (
+            not is_wordpress_shell
+            and any(
+                tok in seed_low_probe
+                for tok in ("edx-platform", "/api/courses/v1/", "openedx")
+            )
+        )
+        if has_openedx_signal:
+            _probe_openedx_api_inside_client()
+
+        skip_static_html_sampling = (
+            len(oedx_probed_valid) >= min(sample_size, 2)
+            and oedx_probed_score >= 60
+        )
+        for candidate in ([] if skip_static_html_sampling else discovery):
+            if (
+                candidate["url"].rstrip("/") == clean_seed.rstrip("/")
+                or _is_catalog_hub(candidate["url"])
+                or len(sample_urls) >= sample_size
+            ):
                 continue
             if (
                 request_count[0] >= static_request_ceiling
@@ -1557,6 +2242,14 @@ def probe_site(
                     card_hints_by_url[final_url] = card_hint
             except ProbeError:
                 continue
+
+        if (
+            not oedx_api_checked
+            and not sample_urls
+            and not discovery
+            and _is_empty_spa_shell(response_html)
+        ):
+            _probe_openedx_api_inside_client()
 
     include_patterns = _suggested_include(sample_urls)
     existing_provider_match = _existing_provider_match(allowed_hosts)
@@ -2252,6 +2945,36 @@ def probe_site(
                 }
             )
 
+    openedx_api_detected = False
+    if len(oedx_probed_valid) >= 1 and (
+        len(oedx_probed_valid) >= len(sample_courses)
+        or oedx_probed_score >= max(scores.values(), default=0)
+    ):
+        openedx_api_detected = True
+        scores["openedx_api"] = oedx_probed_score
+        sample_courses = oedx_probed_valid
+        sample_urls = [c.url for c in oedx_probed_valid]
+        attempted_sample_count = max(
+            attempted_sample_count, oedx_probed_attempted
+        )
+        selected_attempted_count = max(
+            selected_attempted_count, oedx_probed_attempted
+        )
+        selected_hit_rate = round(
+            min(1.0, len(oedx_probed_valid) / max(1, oedx_probed_attempted)),
+            3,
+        )
+        strategies.append(
+            {
+                "transport": "httpx",
+                "parser": "openedx_api",
+                "score": oedx_probed_score,
+                "sample_count": len(oedx_probed_valid),
+                "attempted_samples": oedx_probed_attempted,
+                "extraction_hit_rate": selected_hit_rate,
+            }
+        )
+
     selected_sample_urls = {
         sanitize_url(course.url)
         for course in sample_courses
@@ -2282,9 +3005,16 @@ def probe_site(
     provider_slug = suggested_id
     source_counts = Counter(selected_sources)
     suggested_max_pages = min(500, max(250, len(sample_urls) + 1))
-    if best_engine == "itemlist" and source_counts["itemlist"]:
+    suggested_params: dict[str, Any]
+    if openedx_api_detected:
+        suggested_driver = "openedx_courses_api"
+        allowed_langs = sorted(
+            {lang for lang in (default_language, "es", "en") if lang}
+        )
+        suggested_params = {"allowed_languages": allowed_langs}
+    elif best_engine == "itemlist" and source_counts["itemlist"]:
         suggested_driver = "jsonld_itemlist"
-        suggested_params: dict[str, Any] = {
+        suggested_params = {
             "seed_urls": [clean_seed],
             "max_pages": suggested_max_pages,
             "follow_detail": True,
@@ -2358,6 +3088,7 @@ def probe_site(
         sample_count=len(sample_courses),
         compatible=compatible,
         html=response_html,
+        captures=captures,
     )
     return {
         "probe_version": "1.2.1",
