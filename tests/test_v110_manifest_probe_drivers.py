@@ -890,3 +890,246 @@ def test_declarative_drivers_tolerate_none_and_slotted_adapters(
     assert len(extracted_mut) == 1
     assert mutable_adapter.url_error_count == 1
     assert mutable_adapter.enumeration_complete is False
+
+
+
+def test_level1_parser_parse_html_shares_extractor_cached_soup() -> None:
+    from core.extractor import get_parsed_html
+    from core.parser import Parser
+
+    html = (
+        '<html lang="en"><head><title>Shared Tree</title></head>'
+        '<body><main><h1>Distributed Systems</h1>'
+        '<p>Consensus protocols, replication, and fault tolerance exercises.</p>'
+        '</main></body></html>'
+    )
+    soup_from_parser = Parser.parse_html(html)
+    soup_from_extractor = get_parsed_html(html).soup
+    assert soup_from_parser is soup_from_extractor
+
+
+def test_level1_html_catalog_remembers_info_host_only_after_login_wall(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import re
+    from types import SimpleNamespace
+
+    from core.manifest import ProviderDefinition
+    from schemas.models import Course
+
+    locked_root = "https://locked-moodle.example.test"
+    enrol_root = "https://enrol-moodle.example.test"
+    public_root = "https://public-moodle.example.test"
+
+    def _run_moodle_case(
+        root: str,
+        *,
+        mode: str,
+    ) -> tuple[list[str], list[Course]]:
+        seed_url = f"{root}/course/index.php?categoryid=1"
+        v1 = f"{root}/course/view.php?id=101"
+        v2 = f"{root}/course/view.php?id=102"
+        i1 = f"{root}/course/info.php?id=101"
+        i2 = f"{root}/course/info.php?id=102"
+        login_html = (
+            '<html><body><form action="/login/index.php">'
+            '<input type="password" name="password" /></form></body></html>'
+        )
+        enrol_sso_html = (
+            '<html><body><main><h1>Enrolment options</h1>'
+            '<a href="/auth/oidc/">Continue with institutional SSO</a>'
+            '</main></body></html>'
+        )
+        c1_html = (
+            '<html lang="en"><body><main><h1>Climate Policy 101</h1>'
+            '<p>Study international climate agreements, emissions accounting, '
+            'practical policy modules, and self-paced assessments.</p></main></body></html>'
+        )
+        c2_html = (
+            '<html lang="en"><body><main><h1>Urban Resilience 102</h1>'
+            '<p>Design resilient infrastructure, flood risk adaptation plans, '
+            'guided case studies, and final quizzes.</p></main></body></html>'
+        )
+        seed_html = (
+            f'<html><body><main>'
+            f'<div class="coursebox"><h3><a href="{v1}">Climate Policy 101</a></h3>'
+            f'<div class="summary"><p>Card summary for climate policy course with modules and quizzes.</p></div></div>'
+            f'<div class="coursebox"><h3><a href="{v2}">Urban Resilience 102</a></h3>'
+            f'<div class="summary"><p>Card summary for urban resilience course with case studies.</p></div></div>'
+            f'</main></body></html>'
+        )
+        pages = {
+            seed_url: seed_html,
+            v1: login_html if mode == "inline_login" else (enrol_sso_html if mode == "enrol_redirect" else c1_html),
+            v2: login_html if mode == "inline_login" else (enrol_sso_html if mode == "enrol_redirect" else c2_html),
+            i1: c1_html,
+            i2: c2_html,
+        }
+        requested: list[str] = []
+
+        class _MoodleCrawler:
+            def __init__(self, **kwargs: object) -> None:
+                del kwargs
+                self.last_final_url = ""
+                self.last_redirect_history: list[str] = []
+
+            def __enter__(self) -> _MoodleCrawler:
+                return self
+
+            def __exit__(self, *args: object) -> None:
+                del args
+
+            def _validate_safe_url(
+                self,
+                url: str,
+                allowed_hosts: object = None,
+                **kwargs: object,
+            ) -> str:
+                del allowed_hosts, kwargs
+                return url
+
+            def get(self, url: str, **kwargs: object) -> str:
+                del kwargs
+                requested.append(url)
+                if mode == "enrol_redirect" and url in {v1, v2}:
+                    cid = url.rsplit("=", 1)[-1]
+                    self.last_final_url = f"{root}/enrol/index.php?id={cid}"
+                    self.last_redirect_history = [url]
+                else:
+                    self.last_final_url = url
+                    self.last_redirect_history = []
+                return pages[url]
+
+        monkeypatch.setattr(drivers, "Crawler", _MoodleCrawler)
+        host = root.split("://", 1)[1]
+        escaped_root = re.escape(root)
+        provider = ProviderDefinition.model_validate(
+            {
+                "id": "moodle_probe_test",
+                "name": "Moodle Probe Test",
+                "base_url": seed_url,
+                "allowed_hosts": [host],
+                "default_language": "en",
+                "recommended_limit": 0,
+                "requires_browser": False,
+                "datacenter_waf_sensitive": False,
+                "strategies": [
+                    {
+                        "driver": "html_catalog",
+                        "params": {
+                            "seed_urls": [seed_url],
+                            "url_include": [
+                                rf"^{escaped_root}/course/view\.php\?id="
+                            ],
+                        },
+                    }
+                ],
+            }
+        )
+        runtime_params = {
+            **provider.strategies[0].params,
+            "remember_info_fallback_host": True,
+        }
+        adapter = SimpleNamespace(url_error_count=0, enumeration_complete=True)
+        out = list(
+            drivers.run_driver(
+                "html_catalog",
+                adapter,
+                seed_url,
+                provider,
+                runtime_params,
+                limit=2,
+                enable_modules=False,
+            )
+        )
+        assert len(out) == 2
+        return requested, out
+
+    locked_reqs, locked_out = _run_moodle_case(locked_root, mode="inline_login")
+    assert f"{locked_root}/course/view.php?id=101" in locked_reqs
+    assert f"{locked_root}/course/info.php?id=101" in locked_reqs
+    assert f"{locked_root}/course/view.php?id=102" not in locked_reqs
+    assert f"{locked_root}/course/info.php?id=102" in locked_reqs
+    assert [str(c.canonical_url) for c in locked_out] == [
+        f"{locked_root}/course/info.php?id=101",
+        f"{locked_root}/course/info.php?id=102",
+    ]
+
+    enrol_reqs, enrol_out = _run_moodle_case(enrol_root, mode="enrol_redirect")
+    assert f"{enrol_root}/course/view.php?id=101" in enrol_reqs
+    assert f"{enrol_root}/course/info.php?id=101" in enrol_reqs
+    assert f"{enrol_root}/course/view.php?id=102" not in enrol_reqs
+    assert f"{enrol_root}/course/info.php?id=102" in enrol_reqs
+    assert [str(c.canonical_url) for c in enrol_out] == [
+        f"{enrol_root}/course/info.php?id=101",
+        f"{enrol_root}/course/info.php?id=102",
+    ]
+
+    public_reqs, public_out = _run_moodle_case(public_root, mode="public")
+    assert f"{public_root}/course/view.php?id=101" in public_reqs
+    assert f"{public_root}/course/view.php?id=102" in public_reqs
+    assert f"{public_root}/course/info.php?id=101" not in public_reqs
+    assert f"{public_root}/course/info.php?id=102" not in public_reqs
+    assert [str(c.canonical_url) for c in public_out] == [
+        f"{public_root}/course/view.php?id=101",
+        f"{public_root}/course/view.php?id=102",
+    ]
+
+
+def test_level1_openlearn_chunked_parallel_prefetch_bounds_requests_with_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import threading
+    from types import SimpleNamespace
+
+    import providers.openlearn as ol_mod
+    from providers.openlearn import OpenLearnProvider
+
+    fetched: list[str] = []
+    lock = threading.Lock()
+
+    class _FastFakeCrawler:
+        def __init__(self, **kwargs: object) -> None:
+            del kwargs
+
+        def __enter__(self) -> _FastFakeCrawler:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            del args
+
+        def get_response(self, url: str, **kwargs: object) -> SimpleNamespace:
+            del kwargs
+            with lock:
+                fetched.append(url)
+            slug = url.rsplit("/", 2)[-2]
+            body = (
+                f'<html lang="en"><head><title>{slug}</title></head><body><main>'
+                f'<h1>Course {slug}</h1>'
+                f'<p>Comprehensive OpenLearn free course covering {slug} concepts, '
+                f'learning outcomes, activities, and statement of participation.</p>'
+                f'</main></body></html>'
+            )
+            return SimpleNamespace(text=body, url=url)
+
+        def get(self, url: str, **kwargs: object) -> str:
+            return str(self.get_response(url, **kwargs).text)
+
+    monkeypatch.setattr(ol_mod, "Crawler", _FastFakeCrawler)
+    prov = OpenLearnProvider()
+    prov._force_parallel_prefetch = True  # type: ignore[attr-defined]
+    urls = [
+        f"https://www.open.edu/openlearn/science/course-topic-{i}/content-section-0"
+        for i in range(1, 21)
+    ]
+    with _FastFakeCrawler() as main_crawler:
+        courses = list(
+            prov._iter_courses(
+                main_crawler,  # type: ignore[arg-type]
+                iter(urls),
+                limit=3,
+                skip_urls=None,
+            )
+        )
+    assert len(courses) == 3
+    assert len(fetched) == 3

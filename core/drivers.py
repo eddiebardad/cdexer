@@ -2040,6 +2040,8 @@ def _html_catalog(
         visited_navigation_urls: set[str] = set()
         browser_render_pagination_paths: set[tuple[str, str, str]] = set()
         emitted = 0
+        yielded_records = 0
+        target_records = limit
         navigation_pages = 0
 
         def enqueue_catalog_url(candidate: str, depth: int) -> None:
@@ -2069,6 +2071,7 @@ def _html_catalog(
             else None
         )
         prefer_info_hosts: set[str] = set()
+        probed_moodle_hosts: set[str] = set()
         prefetched_futures: dict[
             str, Future[str | NetworkError | ParsingError]
         ] = {}
@@ -2112,7 +2115,7 @@ def _html_catalog(
                 )
 
                 def records() -> Iterator[tuple[Course, str]]:
-                    nonlocal navigation_pages
+                    nonlocal navigation_pages, yielded_records
                     while detail_queue or navigation_queue:
                         if len(visited) >= max_queued_urls:
                             state["complete"] = False
@@ -2125,8 +2128,12 @@ def _html_catalog(
                             and len(detail_queue) < 96
                         )
                         if prefetcher is not None:
+                            remaining_target = max(
+                                1,
+                                target_records - yielded_records,
+                            )
                             window_cap = (
-                                max(1, min(32, limit - emitted))
+                                min(32, remaining_target)
                                 if limit > 0
                                 else 48
                             )
@@ -2156,6 +2163,15 @@ def _html_catalog(
                                         target_u in visited
                                         or cand_u in visited
                                         or target_u in prefetched_futures
+                                    ):
+                                        continue
+                                    cand_host = urlsplit(target_u).netloc.casefold()
+                                    if (
+                                        eff_u is None
+                                        and course_info_fallback_url(target_u)
+                                        is not None
+                                        and cand_host not in prefer_info_hosts
+                                        and cand_host not in probed_moodle_hosts
                                     ):
                                         continue
                                     cand_prof = _fallback_profile_params(
@@ -2206,8 +2222,10 @@ def _html_catalog(
                             )
                         if preferred_info_url is not None:
                             page_url = preferred_info_url
+                            prefetched_futures.pop(requested_url, None)
                         if requested_url in visited or page_url in visited:
                             prefetched_futures.pop(page_url, None)
+                            prefetched_futures.pop(requested_url, None)
                             continue
                         card_hint = (
                             card_hints_by_url.get(requested_url)
@@ -2273,6 +2291,15 @@ def _html_catalog(
                             )
                         )
                         used_browser_fallback = render_page
+                        can_use_main_response_api = (
+                            not render_page
+                            and not getattr(crawler, "render", False)
+                            and Crawler is _DEFAULT_CRAWLER
+                            and type(crawler) is _DEFAULT_CRAWLER
+                            and type(crawler).get is _DEFAULT_CRAWLER_GET
+                            and "get" not in crawler.__dict__
+                        )
+                        fetched_final_url = page_url
                         try:
                             if not render_page and page_url in prefetched_futures:
                                 cached_res = prefetched_futures.pop(
@@ -2283,6 +2310,15 @@ def _html_catalog(
                                 ):
                                     raise cached_res
                                 html = cached_res
+                            elif can_use_main_response_api:
+                                resp_page = crawler.get_response(
+                                    page_url,
+                                    expected_format="html",
+                                    allowed_hosts=provider.allowed_hosts,
+                                    reject_login_path=card_hint is None,
+                                )
+                                html = resp_page.text
+                                fetched_final_url = str(resp_page.url)
                             else:
                                 html = crawler.get(
                                     page_url,
@@ -2290,6 +2326,10 @@ def _html_catalog(
                                     expected_format="html",
                                     allowed_hosts=provider.allowed_hosts,
                                     reject_login_path=card_hint is None,
+                                )
+                                fetched_final_url = (
+                                    getattr(crawler, "last_final_url", "")
+                                    or page_url
                                 )
                         except (NetworkError, ParsingError) as exc:
                             if secondary_navigation_page:
@@ -2318,11 +2358,12 @@ def _html_catalog(
                                         pagination_path_key
                                     )
                             else:
-                                fallback_url = _remember_info_fallback(page_url)
+                                fallback_url = course_info_fallback_url(page_url)
                                 if (
                                     fallback_url is None
                                     or not _safe_course_url(crawler, provider, fallback_url)
                                 ):
+                                    probed_moodle_hosts.add(host_key)
                                     state["url_error_count"] += 1
                                     state["complete"] = False
                                     logger.warning(
@@ -2339,8 +2380,13 @@ def _html_catalog(
                                         allowed_hosts=provider.allowed_hosts,
                                         reject_login_path=True,
                                     )
+                                    _remember_info_fallback(page_url)
+                                    probed_moodle_hosts.add(host_key)
+                                    visited.add(fallback_url)
                                     page_url = fallback_url
+                                    fetched_final_url = fallback_url
                                 except (NetworkError, ParsingError) as fallback_exc:
+                                    probed_moodle_hosts.add(host_key)
                                     state["url_error_count"] += 1
                                     state["complete"] = False
                                     logger.warning(
@@ -2410,10 +2456,81 @@ def _html_catalog(
                         profile_params = _fallback_profile_params(params, page_url)
                         matches_detail_profile = _matches_profile_url(page_url, profile_params)
                         potential_info_fallback = (
-                            _remember_info_fallback(requested_url)
+                            course_info_fallback_url(requested_url)
                             if page_url == requested_url
                             else None
                         )
+                        if potential_info_fallback is not None:
+                            final_fetched_url = fetched_final_url or page_url
+                            final_fetched_path = urlsplit(
+                                final_fetched_url
+                            ).path.casefold()
+                            req_fetched_path = urlsplit(
+                                requested_url
+                            ).path.casefold()
+                            redirected_to_gate = (
+                                final_fetched_path != req_fetched_path
+                                and any(
+                                    seg in final_fetched_path
+                                    for seg in ("/login", "/enrol", "/auth")
+                                )
+                            )
+                            if (
+                                redirected_to_gate
+                                or CoursehoodGate._is_login_wall(
+                                    html, final_fetched_url
+                                )
+                                or CoursehoodGate._is_login_wall(
+                                    html, requested_url
+                                )
+                            ):
+                                fallback_url = potential_info_fallback
+                                if _safe_course_url(
+                                    crawler, provider, fallback_url
+                                ):
+                                    try:
+                                        fallback_html = crawler.get(
+                                            fallback_url,
+                                            render=False,
+                                            expected_format="html",
+                                            allowed_hosts=provider.allowed_hosts,
+                                            reject_login_path=True,
+                                        )
+                                    except (NetworkError, ParsingError) as exc:
+                                        probed_moodle_hosts.add(host_key)
+                                        logger.warning(
+                                            "HTML course info fallback skipped url=%s error=%s",
+                                            fallback_url,
+                                            exc,
+                                        )
+                                    else:
+                                        if not CoursehoodGate._is_login_wall(
+                                            fallback_html, fallback_url
+                                        ):
+                                            _remember_info_fallback(
+                                                requested_url
+                                            )
+                                            visited.add(fallback_url)
+                                            page_url = fallback_url
+                                            parsed_page_url = urlsplit(page_url)
+                                            profile_params = (
+                                                _fallback_profile_params(
+                                                    params,
+                                                    fallback_url,
+                                                )
+                                            )
+                                            matches_detail_profile = (
+                                                _matches_profile_url(
+                                                    page_url, profile_params
+                                                )
+                                            )
+                                            html = fallback_html
+                                            potential_info_fallback = None
+                                        probed_moodle_hosts.add(host_key)
+                                else:
+                                    probed_moodle_hosts.add(host_key)
+                            else:
+                                probed_moodle_hosts.add(host_key)
                         active_badge_index: tuple[set[str], set[str]] | None = None
                         if (
                             (matches_detail_profile or potential_info_fallback is not None)
@@ -2465,48 +2582,8 @@ def _html_catalog(
                             if (matches_detail_profile or potential_info_fallback is not None)
                             else None
                         )
-                        if (
-                            parsed is None
-                            and potential_info_fallback is not None
-                            and CoursehoodGate._is_login_wall(html, requested_url)
-                        ):
-                            fallback_url = potential_info_fallback
-                            if (
-                                fallback_url is not None
-                                and _safe_course_url(crawler, provider, fallback_url)
-                            ):
-                                try:
-                                    fallback_html = crawler.get(
-                                        fallback_url,
-                                        render=False,
-                                        expected_format="html",
-                                        allowed_hosts=provider.allowed_hosts,
-                                        reject_login_path=True,
-                                    )
-                                except (NetworkError, ParsingError) as exc:
-                                    logger.warning(
-                                        "HTML course info fallback skipped url=%s error=%s",
-                                        fallback_url,
-                                        exc,
-                                    )
-                                else:
-                                    page_url = fallback_url
-                                    profile_params = _fallback_profile_params(
-                                        params,
-                                        fallback_url,
-                                    )
-                                    html = fallback_html
-                                    parsed = CoursehoodGate.parse_page(
-                                        html,
-                                        page_url,
-                                        _course_defaults(provider),
-                                        profile_params,
-                                        allow_dom_fallback=bool(
-                                            params.get("allow_dom_fallback", True)
-                                        ),
-                                        card_hint=card_hint,
-                                    )
                         if parsed is not None and _matches_profile_url(page_url, profile_params):
+                            yielded_records += 1
                             yield parsed
                             continue
                         if depth >= 2:
@@ -2600,11 +2677,15 @@ def _html_catalog(
                         )
                         if quality_valid_count < remaining and not exhausted:
                             batch_size = remaining - quality_valid_count
+                            target_records = yielded_records + batch_size
                             continue
                         for course in filtered_courses:
                             yield course
                         emitted += quality_valid_count
                         if emitted >= limit:
+                            for pending_fut in prefetched_futures.values():
+                                pending_fut.cancel()
+                            prefetched_futures.clear()
                             state["complete"] = False
                             break
                         if exhausted:

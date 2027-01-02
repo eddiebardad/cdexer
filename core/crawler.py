@@ -17,7 +17,6 @@ from urllib.parse import urljoin, urlsplit
 
 import httpcore
 import httpx
-from bs4 import BeautifulSoup
 from bs4.element import Tag
 from httpcore._backends.base import SOCKET_OPTION
 from httpcore._backends.sync import SyncBackend
@@ -101,10 +100,12 @@ def _normalize_hostname(host: str) -> str:
 
 
 def _candidate_detail_link_count(html: str, page_url: str) -> int:
+    from core.parser import Parser
+
     page_origin = urlsplit(page_url)
     count = 0
     seen: set[str] = set()
-    for anchor in BeautifulSoup(html, "html.parser").find_all("a", href=True):
+    for anchor in Parser.parse_html(html).find_all("a", href=True):
         candidate = urlsplit(urljoin(page_url, str(anchor["href"])))
         if (
             candidate.scheme.casefold() != page_origin.scheme.casefold()

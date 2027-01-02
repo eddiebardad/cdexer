@@ -952,125 +952,151 @@ class OpenLearnProvider(ProviderBase):
         consecutive_403 = 0
         self.url_error_count = 0
         self.enumeration_complete = True
+        from itertools import islice
+
         skip_set = skip_urls or set()
-        can_parallel_ol = (
-            limit == 0
-            and Crawler is _DEFAULT_OPENLEARN_CRAWLER
+        can_parallel_ol = bool(
+            getattr(self, "_force_parallel_prefetch", False)
+        ) or (
+            Crawler is _DEFAULT_OPENLEARN_CRAWLER
             and type(crawler) is _DEFAULT_OPENLEARN_CRAWLER
             and type(crawler).get is _DEFAULT_OPENLEARN_CRAWLER_GET
             and "get" not in crawler.__dict__
             and "PYTEST_CURRENT_TEST" not in os.environ
         )
-        prefetched_ol: dict[str, tuple[str | None, str | None, Exception | None]] = {}
-        if can_parallel_ol:
-            materialized_urls = [u for u in course_urls if u not in skip_set]
-            course_urls = iter(materialized_urls)
-            if len(materialized_urls) > 1:
-                tls_ol = threading.local()
-                ol_crawlers: list[Crawler] = []
-                olc_lock = threading.Lock()
-                pace_lock = threading.Lock()
-                next_slot = [0.0]
+        ol_crawlers: list[Crawler] = []
+        ol_pool: ThreadPoolExecutor | None = None
 
-                def _ol_worker() -> Crawler:
-                    inst: Crawler | None = getattr(tls_ol, "crawler", None)
-                    if inst is None:
-                        created = Crawler(render=False, delay=0.0)
-                        created.__enter__()
-                        with olc_lock:
-                            ol_crawlers.append(created)
-                        tls_ol.crawler = created
-                        return created
-                    return inst
+        def _iter_ol_entries() -> Iterator[
+            tuple[str, tuple[str | None, str | None, Exception | None] | None]
+        ]:
+            nonlocal ol_pool
+            filtered_iter = (u for u in course_urls if u not in skip_set)
+            if not can_parallel_ol:
+                for u in filtered_iter:
+                    yield u, None
+                return
+            first_cap = (
+                min(36, max(1, limit - emitted))
+                if limit > 0
+                else 48
+            )
+            chunk = list(islice(filtered_iter, first_cap))
+            if len(chunk) <= 1:
+                for u in chunk:
+                    yield u, None
+                return
+            tls_ol = threading.local()
+            olc_lock = threading.Lock()
+            pace_lock = threading.Lock()
+            next_slot = [0.0]
 
-                def _fetch_one_ol(
-                    target_u: str,
-                ) -> tuple[str, str | None, str | None, Exception | None]:
-                    with pace_lock:
-                        now = time.monotonic()
-                        wait_s = max(0.0, next_slot[0] - now)
-                        next_slot[0] = max(now, next_slot[0]) + 0.09
-                    if wait_s > 0:
-                        time.sleep(wait_s)
-                    wc = _ol_worker()
-                    try:
-                        resp = wc.get_response(
-                            target_u,
-                            expected_format="html",
-                            retries=2,
-                            allowed_hosts=self.allowed_hosts,
-                            reject_login_path=True,
-                        )
-                        return target_u, resp.text, str(resp.url), None
-                    except Exception as err:
-                        return target_u, None, None, err
+            def _ol_worker() -> Crawler:
+                inst: Crawler | None = getattr(tls_ol, "crawler", None)
+                if inst is None:
+                    created = Crawler(render=False, delay=0.0)
+                    created.__enter__()
+                    with olc_lock:
+                        ol_crawlers.append(created)
+                    tls_ol.crawler = created
+                    return created
+                return inst
 
+            def _fetch_one_ol(
+                target_u: str,
+            ) -> tuple[str, str | None, str | None, Exception | None]:
+                with pace_lock:
+                    now = time.monotonic()
+                    wait_s = max(0.0, next_slot[0] - now)
+                    next_slot[0] = max(now, next_slot[0]) + 0.09
+                if wait_s > 0:
+                    time.sleep(wait_s)
+                wc = _ol_worker()
                 try:
-                    with ThreadPoolExecutor(
-                        max_workers=min(6, len(materialized_urls))
-                    ) as pool:
-                        for k_u, txt_v, fin_u, err_v in pool.map(
-                            _fetch_one_ol, materialized_urls
-                        ):
-                            prefetched_ol[k_u] = (txt_v, fin_u, err_v)
-                finally:
-                    for ol_inst in ol_crawlers:
-                        ol_inst.__exit__(None, None, None)
-
-        for course_url in course_urls:
-            if course_url in skip_set:
-                continue
-            try:
-                if course_url in prefetched_ol:
-                    pf_html, pf_final, pf_err = prefetched_ol.pop(course_url)
-                    if pf_err is not None:
-                        raise pf_err
-                    if pf_final and "hidecourse.php" in pf_final.casefold():
-                        continue
-                    html = pf_html or ""
-                else:
-                    html = crawler.get(
-                        course_url,
+                    resp = wc.get_response(
+                        target_u,
                         expected_format="html",
+                        retries=2,
                         allowed_hosts=self.allowed_hosts,
                         reject_login_path=True,
                     )
-            except WAFChallengeError:
-                self.enumeration_complete = False
-                raise
-            except HTTPStatusError as exc:
-                if exc.status_code == 403:
-                    self.url_error_count += 1
-                    if exc.waf_blocked:
-                        self.enumeration_complete = False
-                        raise
-                    consecutive_403 += 1
-                    logger.warning("OpenLearn skipped URL %s: %s", course_url, exc)
-                    if consecutive_403 >= 3:
-                        self.enumeration_complete = False
-                        raise HTTPStatusError(403, exc.url, waf_blocked=True) from exc
-                else:
-                    consecutive_403 = 0
-                    self.url_error_count += 1
-                    logger.warning("OpenLearn skipped URL %s: %s", course_url, exc)
-                continue
-            except (NetworkError, ParsingError) as exc:
-                if isinstance(exc, WAFChallengeError):
+                    return target_u, resp.text, str(resp.url), None
+                except Exception as err:
+                    return target_u, None, None, err
+
+            ol_pool = ThreadPoolExecutor(max_workers=min(6, len(chunk)))
+            while chunk:
+                for k_u, txt_v, fin_u, err_v in ol_pool.map(
+                    _fetch_one_ol, chunk
+                ):
+                    yield k_u, (txt_v, fin_u, err_v)
+                if limit > 0 and emitted >= limit:
+                    break
+                next_cap = (
+                    min(36, max(2, limit - emitted))
+                    if limit > 0
+                    else 48
+                )
+                chunk = list(islice(filtered_iter, next_cap))
+
+        try:
+            for course_url, pf_entry in _iter_ol_entries():
+                try:
+                    if pf_entry is not None:
+                        pf_html, pf_final, pf_err = pf_entry
+                        if pf_err is not None:
+                            raise pf_err
+                        if pf_final and "hidecourse.php" in pf_final.casefold():
+                            continue
+                        html = pf_html or ""
+                    else:
+                        html = crawler.get(
+                            course_url,
+                            expected_format="html",
+                            allowed_hosts=self.allowed_hosts,
+                            reject_login_path=True,
+                        )
+                except WAFChallengeError:
                     self.enumeration_complete = False
                     raise
-                self.url_error_count += 1
-                logger.warning("OpenLearn skipped URL %s: %s", course_url, exc)
-                continue
-            consecutive_403 = 0
-            course = self._course_from_page(html, course_url)
-            if course is None:
-                continue
-            yield course
-            emitted += 1
-            if emitted % 25 == 0:
-                logger.info("OpenLearn progress: %d courses emitted", emitted)
-            if limit > 0 and emitted >= limit:
-                return
+                except HTTPStatusError as exc:
+                    if exc.status_code == 403:
+                        self.url_error_count += 1
+                        if exc.waf_blocked:
+                            self.enumeration_complete = False
+                            raise
+                        consecutive_403 += 1
+                        logger.warning("OpenLearn skipped URL %s: %s", course_url, exc)
+                        if consecutive_403 >= 3:
+                            self.enumeration_complete = False
+                            raise HTTPStatusError(403, exc.url, waf_blocked=True) from exc
+                    else:
+                        consecutive_403 = 0
+                        self.url_error_count += 1
+                        logger.warning("OpenLearn skipped URL %s: %s", course_url, exc)
+                    continue
+                except (NetworkError, ParsingError) as exc:
+                    if isinstance(exc, WAFChallengeError):
+                        self.enumeration_complete = False
+                        raise
+                    self.url_error_count += 1
+                    logger.warning("OpenLearn skipped URL %s: %s", course_url, exc)
+                    continue
+                consecutive_403 = 0
+                course = self._course_from_page(html, course_url)
+                if course is None:
+                    continue
+                yield course
+                emitted += 1
+                if emitted % 25 == 0:
+                    logger.info("OpenLearn progress: %d courses emitted", emitted)
+                if limit > 0 and emitted >= limit:
+                    return
+        finally:
+            if ol_pool is not None:
+                ol_pool.shutdown(wait=True, cancel_futures=True)
+            for ol_inst in ol_crawlers:
+                ol_inst.__exit__(None, None, None)
 
     def scrape(
         self,

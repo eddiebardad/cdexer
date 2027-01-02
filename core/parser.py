@@ -534,7 +534,7 @@ _REGION_MAIN_ID_RE = re.compile("region-main", re.I)
 class Parser:
     @staticmethod
     def parse_html(html: str) -> BeautifulSoup:
-        return BeautifulSoup(html, _HTML_TREE_PARSER)
+        return get_parsed_html(html).soup
 
     @staticmethod
     def extract_json_ld(soup: BeautifulSoup) -> list[dict[str, Any]]:
