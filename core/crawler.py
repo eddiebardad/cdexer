@@ -675,10 +675,23 @@ class Crawler:
         max_bytes: int | None = None,
         allowed_hosts: Collection[str] | None = None,
         reject_login_path: bool = False,
+        allow_not_modified: bool = False,
         **kwargs: Any,
     ) -> httpx.Response:
         """Return a bounded HTTP response, including its validated final URL."""
         byte_limit = self.max_response_bytes if max_bytes is None else max_bytes
+        if allow_not_modified:
+            return self._get_http_response(
+                url,
+                headers,
+                expected_format=expected_format,
+                retries=retries,
+                max_bytes=byte_limit,
+                allowed_hosts=allowed_hosts,
+                reject_login_path=reject_login_path,
+                allow_not_modified=True,
+                **kwargs,
+            )
         return self._get_http_response(
             url,
             headers,
@@ -699,6 +712,7 @@ class Crawler:
         max_bytes: int | None = None,
         allowed_hosts: Collection[str] | None = None,
         reject_login_path: bool = False,
+        allow_not_modified: bool = False,
         **kwargs: Any,
     ) -> httpx.Response:
         max_bytes = self.max_response_bytes if max_bytes is None else max_bytes
@@ -772,7 +786,14 @@ class Crawler:
                 if delay >= 0 and delay < deadline - time.monotonic():
                     time.sleep(delay)
                     continue
-            ResponseGuard.validate(response, expected_format=expected_format)
+            if allow_not_modified:
+                ResponseGuard.validate(
+                    response,
+                    expected_format=expected_format,
+                    allow_not_modified=True,
+                )
+            else:
+                ResponseGuard.validate(response, expected_format=expected_format)
             return response
 
         raise NetworkError(f"Request failed for {url}")
@@ -1054,8 +1075,11 @@ class ResponseGuard:
         response: httpx.Response,
         *,
         expected_format: ExpectedFormat | None = None,
+        allow_not_modified: bool = False,
     ) -> None:
         status = response.status_code
+        if allow_not_modified and status == 304:
+            return
         challenge = ResponseGuard.is_waf_challenge(response)
         if challenge and status < 400:
             raise WAFChallengeError(str(response.url))

@@ -44,6 +44,7 @@ from core.extractor import (
     resolve_fallback_language,
     strip_consortium_attribution_for_category,
 )
+from core.http_cache import ConditionalHttpCache
 from core.manifest import (
     ProviderDefinition,
     _compile_safe_pattern,
@@ -72,6 +73,7 @@ MAX_SITEMAP_URLS = 50_000
 MAX_HTML_CATALOG_URLS = 5_000
 _DEFAULT_CRAWLER = Crawler
 _DEFAULT_CRAWLER_GET = Crawler.get
+_DEFAULT_CRAWLER_GET_RESPONSE = Crawler.get_response
 
 Driver = Callable[
     [Any, str, ProviderDefinition, dict[str, Any], int, bool],
@@ -1682,6 +1684,11 @@ class _StaticHtmlPrefetcher:
         self._redirects: dict[str, tuple[str, float]] = {}
         self._redirects_dirty = False
         self._load_redirects()
+        self._http_cache: ConditionalHttpCache | None = (
+            ConditionalHttpCache(cache_dir / "http_cache.sqlite3")
+            if cache_dir is not None
+            else None
+        )
 
     def _load_redirects(self) -> None:
         if self._cache_file is None or not self._cache_file.is_file():
@@ -1778,6 +1785,8 @@ class _StaticHtmlPrefetcher:
         with self._lock:
             self._stack.close()
         self._save_redirects()
+        if self._http_cache is not None:
+            self._http_cache.close()
 
     def _fetch(
         self,
@@ -1796,16 +1805,51 @@ class _StaticHtmlPrefetcher:
             and type(wc).get is _DEFAULT_CRAWLER_GET
             and "get" not in wc.__dict__
         )
+        http_cache = (
+            self._http_cache
+            if (
+                can_use_response_api
+                and self._http_cache is not None
+                and type(wc).get_response is _DEFAULT_CRAWLER_GET_RESPONSE
+                and "get_response" not in wc.__dict__
+            )
+            else None
+        )
         if can_use_response_api:
             cached_dst = self._cached_redirect_for(target_url)
             if cached_dst is not None:
+                cond_dst = (
+                    http_cache.get_entry(cached_dst)
+                    if http_cache is not None
+                    else None
+                )
+                if (
+                    http_cache is not None
+                    and cond_dst is not None
+                    and http_cache.is_fresh(cond_dst)
+                ):
+                    return cond_dst.body
+                cond_dst_hdrs = (
+                    cond_dst.conditional_headers()
+                    if cond_dst is not None
+                    else {}
+                )
                 try:
                     resp_cached = wc.get_response(
                         cached_dst,
+                        headers=cond_dst_hdrs or None,
                         expected_format="html",
                         allowed_hosts=self._allowed_hosts,
                         reject_login_path=reject_login,
+                        allow_not_modified=bool(cond_dst_hdrs),
                     )
+                    if (
+                        cond_dst is not None
+                        and getattr(resp_cached, "status_code", 200) == 304
+                    ):
+                        if http_cache is not None:
+                            http_cache.touch(cached_dst, also_url=target_url)
+                        return cond_dst.body
                     fin_cached = str(resp_cached.url)
                     if (
                         resp_cached.history
@@ -1816,16 +1860,51 @@ class _StaticHtmlPrefetcher:
                         and fin_cached != cached_dst
                     ):
                         self._record_permanent_redirect(target_url, fin_cached)
+                    if http_cache is not None:
+                        http_cache.put_response(
+                            cached_dst,
+                            final_url=fin_cached,
+                            headers=getattr(resp_cached, "headers", {}),
+                            body=resp_cached.text,
+                        )
                     return resp_cached.text
                 except (NetworkError, ParsingError):
                     self._invalidate_redirect(target_url)
+            cond_entry = (
+                http_cache.get_entry(target_url)
+                if http_cache is not None
+                else None
+            )
+            if (
+                http_cache is not None
+                and cond_entry is not None
+                and http_cache.is_fresh(cond_entry)
+            ):
+                return cond_entry.body
+            cond_hdrs = (
+                cond_entry.conditional_headers()
+                if cond_entry is not None
+                else {}
+            )
             try:
                 resp = wc.get_response(
                     target_url,
+                    headers=cond_hdrs or None,
                     expected_format="html",
                     allowed_hosts=self._allowed_hosts,
                     reject_login_path=reject_login,
+                    allow_not_modified=bool(cond_hdrs),
                 )
+                if (
+                    cond_entry is not None
+                    and getattr(resp, "status_code", 200) == 304
+                ):
+                    if http_cache is not None:
+                        http_cache.touch(
+                            target_url,
+                            also_url=cond_entry.final_url,
+                        )
+                    return cond_entry.body
                 fin_u = str(resp.url)
                 if (
                     resp.history
@@ -1833,6 +1912,13 @@ class _StaticHtmlPrefetcher:
                     and fin_u != target_url
                 ):
                     self._record_permanent_redirect(target_url, fin_u)
+                if http_cache is not None:
+                    http_cache.put_response(
+                        target_url,
+                        final_url=fin_u,
+                        headers=getattr(resp, "headers", {}),
+                        body=resp.text,
+                    )
                 return resp.text
             except (NetworkError, ParsingError) as exc:
                 return exc

@@ -13,6 +13,7 @@ import urllib.parse
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime
+from pathlib import Path
 from typing import Any, ClassVar
 
 from bs4 import BeautifulSoup
@@ -36,6 +37,7 @@ from core.extractor import (
     extract_open_graph_metadata,
     get_parsed_html,
 )
+from core.http_cache import ConditionalHttpCache
 from core.manifest import resolve_provider_access_type
 from core.quality import is_placeholder_course_title
 from schemas.models import AccessType, Course
@@ -46,6 +48,7 @@ from .base import ProviderBase
 logger = get_logger(__name__)
 _DEFAULT_OPENLEARN_CRAWLER = Crawler
 _DEFAULT_OPENLEARN_CRAWLER_GET = Crawler.get
+_DEFAULT_OPENLEARN_CRAWLER_GET_RESPONSE = Crawler.get_response
 
 _BROWSER_FETCH_SCRIPT = """async ({url, timeoutMs, maxBytes}) => {
   const controller = new AbortController();
@@ -947,6 +950,7 @@ class OpenLearnProvider(ProviderBase):
         *,
         limit: int,
         skip_urls: set[str] | None,
+        cache_dir: str | None = None,
     ) -> Iterator[Course]:
         emitted = 0
         consecutive_403 = 0
@@ -966,6 +970,16 @@ class OpenLearnProvider(ProviderBase):
         )
         ol_crawlers: list[Crawler] = []
         ol_pool: ThreadPoolExecutor | None = None
+        ol_http_cache: ConditionalHttpCache | None = (
+            ConditionalHttpCache(Path(cache_dir) / "http_cache.sqlite3")
+            if (
+                isinstance(cache_dir, str)
+                and cache_dir.strip()
+                and Crawler is _DEFAULT_OPENLEARN_CRAWLER
+                and Crawler.get_response is _DEFAULT_OPENLEARN_CRAWLER_GET_RESPONSE
+            )
+            else None
+        )
 
         def _iter_ol_entries() -> Iterator[
             tuple[str, tuple[str | None, str | None, Exception | None] | None]
@@ -1012,15 +1026,42 @@ class OpenLearnProvider(ProviderBase):
                 if wait_s > 0:
                     time.sleep(wait_s)
                 wc = _ol_worker()
+                cond_entry = (
+                    ol_http_cache.get_entry(target_u)
+                    if ol_http_cache is not None
+                    else None
+                )
+                cond_hdrs = (
+                    cond_entry.conditional_headers()
+                    if cond_entry is not None
+                    else {}
+                )
                 try:
                     resp = wc.get_response(
                         target_u,
+                        headers=cond_hdrs or None,
                         expected_format="html",
                         retries=2,
                         allowed_hosts=self.allowed_hosts,
                         reject_login_path=True,
+                        allow_not_modified=bool(cond_hdrs),
                     )
-                    return target_u, resp.text, str(resp.url), None
+                    if (
+                        cond_entry is not None
+                        and getattr(resp, "status_code", 200) == 304
+                    ):
+                        if ol_http_cache is not None:
+                            ol_http_cache.touch(target_u)
+                        return target_u, cond_entry.body, cond_entry.final_url, None
+                    fin_u = str(resp.url)
+                    if ol_http_cache is not None:
+                        ol_http_cache.put_response(
+                            target_u,
+                            final_url=fin_u,
+                            headers=getattr(resp, "headers", {}),
+                            body=resp.text,
+                        )
+                    return target_u, resp.text, fin_u, None
                 except Exception as err:
                     return target_u, None, None, err
 
@@ -1097,6 +1138,8 @@ class OpenLearnProvider(ProviderBase):
                 ol_pool.shutdown(wait=True, cancel_futures=True)
             for ol_inst in ol_crawlers:
                 ol_inst.__exit__(None, None, None)
+            if ol_http_cache is not None:
+                ol_http_cache.close()
 
     def scrape(
         self,
@@ -1108,7 +1151,6 @@ class OpenLearnProvider(ProviderBase):
         skip_urls: set[str] | None = None,
         cache_dir: str | None = None,
     ) -> Iterator[Course]:
-        del cache_dir
         with Crawler() as crawler:
             if self._is_course_url(url):
                 yield from self._iter_courses(
@@ -1116,6 +1158,7 @@ class OpenLearnProvider(ProviderBase):
                     iter([url]),
                     limit=limit,
                     skip_urls=skip_urls,
+                    cache_dir=cache_dir,
                 )
                 return
 
@@ -1141,6 +1184,7 @@ class OpenLearnProvider(ProviderBase):
                 course_urls,
                 limit=limit,
                 skip_urls=skip_urls,
+                cache_dir=cache_dir,
             )
 
     def scrape_strategy(
@@ -1154,7 +1198,6 @@ class OpenLearnProvider(ProviderBase):
         cache_dir: str | None = None,
     ) -> Iterator[Course]:
         """Run one OpenLearn discovery strategy without hiding its fallback boundary."""
-        del cache_dir
         if strategy == "browser":
             yield from self._scrape_browser_strategy(
                 url,
@@ -1171,6 +1214,7 @@ class OpenLearnProvider(ProviderBase):
                     iter([url]),
                     limit=limit,
                     skip_urls=skip_urls,
+                    cache_dir=cache_dir,
                 )
                 return
 
@@ -1199,6 +1243,7 @@ class OpenLearnProvider(ProviderBase):
                 course_urls,
                 limit=limit,
                 skip_urls=skip_urls,
+                cache_dir=cache_dir,
             )
 
     url_error_count: int = 0

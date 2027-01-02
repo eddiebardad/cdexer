@@ -1203,3 +1203,222 @@ def test_phase_a_parsed_html_ring_retains_six_documents() -> None:
     soups_second = [get_parsed_html(h).soup for h in docs]
     for s1, s2 in zip(soups_first, soups_second, strict=True):
         assert s1 is s2
+
+
+
+def test_phase_b_sqlite_conditional_http_cache_304_and_200_refresh(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import httpx
+
+    from core.drivers import _StaticHtmlPrefetcher
+
+    url = "https://cache-course.example.test/courses/distributed-ai"
+    html_v1 = "<html><body><h1>Distributed AI v1</h1></body></html>"
+    html_v2 = "<html><body><h1>Distributed AI v2 Updated</h1></body></html>"
+    etag_box: list[str] = ['"v1-tag"']
+    body_box: list[str] = [html_v1]
+    counts: dict[str, int] = {"c200": 0, "c304": 0}
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        inm = request.headers.get("if-none-match")
+        if inm == etag_box[0]:
+            counts["c304"] += 1
+            return httpx.Response(304, headers={"ETag": etag_box[0]})
+        counts["c200"] += 1
+        return httpx.Response(
+            200,
+            text=body_box[0],
+            headers={
+                "Content-Type": "text/html; charset=utf-8",
+                "ETag": etag_box[0],
+            },
+        )
+
+    monkeypatch.setattr(
+        "core.crawler.Crawler._validate_safe_url",
+        lambda self, target, *a, **kw: target,
+    )
+    monkeypatch.setattr(
+        "core.crawler.Crawler._new_pinned_transport",
+        lambda self: httpx.MockTransport(_handler),
+    )
+
+    with _StaticHtmlPrefetcher(
+        ["cache-course.example.test"],
+        delay=0.0,
+        max_workers=2,
+        cache_dir=tmp_path,
+    ) as pf1:
+        assert pf1.fetch_batch([(url, True)])[url] == html_v1
+    assert counts == {"c200": 1, "c304": 0}
+    assert (tmp_path / "http_cache.sqlite3").is_file()
+
+    with _StaticHtmlPrefetcher(
+        ["cache-course.example.test"],
+        delay=0.0,
+        max_workers=2,
+        cache_dir=tmp_path,
+    ) as pf2:
+        assert pf2.fetch_batch([(url, True)])[url] == html_v1
+    assert counts == {"c200": 1, "c304": 1}
+
+    etag_box[0] = '"v2-tag"'
+    body_box[0] = html_v2
+    with _StaticHtmlPrefetcher(
+        ["cache-course.example.test"],
+        delay=0.0,
+        max_workers=2,
+        cache_dir=tmp_path,
+    ) as pf3:
+        assert pf3.fetch_batch([(url, True)])[url] == html_v2
+    assert counts == {"c200": 2, "c304": 1}
+
+
+def test_phase_b_concurrent_all_providers_preserves_manifest_order_and_serializes_browsers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import re
+    import threading
+    import time
+    from collections.abc import Iterator
+    from types import SimpleNamespace
+
+    import cli
+    from core.manifest import ProviderDefinition
+    from core.strategy import StrategyRunner
+    from schemas.models import AccessType, Course
+
+    provider_specs = (
+        ("p_http_1", "p-http-1.example.test", False),
+        ("p_browser_a", "p-browser-a.example.test", True),
+        ("p_http_2", "p-http-2.example.test", False),
+        ("p_browser_b", "p-browser-b.example.test", True),
+        ("p_http_3", "p-http-3.example.test", False),
+    )
+    host_by_pid = {pid: host for pid, host, _ in provider_specs}
+    manifest = {
+        pid: ProviderDefinition.model_validate(
+            {
+                "id": pid,
+                "name": f"Prov {pid}",
+                "base_url": f"https://{host}/catalog",
+                "allowed_hosts": [host],
+                "default_language": "en",
+                "recommended_limit": 0,
+                "requires_browser": is_browser,
+                "datacenter_waf_sensitive": False,
+                "strategies": [
+                    {
+                        "driver": "html_catalog",
+                        "transport": "browser" if is_browser else "httpx",
+                        "params": {
+                            "seed_urls": [f"https://{host}/catalog"],
+                            "url_include": [rf"^https://{re.escape(host)}/c/"],
+                        },
+                    }
+                ],
+            }
+        )
+        for pid, host, is_browser in provider_specs
+    }
+
+    monkeypatch.setattr(
+        cli,
+        "get_provider_by_name",
+        lambda pid, defs=None: SimpleNamespace(
+            default_url=f"https://{host_by_pid[pid]}/catalog",
+            url_error_count=0,
+            enumeration_complete=True,
+        ),
+    )
+
+    active_browsers = 0
+    max_concurrent_browsers = 0
+    lock = threading.Lock()
+
+    def _fake_stream(
+        self: StrategyRunner,
+        provider_id: str,
+        adapter: object,
+        url: str,
+        **kwargs: object,
+    ) -> Iterator[Course]:
+        nonlocal active_browsers, max_concurrent_browsers
+        del self, adapter, url, kwargs
+        is_br = manifest[provider_id].requires_browser
+        host = host_by_pid[provider_id]
+        if is_br:
+            with lock:
+                active_browsers += 1
+                max_concurrent_browsers = max(
+                    max_concurrent_browsers, active_browsers
+                )
+        try:
+            time.sleep(0.08 if is_br else 0.20)
+            course_url = f"https://{host}/c/101"
+            return iter(
+                [
+                    Course.model_validate(
+                        {
+                            "provider": f"Prov {provider_id}",
+                            "name": f"Course from {provider_id}",
+                            "description": (
+                                f"Detailed curriculum for {provider_id} covering distributed "
+                                "algorithms, practical labs, and self-paced assessments."
+                            ),
+                            "url": course_url,
+                            "canonical_url": course_url,
+                            "in_language": "en",
+                            "access_type": AccessType.free_with_certificate,
+                        }
+                    )
+                ]
+            )
+        finally:
+            if is_br:
+                with lock:
+                    active_browsers -= 1
+
+    monkeypatch.setattr(StrategyRunner, "run_streaming", _fake_stream)
+    t0 = time.perf_counter()
+    emitted = list(
+        cli._iter_all_providers(
+            0,
+            False,
+            False,
+            manifest=manifest,
+        )
+    )
+    elapsed = time.perf_counter() - t0
+
+    assert [str(c.canonical_url) for c in emitted] == [
+        "https://p-http-1.example.test/c/101",
+        "https://p-browser-a.example.test/c/101",
+        "https://p-http-2.example.test/c/101",
+        "https://p-browser-b.example.test/c/101",
+        "https://p-http-3.example.test/c/101",
+    ]
+    assert max_concurrent_browsers == 1
+    assert elapsed < 0.55
+
+
+def test_phase_b_indexed_meta_content_matches_first_tag_and_empty_semantics() -> None:
+    from core.parser import Parser
+
+    html = (
+        "<html><head>"
+        '<meta property="og:description" content="  First OG description  " />'
+        '<meta property="og:description" content="Second ignored description" />'
+        '<meta name="description" content="" />'
+        '<meta name="description" content="Fallback ignored because first was empty" />'
+        "</head><body><p>Body</p></body></html>"
+    )
+    soup = Parser.parse_html(html)
+    assert (
+        Parser._meta_content(soup, property_name="og:description")
+        == "First OG description"
+    )
+    assert Parser._meta_content(soup, property_name="description", name=True) is None
+    assert Parser._meta_content(soup, property_name="og:image") is None

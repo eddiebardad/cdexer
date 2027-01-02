@@ -15,11 +15,14 @@ Cumple estrictamente el contrato Unix:
 
 import json
 import os
+import queue
 import re
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Iterable, Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
 from itertools import islice
 from pathlib import Path
 from typing import Annotated, Any
@@ -124,18 +127,22 @@ def _track_intentional_limit(
         yield course
 
 
-def _scrape_all_providers(
-    limit: int,
-    enable_modules: bool,
+_ALL_PROVIDERS_MAX_CONCURRENCY = 5
+
+
+def _provider_uses_browser(definition: ProviderDefinition) -> bool:
+    return bool(
+        definition.requires_browser
+        or any(strategy.transport == "browser" for strategy in definition.strategies)
+    )
+
+
+def _resolve_eligible_providers(
+    definitions: dict[str, ProviderDefinition],
+    *,
     skip_waf_sensitive: bool,
-    since: str | None = None,
-    cache_dir: str | None = None,
-    status_exporter: JSONLExporter | None = None,
-    manifest: dict[str, ProviderDefinition] | None = None,
-) -> list[Course]:
-    definitions = manifest if manifest is not None else _PROVIDER_MANIFEST
-    runner = StrategyRunner(definitions)
-    courses = _ProviderCourseList()
+) -> list[tuple[str, ProviderDefinition, Any, str]]:
+    eligible: list[tuple[str, ProviderDefinition, Any, str]] = []
     for provider_id, definition in definitions.items():
         if not definition.enabled:
             continue
@@ -149,9 +156,78 @@ def _scrape_all_providers(
         )
         if instance is None:
             raise RuntimeError(f"No adapter registered for provider {provider_id!r}")
-        remaining = limit - len(courses) if limit > 0 else 0
         instance.url_error_count = 0
         instance.enumeration_complete = True
+        start_url = str(getattr(instance, "default_url", None) or definition.base_url)
+        eligible.append((provider_id, definition, instance, start_url))
+    return eligible
+
+
+def _scrape_all_providers(
+    limit: int,
+    enable_modules: bool,
+    skip_waf_sensitive: bool,
+    since: str | None = None,
+    cache_dir: str | None = None,
+    status_exporter: JSONLExporter | None = None,
+    manifest: dict[str, ProviderDefinition] | None = None,
+) -> list[Course]:
+    definitions = manifest if manifest is not None else _PROVIDER_MANIFEST
+    eligible = _resolve_eligible_providers(
+        definitions,
+        skip_waf_sensitive=skip_waf_sensitive,
+    )
+    courses = _ProviderCourseList()
+    if not eligible:
+        return courses
+
+    if limit == 0 and len(eligible) > 1:
+        browser_sem = threading.Semaphore(1)
+
+        def _run_one_batch(
+            entry: tuple[str, ProviderDefinition, Any, str],
+        ) -> list[Course]:
+            pid, defn, inst, start_u = entry
+            worker_runner = StrategyRunner(definitions)
+            opts: dict[str, Any] = {
+                "limit": 0,
+                "enable_modules": enable_modules,
+            }
+            if since is not None:
+                opts["since"] = since
+            if cache_dir is not None:
+                opts["cache_dir"] = cache_dir
+            if _provider_uses_browser(defn):
+                with browser_sem:
+                    return list(worker_runner.run(pid, inst, start_u, **opts))
+            return list(worker_runner.run(pid, inst, start_u, **opts))
+
+        max_w = min(_ALL_PROVIDERS_MAX_CONCURRENCY, len(eligible))
+        with ThreadPoolExecutor(max_workers=max_w) as pool:
+            futures: list[
+                tuple[tuple[str, ProviderDefinition, Any, str], Future[list[Course]]]
+            ] = [(entry, pool.submit(_run_one_batch, entry)) for entry in eligible]
+            for (_, _, inst, _), fut in futures:
+                try:
+                    courses.extend(fut.result())
+                finally:
+                    courses.enumeration_complete = (
+                        courses.enumeration_complete
+                        and bool(getattr(inst, "enumeration_complete", True))
+                    )
+                    if status_exporter is not None:
+                        status_exporter.url_error_count += int(
+                            getattr(inst, "url_error_count", 0)
+                        )
+                        status_exporter.enumeration_complete = (
+                            status_exporter.enumeration_complete
+                            and bool(getattr(inst, "enumeration_complete", True))
+                        )
+        return courses
+
+    runner = StrategyRunner(definitions)
+    for provider_id, _, instance, start_url in eligible:
+        remaining = limit - len(courses) if limit > 0 else 0
         run_options: dict[str, Any] = {
             "limit": remaining,
             "enable_modules": enable_modules,
@@ -165,7 +241,7 @@ def _scrape_all_providers(
                 runner.run(
                     provider_id,
                     instance,
-                    getattr(instance, "default_url", None) or definition.base_url,
+                    start_url,
                     **run_options,
                 )
             )
@@ -201,23 +277,117 @@ def _iter_all_providers(
     manifest: dict[str, ProviderDefinition] | None = None,
 ) -> Iterator[Course]:
     definitions = manifest if manifest is not None else _PROVIDER_MANIFEST
+    eligible = _resolve_eligible_providers(
+        definitions,
+        skip_waf_sensitive=skip_waf_sensitive,
+    )
+    if not eligible:
+        return
+
+    if limit == 0 and len(eligible) > 1:
+        done_sentinel = object()
+        cancel_event = threading.Event()
+        browser_sem = threading.Semaphore(1)
+        skip_snapshot = set(skip_urls) if skip_urls is not None else None
+        queues: list[queue.Queue[object]] = [
+            queue.Queue(maxsize=2048) for _ in eligible
+        ]
+
+        def _stream_worker(
+            idx: int,
+            entry: tuple[str, ProviderDefinition, Any, str],
+        ) -> None:
+            pid, defn, inst, start_u = entry
+            out_q = queues[idx]
+            worker_runner = StrategyRunner(definitions)
+            opts: dict[str, Any] = {
+                "limit": 0,
+                "enable_modules": enable_modules,
+                "skip_urls": set(skip_snapshot) if skip_snapshot is not None else None,
+            }
+            if since is not None:
+                opts["since"] = since
+            if cache_dir is not None:
+                opts["cache_dir"] = cache_dir
+            uses_browser = _provider_uses_browser(defn)
+            if uses_browser:
+                browser_sem.acquire()
+            stream_it: Iterator[Course] | None = None
+            try:
+                if cancel_event.is_set():
+                    return
+                stream_it = iter(
+                    worker_runner.run_streaming(pid, inst, start_u, **opts)
+                )
+                while not cancel_event.is_set():
+                    try:
+                        item = next(stream_it)
+                    except StopIteration:
+                        break
+                    while not cancel_event.is_set():
+                        try:
+                            out_q.put(item, timeout=0.05)
+                            break
+                        except queue.Full:
+                            continue
+            except BaseException as exc:
+                while not cancel_event.is_set():
+                    try:
+                        out_q.put(exc, timeout=0.05)
+                        break
+                    except queue.Full:
+                        continue
+            finally:
+                if stream_it is not None:
+                    close_fn = getattr(stream_it, "close", None)
+                    if callable(close_fn):
+                        try:
+                            close_fn()
+                        except Exception:
+                            pass
+                if uses_browser:
+                    browser_sem.release()
+                while not cancel_event.is_set():
+                    try:
+                        out_q.put(done_sentinel, timeout=0.05)
+                        break
+                    except queue.Full:
+                        continue
+
+        max_w = min(_ALL_PROVIDERS_MAX_CONCURRENCY, len(eligible))
+        pool = ThreadPoolExecutor(max_workers=max_w)
+        try:
+            for idx, entry in enumerate(eligible):
+                pool.submit(_stream_worker, idx, entry)
+            for idx, (_, _, inst, _) in enumerate(eligible):
+                q_cur = queues[idx]
+                try:
+                    while True:
+                        msg = q_cur.get()
+                        if msg is done_sentinel:
+                            break
+                        if isinstance(msg, BaseException):
+                            cancel_event.set()
+                            raise msg
+                        if isinstance(msg, Course):
+                            yield msg
+                finally:
+                    if status_exporter is not None:
+                        status_exporter.url_error_count += int(
+                            getattr(inst, "url_error_count", 0)
+                        )
+                        status_exporter.enumeration_complete = (
+                            status_exporter.enumeration_complete
+                            and bool(getattr(inst, "enumeration_complete", True))
+                        )
+        finally:
+            cancel_event.set()
+            pool.shutdown(wait=True, cancel_futures=True)
+        return
+
     runner = StrategyRunner(definitions)
     emitted = 0
-    for provider_id, definition in definitions.items():
-        if not definition.enabled:
-            continue
-        if skip_waf_sensitive and definition.datacenter_waf_sensitive:
-            logger.info("Skipping WAF-sensitive provider: %s", provider_id)
-            continue
-        instance = (
-            get_provider_by_name(provider_id)
-            if definitions is _PROVIDER_MANIFEST
-            else get_provider_by_name(provider_id, definitions)
-        )
-        if instance is None:
-            raise RuntimeError(f"No adapter registered for provider {provider_id!r}")
-        instance.url_error_count = 0
-        instance.enumeration_complete = True
+    for provider_id, _, instance, start_url in eligible:
         remaining = max(0, limit - emitted) if limit > 0 else 0
         run_options: dict[str, Any] = {
             "limit": remaining,
@@ -232,7 +402,7 @@ def _iter_all_providers(
             for course in runner.run_streaming(
                 provider_id,
                 instance,
-                getattr(instance, "default_url", None) or definition.base_url,
+                start_url,
                 **run_options,
             ):
                 yield course
@@ -311,6 +481,10 @@ def _execute_scrape(
     allow_disabled: bool = False,
 ) -> None:
     start_time = time.perf_counter()
+    if cache_dir is None:
+        env_cache_dir = os.environ.get("CDEXER_CACHE_DIR", "").strip()
+        if env_cache_dir:
+            cache_dir = env_cache_dir
     active_manifest = manifest if manifest is not None else _PROVIDER_MANIFEST
     provider_instance = None
     target_url = url

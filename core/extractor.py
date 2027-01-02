@@ -610,7 +610,7 @@ class _ParsedHtml:
         "_html_lower",
         "_inline_pairs",
         "_labeled_pairs",
-        "_meta_topics", "_open_graph", "_json_ld_items",
+        "_meta_topics", "_open_graph", "_json_ld_items", "_full_text",
         "_soup",
         "curriculum_hits",
         "detected_access",
@@ -629,11 +629,18 @@ class _ParsedHtml:
         self._meta_topics: tuple[str | None, list[str]] | None = None
         self._open_graph: dict[str, Any] | None = None
         self._json_ld_items: list[Any] | None = None
+        self._full_text: str | None = None
         self.explicit_lang: tuple[bool, str | None] = (False, None)
         self.has_catalog_type: bool | None = None
         self.detected_access: tuple[bool, AccessType | None] = (False, None)
         self.page_lang_by_url: dict[str, str | None] = {}
         self.curriculum_hits: int | None = None
+
+    @property
+    def full_text(self) -> str:
+        if self._full_text is None:
+            self._full_text = self.soup.get_text(" ", strip=True)
+        return self._full_text
 
     @property
     def html_lower(self) -> str:
@@ -1495,7 +1502,7 @@ def enrich_course_candidate_from_html(
 
     if not enriched.get("time_required"):
         m_eff = _EXPLICIT_INLINE_EFFORT_FALLBACK_RE.search(
-            soup.get_text(" ", strip=True)
+            doc.full_text
         )
         if m_eff:
             eff_dur, eff_ok = parse_and_normalize_duration(m_eff.group(1))
@@ -1545,7 +1552,7 @@ def enrich_course_candidate_from_html(
         and is_free_from_pairs is not False
         and re.search(
             r"\b(?:register|enroll|sign\s*up)\s*\|\s*free\b",
-            soup.get_text(" ", strip=True),
+            doc.full_text,
             re.IGNORECASE,
         )
         is not None

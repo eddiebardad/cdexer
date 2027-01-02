@@ -7,6 +7,7 @@ import importlib.util
 import json
 import re
 import tempfile
+import threading as _parser_threading
 import unicodedata
 import urllib.parse
 import warnings
@@ -531,6 +532,17 @@ _PASSWORD_INPUT_RE = re.compile(r"password", re.I)
 _REGION_MAIN_ID_RE = re.compile("region-main", re.I)
 
 
+_PARSER_CACHE_LOCAL = _parser_threading.local()
+
+
+def _freeze_parser_cache_arg(val: object) -> object:
+    if isinstance(val, (set, frozenset)):
+        return frozenset(str(x).casefold() for x in val)
+    if isinstance(val, (list, tuple)):
+        return tuple(str(x).casefold() for x in val)
+    return val
+
+
 class Parser:
     @staticmethod
     def parse_html(html: str) -> BeautifulSoup:
@@ -595,303 +607,324 @@ class Parser:
         allowed_hosts: Collection[str] | None = None,
         same_site: Callable[[str, str], bool] | None = None,
     ) -> list[str]:
-        """Prioritize likely course/detail links while retaining query identifiers."""
-        norm_allowed = (
-            tuple(sorted({str(h).casefold().rstrip(".") for h in allowed_hosts}))
-            if allowed_hosts is not None
-            else None
-        )
-        same_site_tag: str | None = (
-            None
-            if same_site is None
-            else str(getattr(same_site, "__qualname__", None) or repr(same_site))
-        )
-        cache_key = (base_url, max_results, norm_allowed, same_site_tag)
-        soup_links: (
-            dict[tuple[str, int, tuple[str, ...] | None, str | None], list[str]]
-            | None
-        ) = soup.__dict__.get("_cdexer_links")
-        if soup_links is not None and cache_key in soup_links:
-            return list(soup_links[cache_key])
-        base_host = (urllib.parse.urlsplit(base_url).hostname or "").casefold()
-        permitted_hosts = {
-            host.casefold().rstrip(".") for host in (allowed_hosts or ())
-        }
-        route_markers = {
-            "activity",
-            "asignatura",
-            "asignaturas",
-            "catalog",
-            "catalogue",
-            "catalogo",
-            "category",
-            "collection",
-            "course",
-            "courses",
-            "curso",
-            "cursos",
-            "journey",
-            "journeys",
-            "learn",
-            "learning",
-            "learning-journeys",
-            "learning-paths",
-            "mooc",
-            "moocs",
-            "ocw",
-            "path",
-            "paths",
-            "pathway",
-            "pathways",
-            "product-category",
-            "program",
-            "programs",
-            "programa",
-            "programas",
-            "training",
-        }
-        query_identifiers = {
-            "category_ids",
-            "categoryid",
-            "cid",
-            "collection_id",
-            "course_id",
-            "courseid",
-            "id",
-            "path_id",
-        }
-        blocked_segments = _NON_COURSE_PATHS | {
-            "account",
-            "admin",
-            "about-us",
-            "badges",
-            "calendar",
-            "mod",
-            "pricing",
-            "tag",
-            "theme",
-            "themes",
-            "user",
-        }
-        best_by_url: dict[str, tuple[int, int, bool, str]] = {}
-        pagination_links: list[tuple[int, str]] = []
-        single_segment_cards: dict[str, tuple[int, str, str, bool]] = {}
-        card_hints = {
-            hint["url"]: hint
-            for hint in Parser.extract_catalog_cards(
-                soup,
-                base_url,
-                allowed_hosts=allowed_hosts,
-                same_site=same_site,
+        def _compute_links() -> list[str]:
+            """Prioritize likely course/detail links while retaining query identifiers."""
+            norm_allowed = (
+                tuple(sorted({str(h).casefold().rstrip(".") for h in allowed_hosts}))
+                if allowed_hosts is not None
+                else None
             )
-        }
-        main = soup.find(["main", "article"]) or soup.body
+            same_site_tag: str | None = (
+                None
+                if same_site is None
+                else str(getattr(same_site, "__qualname__", None) or repr(same_site))
+            )
+            cache_key = (base_url, max_results, norm_allowed, same_site_tag)
+            soup_links: (
+                dict[tuple[str, int, tuple[str, ...] | None, str | None], list[str]]
+                | None
+            ) = soup.__dict__.get("_cdexer_links")
+            if soup_links is not None and cache_key in soup_links:
+                return list(soup_links[cache_key])
+            base_host = (urllib.parse.urlsplit(base_url).hostname or "").casefold()
+            permitted_hosts = {
+                host.casefold().rstrip(".") for host in (allowed_hosts or ())
+            }
+            route_markers = {
+                "activity",
+                "asignatura",
+                "asignaturas",
+                "catalog",
+                "catalogue",
+                "catalogo",
+                "category",
+                "collection",
+                "course",
+                "courses",
+                "curso",
+                "cursos",
+                "journey",
+                "journeys",
+                "learn",
+                "learning",
+                "learning-journeys",
+                "learning-paths",
+                "mooc",
+                "moocs",
+                "ocw",
+                "path",
+                "paths",
+                "pathway",
+                "pathways",
+                "product-category",
+                "program",
+                "programs",
+                "programa",
+                "programas",
+                "training",
+            }
+            query_identifiers = {
+                "category_ids",
+                "categoryid",
+                "cid",
+                "collection_id",
+                "course_id",
+                "courseid",
+                "id",
+                "path_id",
+            }
+            blocked_segments = _NON_COURSE_PATHS | {
+                "account",
+                "admin",
+                "about-us",
+                "badges",
+                "calendar",
+                "mod",
+                "pricing",
+                "tag",
+                "theme",
+                "themes",
+                "user",
+            }
+            best_by_url: dict[str, tuple[int, int, bool, str]] = {}
+            pagination_links: list[tuple[int, str]] = []
+            single_segment_cards: dict[str, tuple[int, str, str, bool]] = {}
+            card_hints = {
+                hint["url"]: hint
+                for hint in Parser.extract_catalog_cards(
+                    soup,
+                    base_url,
+                    allowed_hosts=allowed_hosts,
+                    same_site=same_site,
+                )
+            }
+            main = soup.find(["main", "article"]) or soup.body
 
-        for position, anchor in enumerate(soup.find_all("a", href=True)):
-            href = str(anchor["href"]).strip()
-            parsed_href = urllib.parse.urlsplit(href)
-            if parsed_href.scheme and parsed_href.scheme.casefold() not in {"http", "https"}:
-                continue
-            absolute = urllib.parse.urljoin(base_url, href)
-            parsed = urllib.parse.urlsplit(absolute)
-            host = (parsed.hostname or "").casefold().rstrip(".")
-            if (
-                parsed.scheme.casefold() not in {"http", "https"}
-                or (
-                    host != base_host
-                    and not any(
-                        host == allowed or host.endswith(f".{allowed}")
-                        for allowed in permitted_hosts
-                    )
-                    and not (same_site is not None and same_site(base_host, host))
-                )
-            ):
-                continue
-            url = urllib.parse.urlunsplit(
-                (parsed.scheme, parsed.netloc, parsed.path, parsed.query, "")
-            )
-            segments = [
-                part for part in parsed.path.strip("/").split("/") if part
-            ]
-            lowered_segments = [part.casefold() for part in segments]
-            if (
-                not segments
-                or parsed.path.casefold().endswith(_NON_HTML_RESOURCE_EXTENSIONS)
-                or lowered_segments[0] in blocked_segments
-                or any(seg in {"user", "mod"} for seg in lowered_segments[:-1])
-                or _is_institutional_about_path(parsed.path)
-            ):
-                continue
-            segment_names = {part.casefold() for part in segments}
-            query_keys = {
-                key.casefold() for key, _ in urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
-            }
-            query_pairs = urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
-            pagination_query_keys = {
-                "offset",
-                "page",
-                "page_index",
-                "pageindex",
-                "page_number",
-                "pagenumber",
-                "p",
-                "start",
-            }
-            anchor_classes: object = anchor.attrs.get("class", [])
-            class_tokens = (
-                {str(value).casefold() for value in anchor_classes}
-                if isinstance(anchor_classes, list)
-                else {str(anchor_classes).casefold()}
-            )
-            parent_pagination = any(
-                isinstance(parent, Tag)
-                and "pagination"
-                in " ".join(
-                    str(value)
-                    for value in (
-                        parent.attrs.get("class", [])
-                        if isinstance(parent.attrs.get("class", []), list)
-                        else [parent.attrs.get("class", "")]
-                    )
-                ).casefold()
-                for parent in anchor.parents
-            )
-            relation: object = anchor.attrs.get("rel", [])
-            relation_tokens = (
-                {str(value).casefold() for value in relation}
-                if isinstance(relation, list)
-                else {str(relation).casefold()}
-            )
-            pagination_marker = bool(
-                class_tokens.intersection({"page-link", "pagination", "pager"})
-                or parent_pagination
-                or "next" in relation_tokens
-                or "prev" in relation_tokens
-                or "previous" in relation_tokens
-                or re.search(
-                    r"\b(?:next|previous|prev)\s+page\b",
-                    str(anchor.attrs.get("aria-label", "")),
-                    re.IGNORECASE,
-                )
-            )
-            same_path_pagination = (
-                host == base_host
-                and parsed.path == urllib.parse.urlsplit(base_url).path
-                and query_keys.intersection(pagination_query_keys)
-                and pagination_marker
-            )
-            if same_path_pagination:
-                if any(
-                    key.casefold() in pagination_query_keys and value.strip()
-                    for key, value in query_pairs
-                ):
-                    pagination_links.append((position, url))
-                continue
-            card_class = False
-            class_text = ""
-            for depth, parent in enumerate(anchor.parents):
-                if depth >= 5:
-                    break
-                if not isinstance(parent, Tag):
+            for position, anchor in enumerate(soup.find_all("a", href=True)):
+                href = str(anchor["href"]).strip()
+                parsed_href = urllib.parse.urlsplit(href)
+                if parsed_href.scheme and parsed_href.scheme.casefold() not in {"http", "https"}:
                     continue
-                classes = parent.attrs.get("class")
-                class_text = (
-                    " ".join(classes).casefold()
-                    if isinstance(classes, list)
-                    else str(classes or "").casefold()
+                absolute = urllib.parse.urljoin(base_url, href)
+                parsed = urllib.parse.urlsplit(absolute)
+                host = (parsed.hostname or "").casefold().rstrip(".")
+                if (
+                    parsed.scheme.casefold() not in {"http", "https"}
+                    or (
+                        host != base_host
+                        and not any(
+                            host == allowed or host.endswith(f".{allowed}")
+                            for allowed in permitted_hosts
+                        )
+                        and not (same_site is not None and same_site(base_host, host))
+                    )
+                ):
+                    continue
+                url = urllib.parse.urlunsplit(
+                    (parsed.scheme, parsed.netloc, parsed.path, parsed.query, "")
+                )
+                segments = [
+                    part for part in parsed.path.strip("/").split("/") if part
+                ]
+                lowered_segments = [part.casefold() for part in segments]
+                if (
+                    not segments
+                    or parsed.path.casefold().endswith(_NON_HTML_RESOURCE_EXTENSIONS)
+                    or lowered_segments[0] in blocked_segments
+                    or any(seg in {"user", "mod"} for seg in lowered_segments[:-1])
+                    or _is_institutional_about_path(parsed.path)
+                ):
+                    continue
+                segment_names = {part.casefold() for part in segments}
+                query_keys = {
+                    key.casefold() for key, _ in urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
+                }
+                query_pairs = urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
+                pagination_query_keys = {
+                    "offset",
+                    "page",
+                    "page_index",
+                    "pageindex",
+                    "page_number",
+                    "pagenumber",
+                    "p",
+                    "start",
+                }
+                anchor_classes: object = anchor.attrs.get("class", [])
+                class_tokens = (
+                    {str(value).casefold() for value in anchor_classes}
+                    if isinstance(anchor_classes, list)
+                    else {str(anchor_classes).casefold()}
+                )
+                parent_pagination = any(
+                    isinstance(parent, Tag)
+                    and "pagination"
+                    in " ".join(
+                        str(value)
+                        for value in (
+                            parent.attrs.get("class", [])
+                            if isinstance(parent.attrs.get("class", []), list)
+                            else [parent.attrs.get("class", "")]
+                        )
+                    ).casefold()
+                    for parent in anchor.parents
+                )
+                relation: object = anchor.attrs.get("rel", [])
+                relation_tokens = (
+                    {str(value).casefold() for value in relation}
+                    if isinstance(relation, list)
+                    else {str(relation).casefold()}
+                )
+                pagination_marker = bool(
+                    class_tokens.intersection({"page-link", "pagination", "pager"})
+                    or parent_pagination
+                    or "next" in relation_tokens
+                    or "prev" in relation_tokens
+                    or "previous" in relation_tokens
+                    or re.search(
+                        r"\b(?:next|previous|prev)\s+page\b",
+                        str(anchor.attrs.get("aria-label", "")),
+                        re.IGNORECASE,
+                    )
+                )
+                same_path_pagination = (
+                    host == base_host
+                    and parsed.path == urllib.parse.urlsplit(base_url).path
+                    and query_keys.intersection(pagination_query_keys)
+                    and pagination_marker
+                )
+                if same_path_pagination:
+                    if any(
+                        key.casefold() in pagination_query_keys and value.strip()
+                        for key, value in query_pairs
+                    ):
+                        pagination_links.append((position, url))
+                    continue
+                card_class = False
+                class_text = ""
+                for depth, parent in enumerate(anchor.parents):
+                    if depth >= 5:
+                        break
+                    if not isinstance(parent, Tag):
+                        continue
+                    classes = parent.attrs.get("class")
+                    class_text = (
+                        " ".join(classes).casefold()
+                        if isinstance(classes, list)
+                        else str(classes or "").casefold()
+                    )
+                    if (
+                        parent.name in {"article", "li"}
+                        or any(token in class_text for token in ("course", "card", "views-row", "tile"))
+                    ):
+                        card_class = True
+                        break
+
+                score = 0
+                if segment_names.intersection(route_markers) or any(
+                    part.casefold().startswith("course-v1:") for part in segments
+                ):
+                    score += 5
+                if query_keys.intersection(query_identifiers):
+                    score += 4
+                if card_class:
+                    score += 2
+                if url in card_hints:
+                    score += 100
+                in_navigation = any(
+                    isinstance(parent, Tag)
+                    and (
+                        parent.name in {"header", "nav", "footer", "aside"}
+                        or str(parent.attrs.get("role", "")).casefold() == "navigation"
+                    )
+                    for parent in anchor.parents
                 )
                 if (
-                    parent.name in {"article", "li"}
-                    or any(token in class_text for token in ("course", "card", "views-row", "tile"))
+                    main is not None
+                    and main in anchor.parents
+                    and not in_navigation
                 ):
-                    card_class = True
-                    break
+                    score += 10
+                if len(segments) == 1 and card_class:
+                    prev_sc = single_segment_cards.get(url)
+                    if prev_sc is None or (prev_sc[3] and not in_navigation):
+                        single_segment_cards[url] = (
+                            position,
+                            url,
+                            class_text,
+                            in_navigation,
+                        )
+                if score:
+                    candidate_item = (score, position, in_navigation, url)
+                    prev_item = best_by_url.get(url)
+                    if prev_item is None or (
+                        (not in_navigation, score, -position)
+                        > (not prev_item[2], prev_item[0], -prev_item[1])
+                    ):
+                        best_by_url[url] = candidate_item
 
-            score = 0
-            if segment_names.intersection(route_markers) or any(
-                part.casefold().startswith("course-v1:") for part in segments
-            ):
-                score += 5
-            if query_keys.intersection(query_identifiers):
-                score += 4
-            if card_class:
-                score += 2
-            if url in card_hints:
-                score += 100
-            in_navigation = any(
-                isinstance(parent, Tag)
-                and (
-                    parent.name in {"header", "nav", "footer", "aside"}
-                    or str(parent.attrs.get("role", "")).casefold() == "navigation"
+            repeated_card_slugs = len(single_segment_cards) >= 2
+            if repeated_card_slugs:
+                for position, url, _, in_navigation in single_segment_cards.values():
+                    sc_val = 15 if url in card_hints else 3
+                    prev_item = best_by_url.get(url)
+                    if prev_item is None or (
+                        (not in_navigation, sc_val, -position)
+                        > (not prev_item[2], prev_item[0], -prev_item[1])
+                    ):
+                        best_by_url[url] = (sc_val, position, in_navigation, url)
+            ranked = list(best_by_url.values())
+            content_candidates_exist = any(
+                not in_navigation for _, _, in_navigation, _ in ranked
+            )
+            ranked.sort(
+                key=lambda item: (
+                    int(content_candidates_exist and item[2]),
+                    -item[0],
+                    item[1],
                 )
-                for parent in anchor.parents
             )
-            if (
-                main is not None
-                and main in anchor.parents
-                and not in_navigation
-            ):
-                score += 10
-            if len(segments) == 1 and card_class:
-                prev_sc = single_segment_cards.get(url)
-                if prev_sc is None or (prev_sc[3] and not in_navigation):
-                    single_segment_cards[url] = (
-                        position,
-                        url,
-                        class_text,
-                        in_navigation,
-                    )
-            if score:
-                candidate_item = (score, position, in_navigation, url)
-                prev_item = best_by_url.get(url)
-                if prev_item is None or (
-                    (not in_navigation, score, -position)
-                    > (not prev_item[2], prev_item[0], -prev_item[1])
-                ):
-                    best_by_url[url] = candidate_item
+            if content_candidates_exist:
+                ranked = [item for item in ranked if not item[2]]
+            pagination_urls = list(
+                dict.fromkeys(url for _, url in sorted(pagination_links))
+            )
+            pagination_url_set = set(pagination_urls)
+            ranked_urls = [
+                url
+                for _, _, _, url in ranked
+                if url not in pagination_url_set
+            ]
+            regular_limit = max(0, max_results - min(max_results, len(pagination_urls)))
+            result_urls = [
+                *ranked_urls[:regular_limit],
+                *pagination_urls[:max_results],
+            ]
+            links_store: dict[
+                tuple[str, int, tuple[str, ...] | None, str | None], list[str]
+            ] = soup.__dict__.setdefault("_cdexer_links", {})
+            links_store[cache_key] = result_urls
+            return list(result_urls)
 
-        repeated_card_slugs = len(single_segment_cards) >= 2
-        if repeated_card_slugs:
-            for position, url, _, in_navigation in single_segment_cards.values():
-                sc_val = 15 if url in card_hints else 3
-                prev_item = best_by_url.get(url)
-                if prev_item is None or (
-                    (not in_navigation, sc_val, -position)
-                    > (not prev_item[2], prev_item[0], -prev_item[1])
-                ):
-                    best_by_url[url] = (sc_val, position, in_navigation, url)
-        ranked = list(best_by_url.values())
-        content_candidates_exist = any(
-            not in_navigation for _, _, in_navigation, _ in ranked
+        if not isinstance(soup, BeautifulSoup):
+            return _compute_links()
+        cache_key = (_freeze_parser_cache_arg(base_url), _freeze_parser_cache_arg(max_results), _freeze_parser_cache_arg(allowed_hosts), _freeze_parser_cache_arg(same_site),)
+        l_ring: list[tuple[Tag, object, list[str]]] | None = getattr(
+            _PARSER_CACHE_LOCAL, 'links_ring', None
         )
-        ranked.sort(
-            key=lambda item: (
-                int(content_candidates_exist and item[2]),
-                -item[0],
-                item[1],
-            )
-        )
-        if content_candidates_exist:
-            ranked = [item for item in ranked if not item[2]]
-        pagination_urls = list(
-            dict.fromkeys(url for _, url in sorted(pagination_links))
-        )
-        pagination_url_set = set(pagination_urls)
-        ranked_urls = [
-            url
-            for _, _, _, url in ranked
-            if url not in pagination_url_set
-        ]
-        regular_limit = max(0, max_results - min(max_results, len(pagination_urls)))
-        result_urls = [
-            *ranked_urls[:regular_limit],
-            *pagination_urls[:max_results],
-        ]
-        links_store: dict[
-            tuple[str, int, tuple[str, ...] | None, str | None], list[str]
-        ] = soup.__dict__.setdefault("_cdexer_links", {})
-        links_store[cache_key] = result_urls
-        return list(result_urls)
+        if l_ring is None:
+            l_ring = []
+            _PARSER_CACHE_LOCAL.links_ring = l_ring
+        for idx, (c_soup, c_key, c_val) in enumerate(l_ring):
+            if c_soup is soup and c_key == cache_key:
+                if idx > 0:
+                    l_ring.insert(0, l_ring.pop(idx))
+                return list(c_val)
+        computed = _compute_links()
+        l_ring.insert(0, (soup, cache_key, list(computed)))
+        if len(l_ring) > 8:
+            l_ring.pop()
+        return computed
 
     @staticmethod
     def extract_catalog_cards(
@@ -1161,11 +1194,37 @@ class Parser:
     @staticmethod
     def _meta_content(soup: BeautifulSoup, *, property_name: str, name: bool = False) -> str | None:
         attribute = "name" if name else "property"
-        meta = soup.find("meta", attrs={attribute: property_name})
-        if not meta:
-            return None
-        content = meta.get("content")
-        return str(content).strip() if content else None
+        root: Tag = soup
+        while isinstance(root.parent, Tag):
+            root = root.parent
+        ring: list[tuple[Tag, dict[tuple[str, str], str | None]]] | None = getattr(
+            _PARSER_CACHE_LOCAL, "meta_ring", None
+        )
+        if ring is None:
+            ring = []
+            _PARSER_CACHE_LOCAL.meta_ring = ring
+        meta_map: dict[tuple[str, str], str | None] | None = None
+        for idx, (cached_root, cached_map) in enumerate(ring):
+            if cached_root is root:
+                if idx > 0:
+                    ring.insert(0, ring.pop(idx))
+                meta_map = cached_map
+                break
+        if meta_map is None:
+            meta_map = {}
+            for tag in root.find_all("meta"):
+                if not isinstance(tag, Tag):
+                    continue
+                raw_content = tag.get("content")
+                val = str(raw_content).strip() if raw_content else None
+                for attr_key in ("property", "name"):
+                    raw_attr = tag.get(attr_key)
+                    if isinstance(raw_attr, str) and raw_attr:
+                        meta_map.setdefault((attr_key, raw_attr), val)
+            ring.insert(0, (root, meta_map))
+            if len(ring) > 8:
+                ring.pop()
+        return meta_map.get((attribute, property_name))
 
     @staticmethod
     def _parse_dom_fallback(html: str, url: str, defaults: dict[str, Any] | None) -> Course | None:
