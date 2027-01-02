@@ -751,117 +751,152 @@ def _fetch_course_records(
 ) -> Iterator[tuple[Course, str]]:
     seen: set[str] = set()
     prefer_info_hosts: set[str] = set()
+    probed_moodle_hosts: set[str] = set()
+    use_browser_sm = params.get("_transport") == "browser"
     allow_info_shortcut = (
         Crawler is _DEFAULT_CRAWLER and "PYTEST_CURRENT_TEST" not in os.environ
     )
+    fast_sitemap_prefetch = allow_info_shortcut and not use_browser_sm
+    raw_cache_dir = params.get("_cache_dir")
+    cache_root = (
+        Path(raw_cache_dir)
+        if isinstance(raw_cache_dir, str) and raw_cache_dir.strip()
+        else None
+    )
     defaults = _course_defaults(provider)
-    for url in urls:
-        if url in seen or not _matches_profile_url(url, params):
+    candidate_urls: list[str] = []
+    for raw_u in urls:
+        if raw_u in seen or not _matches_profile_url(raw_u, params):
             continue
-        seen.add(url)
-        if not _safe_course_url(crawler, provider, url):
-            state["url_error_count"] += 1
-            state["complete"] = False
-            continue
-        host_key = urlsplit(url).netloc.casefold()
-        direct_info_url = (
-            course_info_fallback_url(url)
-            if (
-                allow_info_shortcut
-                and host_key in prefer_info_hosts
-                and params.get("_transport") != "browser"
+        seen.add(raw_u)
+        candidate_urls.append(raw_u)
+
+    prefetched: dict[str, Future[str | NetworkError | ParsingError]] = {}
+    with ExitStack() as sm_stack:
+        prefetcher: _StaticHtmlPrefetcher | None = (
+            sm_stack.enter_context(
+                _StaticHtmlPrefetcher(
+                    provider.allowed_hosts,
+                    delay=min(0.025, float(params.get("request_delay", 0.25))),
+                    max_workers=10,
+                    cache_dir=cache_root,
+                )
             )
+            if fast_sitemap_prefetch and len(candidate_urls) > 1
             else None
         )
-        page_url = direct_info_url or url
         try:
-            html = crawler.get(
-                page_url,
-                render=(
-                    params.get("_transport") == "browser"
-                    and direct_info_url is None
-                ),
-                expected_format="html",
-                allowed_hosts=provider.allowed_hosts,
-                reject_login_path=True,
-                max_bytes=MAX_RESPONSE_BYTES,
-            )
-        except (NetworkError, ParsingError) as exc:
-            fallback_url = (
-                url
-                if direct_info_url is not None
-                else course_info_fallback_url(url)
-            )
-            if fallback_url is None:
-                state["url_error_count"] += 1
-                state["complete"] = False
-                logger.warning(
-                    "Generic course fetch skipped url=%s error=%s", url, exc
+            for idx, url in enumerate(candidate_urls):
+                if prefetcher is not None:
+                    for look_u in candidate_urls[idx : idx + 48]:
+                        if len(prefetched) >= 32:
+                            break
+                        look_host = urlsplit(look_u).netloc.casefold()
+                        look_info = (
+                            course_info_fallback_url(look_u)
+                            if look_host in prefer_info_hosts
+                            else None
+                        )
+                        target_u = look_info or look_u
+                        if target_u in prefetched:
+                            continue
+                        if (
+                            look_info is None
+                            and course_info_fallback_url(target_u) is not None
+                            and look_host not in prefer_info_hosts
+                            and look_host not in probed_moodle_hosts
+                        ):
+                            continue
+                        if not _safe_course_url(crawler, provider, target_u):
+                            continue
+                        prefetched[target_u] = prefetcher.submit(target_u, True)
+
+                if not _safe_course_url(crawler, provider, url):
+                    prefetched.pop(url, None)
+                    state["url_error_count"] += 1
+                    state["complete"] = False
+                    continue
+                host_key = urlsplit(url).netloc.casefold()
+                direct_info_url = (
+                    course_info_fallback_url(url)
+                    if (
+                        allow_info_shortcut
+                        and host_key in prefer_info_hosts
+                        and not use_browser_sm
+                    )
+                    else None
                 )
-                continue
-            try:
-                html = crawler.get(
-                    fallback_url,
-                    render=False,
-                    expected_format="html",
-                    allowed_hosts=provider.allowed_hosts,
-                    reject_login_path=True,
-                    max_bytes=MAX_RESPONSE_BYTES,
-                )
-                page_url = fallback_url
-                if direct_info_url is None and allow_info_shortcut:
-                    prefer_info_hosts.add(host_key)
-            except (NetworkError, ParsingError) as fallback_exc:
-                state["url_error_count"] += 1
-                state["complete"] = False
-                logger.warning(
-                    "Generic course fetch skipped url=%s error=%s fallback_error=%s",
-                    url,
-                    exc,
-                    fallback_exc,
-                )
-                continue
-        parsed = CoursehoodGate.parse_page(
-            html,
-            page_url,
-            defaults,
-            _fallback_profile_params(params, page_url),
-            allow_dom_fallback=allow_dom_fallback,
-        )
-        if (
-            parsed is None
-            and page_url == url
-            and CoursehoodGate._is_login_wall(html, url)
-        ):
-            fallback_url = course_info_fallback_url(url)
-            if fallback_url is not None:
+                if direct_info_url is not None:
+                    prefetched.pop(url, None)
+                page_url = direct_info_url or url
                 try:
-                    fallback_html = crawler.get(
-                        fallback_url,
-                        render=False,
-                        expected_format="html",
-                        allowed_hosts=provider.allowed_hosts,
-                        reject_login_path=True,
-                        max_bytes=MAX_RESPONSE_BYTES,
-                    )
+                    if page_url in prefetched:
+                        pf_res = prefetched.pop(page_url).result()
+                        if isinstance(pf_res, (NetworkError, ParsingError)):
+                            raise pf_res
+                        html = pf_res
+                    else:
+                        html = crawler.get(
+                            page_url,
+                            render=use_browser_sm and direct_info_url is None,
+                            expected_format="html",
+                            allowed_hosts=provider.allowed_hosts,
+                            reject_login_path=True,
+                            max_bytes=MAX_RESPONSE_BYTES,
+                        )
+                    if direct_info_url is None and course_info_fallback_url(url) is not None:
+                        probed_moodle_hosts.add(host_key)
                 except (NetworkError, ParsingError) as exc:
-                    logger.warning(
-                        "Generic course info fallback skipped url=%s error=%s",
-                        fallback_url,
-                        exc,
+                    fallback_url = (
+                        url
+                        if direct_info_url is not None
+                        else course_info_fallback_url(url)
                     )
-                else:
-                    if allow_info_shortcut:
-                        prefer_info_hosts.add(host_key)
-                    parsed = CoursehoodGate.parse_page(
-                        fallback_html,
-                        fallback_url,
-                        defaults,
-                        _fallback_profile_params(params, fallback_url),
-                        allow_dom_fallback=allow_dom_fallback,
-                    )
-        if parsed is not None:
-            yield parsed
+                    if fallback_url is None:
+                        probed_moodle_hosts.add(host_key)
+                        state["url_error_count"] += 1
+                        state["complete"] = False
+                        logger.warning(
+                            "Generic course fetch skipped url=%s error=%s", url, exc
+                        )
+                        continue
+                    try:
+                        html = crawler.get(
+                            fallback_url,
+                            render=False,
+                            expected_format="html",
+                            allowed_hosts=provider.allowed_hosts,
+                            reject_login_path=True,
+                            max_bytes=MAX_RESPONSE_BYTES,
+                        )
+                        page_url = fallback_url
+                        probed_moodle_hosts.add(host_key)
+                        if direct_info_url is None and allow_info_shortcut:
+                            prefer_info_hosts.add(host_key)
+                    except (NetworkError, ParsingError) as fallback_exc:
+                        probed_moodle_hosts.add(host_key)
+                        state["url_error_count"] += 1
+                        state["complete"] = False
+                        logger.warning(
+                            "Generic course fetch skipped url=%s error=%s fallback_error=%s",
+                            url,
+                            exc,
+                            fallback_exc,
+                        )
+                        continue
+                parsed = CoursehoodGate.parse_page(
+                    html,
+                    page_url,
+                    defaults,
+                    _fallback_profile_params(params, page_url),
+                    allow_dom_fallback=allow_dom_fallback,
+                )
+                if parsed is not None:
+                    yield parsed
+        finally:
+            for pending_fut in prefetched.values():
+                pending_fut.cancel()
+            prefetched.clear()
 
 
 def _sitemap_locations(
@@ -1845,6 +1880,9 @@ def _prefetch_static_html_batch(
         return fetcher.fetch_batch(urls)
 
 
+_ORIGIN_BADGE_MEM_CACHE: dict[str, tuple[float, set[str], set[str]]] = {}
+
+
 def _load_origin_badge_index(
     base_origin: str,
     allowed_hosts: Collection[str],
@@ -1854,6 +1892,15 @@ def _load_origin_badge_index(
 ) -> tuple[set[str], set[str]]:
     origin = base_origin.rstrip("/")
     origin_lower = origin.casefold()
+    use_mem_badge_cache = (
+        cache_dir is None
+        and Crawler is _DEFAULT_CRAWLER
+        and "PYTEST_CURRENT_TEST" not in os.environ
+    )
+    if use_mem_badge_cache:
+        mem_hit = _ORIGIN_BADGE_MEM_CACHE.get(origin_lower)
+        if mem_hit is not None and (time.time() - mem_hit[0]) <= ORIGIN_BADGE_CACHE_TTL_SECONDS:
+            return set(mem_hit[1]), set(mem_hit[2])
     cache_file: Path | None = None
     if cache_dir is not None:
         origin_hash = hashlib.sha256(origin_lower.encode("utf-8")).hexdigest()[:16]
@@ -1884,47 +1931,68 @@ def _load_origin_badge_index(
     slugs: set[str] = set()
     codes: set[str] = set()
     badge_urls: set[str] = set()
+
+    def _extract_badge_page_links(idx_url: str, idx_html: str) -> set[str]:
+        soup = get_parsed_html(idx_html).soup
+        found: set[str] = set()
+        for anchor in soup.find_all("a", href=True):
+            full = (
+                urljoin(idx_url, str(anchor["href"]))
+                .split("?")[0]
+                .split("#")[0]
+                .rstrip("/")
+            )
+            parsed_full = urlsplit(full)
+            cand_origin = f"{parsed_full.scheme}://{parsed_full.netloc}".casefold()
+            if cand_origin == origin_lower and re.fullmatch(
+                r"/badges/[a-z0-9][a-z0-9_-]*",
+                parsed_full.path,
+                re.IGNORECASE,
+            ):
+                found.add(full)
+        return found
+
     try:
-        with Crawler(render=False, delay=0.04) as idx_crawler:
-            for page_no in range(1, 8):
-                idx_url = (
-                    f"{origin}/badges"
-                    if page_no == 1
-                    else f"{origin}/badges?page={page_no}"
-                )
-                try:
-                    idx_html = idx_crawler.get(
-                        idx_url,
-                        render=False,
-                        expected_format="html",
-                        allowed_hosts=allowed_hosts,
-                        reject_login_path=True,
+        if prefetcher is not None:
+            first_url = f"{origin}/badges"
+            first_batch = prefetcher.fetch_batch([(first_url, True)])
+            first_body = first_batch.get(first_url)
+            if isinstance(first_body, str):
+                first_links = _extract_badge_page_links(first_url, first_body)
+                if first_links:
+                    badge_urls.update(first_links)
+                    rest_urls = [f"{origin}/badges?page={p}" for p in range(2, 8)]
+                    rest_batch = prefetcher.fetch_batch([(u, True) for u in rest_urls])
+                    for r_url in rest_urls:
+                        r_body = rest_batch.get(r_url)
+                        if not isinstance(r_body, str):
+                            break
+                        new_links = _extract_badge_page_links(r_url, r_body) - badge_urls
+                        if not new_links:
+                            break
+                        badge_urls.update(new_links)
+        else:
+            with Crawler(render=False, delay=0.04) as idx_crawler:
+                for page_no in range(1, 8):
+                    idx_url = (
+                        f"{origin}/badges"
+                        if page_no == 1
+                        else f"{origin}/badges?page={page_no}"
                     )
-                except (NetworkError, ParsingError):
-                    break
-                soup = get_parsed_html(idx_html).soup
-                found_on_page: set[str] = set()
-                for anchor in soup.find_all("a", href=True):
-                    full = (
-                        urljoin(idx_url, str(anchor["href"]))
-                        .split("?")[0]
-                        .split("#")[0]
-                        .rstrip("/")
-                    )
-                    parsed_full = urlsplit(full)
-                    cand_origin = (
-                        f"{parsed_full.scheme}://{parsed_full.netloc}".casefold()
-                    )
-                    if cand_origin == origin_lower and re.fullmatch(
-                        r"/badges/[a-z0-9][a-z0-9_-]*",
-                        parsed_full.path,
-                        re.IGNORECASE,
-                    ):
-                        found_on_page.add(full)
-                new_links = found_on_page - badge_urls
-                if not new_links:
-                    break
-                badge_urls.update(new_links)
+                    try:
+                        idx_html = idx_crawler.get(
+                            idx_url,
+                            render=False,
+                            expected_format="html",
+                            allowed_hosts=allowed_hosts,
+                            reject_login_path=True,
+                        )
+                    except (NetworkError, ParsingError):
+                        break
+                    new_links = _extract_badge_page_links(idx_url, idx_html) - badge_urls
+                    if not new_links:
+                        break
+                    badge_urls.update(new_links)
     except (NetworkError, ParsingError, OSError):
         return slugs, codes
 
@@ -1991,6 +2059,12 @@ def _load_origin_badge_index(
                     if c_slug:
                         slugs.add(c_slug)
 
+    if use_mem_badge_cache and (slugs or codes):
+        _ORIGIN_BADGE_MEM_CACHE[origin_lower] = (
+            time.time(),
+            set(slugs),
+            set(codes),
+        )
     if cache_file is not None and (slugs or codes):
         try:
             cache_file.parent.mkdir(parents=True, exist_ok=True)

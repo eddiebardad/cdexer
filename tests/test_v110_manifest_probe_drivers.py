@@ -1133,3 +1133,73 @@ def test_level1_openlearn_chunked_parallel_prefetch_bounds_requests_with_limit(
         )
     assert len(courses) == 3
     assert len(fetched) == 3
+
+
+
+def test_phase_a_indexed_level_badges_preserve_hero_and_learning_path_rules() -> None:
+    from core.extractor import (
+        _collect_badge_levels,
+        _count_badge_spans,
+        _standalone_level_badge_fallback,
+    )
+    from core.parser import Parser
+
+    hero_html = (
+        '<html lang="en"><body><main>'
+        '<div class="course-hero"><h1>Cloud Security</h1>'
+        '<span class="level-badge">Intermediate</span></div>'
+        "<section>" + ("<span>noise</span>" * 120) + "</section>"
+        "</main></body></html>"
+    )
+    hero_soup = Parser.parse_html(hero_html)
+    assert _standalone_level_badge_fallback(hero_soup, "Cloud Security") == "Intermedio"
+    assert _collect_badge_levels(hero_soup) == ["Intermedio"]
+    assert _count_badge_spans(hero_soup) == 1
+
+    ambiguous_html = (
+        '<html lang="en"><body><main>'
+        "<h1>Full Stack Track</h1>"
+        '<span class="badge-level">Beginner</span>'
+        '<span class="badge-level">Advanced</span>'
+        "</main></body></html>"
+    )
+    ambiguous_soup = Parser.parse_html(ambiguous_html)
+    assert _standalone_level_badge_fallback(ambiguous_soup, "Full Stack Track") is None
+    assert _count_badge_spans(ambiguous_soup) == 2
+
+
+def test_phase_a_native_jsonld_and_opengraph_match_and_fallback() -> None:
+    from core.extractor import extract_course_candidates, extract_open_graph_metadata
+
+    html = (
+        '<html lang="en"><head>'
+        '<meta property="og:title" content="OG Fallback Course Title" />'
+        '<meta property="og:description" content="Hands-on distributed systems course '
+        'with labs, quizzes, and free completion certificate." />'
+        '<meta property="og:image" content="https://courses.example.test/cover.png" />'
+        '<script type="application/ld+json">'
+        "<!--\n"
+        '{"@context":"https://schema.org","@type":"Course",'
+        '"isAccessibleForFree":true,"inLanguage":"en"}'
+        "\n-->"
+        "</script></head>"
+        "<body><main><h1>OG Fallback Course Title</h1></main></body></html>"
+    )
+    og = extract_open_graph_metadata(html, "https://courses.example.test/c1")
+    assert og["og:title"] == "OG Fallback Course Title"
+    assert og["og:image"] == "https://courses.example.test/cover.png"
+
+    cands = extract_course_candidates(html, "https://courses.example.test/c1")
+    assert len(cands) == 1
+    assert cands[0]["name"] == "OG Fallback Course Title"
+    assert cands[0]["image"] == "https://courses.example.test/cover.png"
+
+
+def test_phase_a_parsed_html_ring_retains_six_documents() -> None:
+    from core.extractor import get_parsed_html
+
+    docs = [f"<html><body><h1>Doc {i}</h1></body></html>" for i in range(6)]
+    soups_first = [get_parsed_html(h).soup for h in docs]
+    soups_second = [get_parsed_html(h).soup for h in docs]
+    for s1, s2 in zip(soups_first, soups_second, strict=True):
+        assert s1 is s2

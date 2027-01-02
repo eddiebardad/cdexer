@@ -610,7 +610,7 @@ class _ParsedHtml:
         "_html_lower",
         "_inline_pairs",
         "_labeled_pairs",
-        "_meta_topics",
+        "_meta_topics", "_open_graph", "_json_ld_items",
         "_soup",
         "curriculum_hits",
         "detected_access",
@@ -627,6 +627,8 @@ class _ParsedHtml:
         self._labeled_pairs: list[tuple[str, str]] | None = None
         self._inline_pairs: list[tuple[str, str]] | None = None
         self._meta_topics: tuple[str | None, list[str]] | None = None
+        self._open_graph: dict[str, Any] | None = None
+        self._json_ld_items: list[Any] | None = None
         self.explicit_lang: tuple[bool, str | None] = (False, None)
         self.has_catalog_type: bool | None = None
         self.detected_access: tuple[bool, AccessType | None] = (False, None)
@@ -692,7 +694,7 @@ def get_parsed_html(html: str) -> _ParsedHtml:
             return entry
     created = _ParsedHtml(html)
     ring.insert(0, created)
-    if len(ring) > 2:
+    if len(ring) > 6:
         ring.pop()
     return created
 
@@ -1831,10 +1833,8 @@ def strip_consortium_attribution_for_category(text: str) -> str:
     return re.sub(r"\s+", " ", cleaned).strip()
 
 
-def _collect_badge_levels(
-    scope: Tag, *, allow_learning_path_list: bool = False
-) -> list[str]:
-    base_excluded = [
+_BADGE_BASE_EXCLUDED_TAGS: frozenset[str] = frozenset(
+    {
         "p",
         "h1",
         "h2",
@@ -1849,113 +1849,149 @@ def _collect_badge_levels(
         "table",
         "select",
         "button",
-    ]
-    list_containers = ["li", "ul", "ol"]
-    resolved_levels: list[str] = []
-    for sp in scope.find_all("span"):
-        if not isinstance(sp, Tag) or sp.find_parent(base_excluded):
-            continue
-        in_list = sp.find_parent(list_containers) is not None
-        if in_list and not allow_learning_path_list:
-            continue
-        raw_cls: Any = sp.attrs.get("class", [])
-        cls_items = raw_cls if isinstance(raw_cls, list) else [raw_cls]
-        sp_cls = " ".join(str(c) for c in cls_items)
-        has_badge_cls = bool(_LEVEL_BADGE_CLASS_RE.search(sp_cls))
-        has_path_sib = bool(
-            sp.parent
-            and any(
-                isinstance(ch, Tag)
-                and ch is not sp
-                and "learning path" in ch.get_text(" ", strip=True).casefold()
-                for ch in sp.parent.children
-            )
-        )
-        if in_list:
-            if (
-                not (has_badge_cls and has_path_sib)
-                or sp.find_parent("header") is not None
-            ):
-                continue
-        elif not has_badge_cls and not has_path_sib:
+    }
+)
+_BADGE_LIST_CONTAINER_TAGS: frozenset[str] = frozenset({"li", "ul", "ol"})
+
+
+def _get_indexed_badge_candidates(
+    scope: Tag,
+) -> list[tuple[frozenset[int], bool, str | None]]:
+    root: Tag = scope
+    while isinstance(root.parent, Tag):
+        root = root.parent
+    badge_ring: list[
+        tuple[Tag, list[tuple[frozenset[int], bool, str | None]]]
+    ] | None = getattr(_HTML_CACHE_LOCAL, "badge_ring", None)
+    if badge_ring is None:
+        badge_ring = []
+        _HTML_CACHE_LOCAL.badge_ring = badge_ring
+    for idx, (cached_root, cached_cands) in enumerate(badge_ring):
+        if cached_root is root:
+            if idx > 0:
+                badge_ring.insert(0, badge_ring.pop(idx))
+            return cached_cands
+
+    candidates: list[tuple[frozenset[int], bool, str | None]] = []
+    for sp in root.find_all("span"):
+        if not isinstance(sp, Tag):
             continue
         sp_txt = _bounded_tag_text(sp, 32)
         if sp_txt is None:
             continue
         cleaned = sp_txt.strip()
-        if cleaned.casefold() not in _STANDALONE_LEVEL_BADGE_VALUES:
+        if not cleaned or cleaned.casefold() not in _STANDALONE_LEVEL_BADGE_VALUES:
             continue
+
+        excluded = False
+        in_list = False
+        in_header = False
+        anc_ids: set[int] = set()
+        for parent in sp.parents:
+            anc_ids.add(id(parent))
+            pname = parent.name
+            if pname in _BADGE_BASE_EXCLUDED_TAGS:
+                excluded = True
+                break
+            if pname in _BADGE_LIST_CONTAINER_TAGS:
+                in_list = True
+            elif pname == "header":
+                in_header = True
+        if excluded:
+            continue
+
+        raw_cls: Any = sp.attrs.get("class", [])
+        cls_items = raw_cls if isinstance(raw_cls, list) else [raw_cls]
+        sp_cls = " ".join(str(c) for c in cls_items)
+        has_badge_cls = bool(_LEVEL_BADGE_CLASS_RE.search(sp_cls))
+        if in_list and (not has_badge_cls or in_header):
+            continue
+
+        has_path_sib = False
+        if in_list or not has_badge_cls:
+            has_path_sib = bool(
+                sp.parent
+                and any(
+                    isinstance(ch, Tag)
+                    and ch is not sp
+                    and "learning path" in ch.get_text(" ", strip=True).casefold()
+                    for ch in sp.parent.children
+                )
+            )
+        if in_list:
+            if not has_path_sib:
+                continue
+        elif not has_badge_cls and not has_path_sib:
+            continue
+
         lvl = resolve_educational_level(cleaned)
+        candidates.append((frozenset(anc_ids), in_list, lvl))
+
+    badge_ring.insert(0, (root, candidates))
+    if len(badge_ring) > 8:
+        badge_ring.pop()
+    return candidates
+
+
+def _scan_badge_levels(
+    scope: Tag, *, allow_learning_path_list: bool = False
+) -> tuple[list[str], int]:
+    scope_id = id(scope)
+    resolved_levels: list[str] = []
+    matched_spans = 0
+    for anc_ids, in_list, lvl in _get_indexed_badge_candidates(scope):
+        if scope_id not in anc_ids:
+            continue
+        if in_list and not allow_learning_path_list:
+            continue
+        matched_spans += 1
         if lvl and lvl not in resolved_levels:
             resolved_levels.append(lvl)
-    return resolved_levels
+    return resolved_levels, matched_spans
+
+
+def _collect_badge_levels(
+    scope: Tag, *, allow_learning_path_list: bool = False
+) -> list[str]:
+    levels, _ = _scan_badge_levels(
+        scope, allow_learning_path_list=allow_learning_path_list
+    )
+    return levels
 
 
 def _count_badge_spans(
     scope: Tag, *, allow_learning_path_list: bool = False
 ) -> int:
-    base_excluded = [
-        "p", "h1", "h2", "h3", "h4", "h5", "h6",
-        "nav", "footer", "form", "aside", "table", "select", "button",
-    ]
-    list_containers = ["li", "ul", "ol"]
-    matched_spans = 0
-    for sp in scope.find_all("span"):
-        if not isinstance(sp, Tag) or sp.find_parent(base_excluded):
-            continue
-        in_list = sp.find_parent(list_containers) is not None
-        if in_list and not allow_learning_path_list:
-            continue
-        raw_cls: Any = sp.attrs.get("class", [])
-        cls_items = raw_cls if isinstance(raw_cls, list) else [raw_cls]
-        sp_cls = " ".join(str(c) for c in cls_items)
-        has_badge_cls = bool(_LEVEL_BADGE_CLASS_RE.search(sp_cls))
-        has_path_sib = bool(
-            sp.parent
-            and any(
-                isinstance(ch, Tag)
-                and ch is not sp
-                and "learning path" in ch.get_text(" ", strip=True).casefold()
-                for ch in sp.parent.children
-            )
-        )
-        if in_list:
-            if (
-                not (has_badge_cls and has_path_sib)
-                or sp.find_parent("header") is not None
-            ):
-                continue
-        elif not has_badge_cls and not has_path_sib:
-            continue
-        sp_txt = _bounded_tag_text(sp, 32)
-        if sp_txt and sp_txt.strip().casefold() in _STANDALONE_LEVEL_BADGE_VALUES:
-            matched_spans += 1
-    return matched_spans
+    _, count = _scan_badge_levels(
+        scope, allow_learning_path_list=allow_learning_path_list
+    )
+    return count
 
 
 def _standalone_level_badge_fallback(
     soup: BeautifulSoup, title: Any = None
 ) -> str | None:
+    if not _get_indexed_badge_candidates(soup):
+        return None
     h1 = soup.find("h1")
     if isinstance(h1, Tag):
         hero: Tag | None = h1.parent if isinstance(h1.parent, Tag) else None
         for _ in range(4):
             if hero is None or hero.name in {"body", "html", "main"}:
                 if hero is not None and hero.name == "main" and h1.parent is hero:
-                    hero_lvls = _collect_badge_levels(hero)
-                    if len(hero_lvls) == 1 and _count_badge_spans(hero) == 1:
+                    hero_lvls, hero_cnt = _scan_badge_levels(hero)
+                    if len(hero_lvls) == 1 and hero_cnt == 1:
                         return hero_lvls[0]
                 break
-            hero_lvls = _collect_badge_levels(hero)
-            if len(hero_lvls) == 1 and _count_badge_spans(hero) == 1:
+            hero_lvls, hero_cnt = _scan_badge_levels(hero)
+            if len(hero_lvls) == 1 and hero_cnt == 1:
                 return hero_lvls[0]
-            if len(hero_lvls) > 1 or _count_badge_spans(hero) > 1:
+            if len(hero_lvls) > 1 or hero_cnt > 1:
                 break
             hero = hero.parent if isinstance(hero.parent, Tag) else None
     root_scope = soup.body if isinstance(soup.body, Tag) else soup
     if isinstance(root_scope, Tag):
-        all_lvls = _collect_badge_levels(root_scope)
-        span_cnt = _count_badge_spans(root_scope)
+        all_lvls, span_cnt = _scan_badge_levels(root_scope)
         if len(all_lvls) == 1 and span_cnt == 1:
             return all_lvls[0]
         if len(all_lvls) > 1 or span_cnt > 1:
@@ -1964,10 +2000,7 @@ def _standalone_level_badge_fallback(
         id=_REGION_MAIN_RE
     )
     if isinstance(main_scope, Tag):
-        path_lvls = _collect_badge_levels(
-            main_scope, allow_learning_path_list=True
-        )
-        path_cnt = _count_badge_spans(
+        path_lvls, path_cnt = _scan_badge_levels(
             main_scope, allow_learning_path_list=True
         )
         if len(path_lvls) == 1 and path_cnt == 1:
@@ -2386,20 +2419,129 @@ def _open_graph_properties(value: Any) -> dict[str, Any]:
     return properties
 
 
+_KNOWN_OPENGRAPH_PREFIXES: frozenset[str] = frozenset(
+    {"og", "music", "video", "article", "book", "profile", "fb", "website"}
+)
+
+
+def _extract_doc_open_graph(doc: _ParsedHtml, base_url: str) -> dict[str, Any]:
+    if doc._open_graph is not None:
+        return doc._open_graph
+    lower = doc.html_lower
+    if "og:" not in lower and "opengraph" not in lower and "ogp.me/ns" not in lower:
+        doc._open_graph = {}
+        return doc._open_graph
+    if "ogp.me/ns" in lower and "prefix=" in lower:
+        try:
+            extracted = extruct.extract(
+                doc.html,
+                base_url=base_url,
+                syntaxes=["opengraph"],
+                uniform=False,
+                errors="ignore",
+            )
+            doc._open_graph = _open_graph_properties(
+                extracted.get("opengraph", [])
+            )
+        except Exception:
+            doc._open_graph = {}
+        return doc._open_graph
+
+    props: dict[str, Any] = {}
+    for meta in doc.soup.find_all("meta"):
+        if not isinstance(meta, Tag):
+            continue
+        raw_prop = meta.attrs.get("property")
+        raw_content = meta.attrs.get("content")
+        if not isinstance(raw_prop, str) or not isinstance(raw_content, str):
+            continue
+        if not raw_content:
+            continue
+        prop_norm = raw_prop.strip().casefold()
+        prefix, sep, _ = prop_norm.partition(":")
+        if sep and prefix in _KNOWN_OPENGRAPH_PREFIXES:
+            props.setdefault(prop_norm, raw_content)
+    doc._open_graph = props
+    return props
+
+
+def _strip_jsonld_wrappers(raw_text: str) -> str:
+    cleaned = raw_text.strip()
+    if cleaned.startswith("<!--") and cleaned.endswith("-->"):
+        cleaned = cleaned[4:-3].strip()
+    if cleaned.startswith("//<![CDATA[") and cleaned.endswith("//]]>"):
+        cleaned = cleaned[11:-5].strip()
+    elif cleaned.startswith("/*<![CDATA[*/") and cleaned.endswith("/*]]>*/"):
+        cleaned = cleaned[13:-7].strip()
+    return cleaned
+
+
+def _extract_doc_jsonld_items(doc: _ParsedHtml, base_url: str) -> list[Any]:
+    if doc._json_ld_items is not None:
+        return doc._json_ld_items
+    if "ld+json" not in doc.html_lower:
+        doc._json_ld_items = []
+        return doc._json_ld_items
+
+    items: list[Any] = []
+    for script in doc.soup.find_all("script"):
+        if not isinstance(script, Tag):
+            continue
+        script_type = (
+            str(script.get("type", "")).split(";", 1)[0].strip().casefold()
+        )
+        if script_type != "application/ld+json":
+            continue
+        raw_js = (
+            script.string
+            if isinstance(script.string, str)
+            else script.get_text()
+        )
+        cleaned_js = _strip_jsonld_wrappers(raw_js)
+        if not cleaned_js:
+            continue
+        try:
+            parsed_ld = json.loads(cleaned_js, strict=False)
+        except json.JSONDecodeError:
+            try:
+                fallback_ld = extruct.extract(
+                    str(script),
+                    base_url=base_url,
+                    syntaxes=["json-ld"],
+                    uniform=False,
+                    errors="ignore",
+                )
+            except Exception as exc:
+                logger.debug(
+                    "JSON-LD extraction failed for %s: %s", base_url, exc
+                )
+                continue
+            items.extend(fallback_ld.get("json-ld", []))
+        else:
+            if isinstance(parsed_ld, list):
+                items.extend(parsed_ld)
+            else:
+                items.append(parsed_ld)
+    doc._json_ld_items = items
+    return items
+
+
 def extract_open_graph_metadata(html: str, base_url: str) -> dict[str, Any]:
     """Extract OpenGraph properties without treating them as Course evidence."""
-    try:
-        extracted = extruct.extract(
-            html,
-            base_url=base_url,
-            syntaxes=["opengraph"],
-            uniform=False,
-            errors="ignore",
-        )
-    except Exception as exc:
-        logger.debug("OpenGraph extraction failed for %s: %s", base_url, exc)
-        return {}
-    return _open_graph_properties(extracted.get("opengraph", []))
+    if extruct.extract is not _DEFAULT_EXTRUCT_EXTRACT:
+        try:
+            extracted = extruct.extract(
+                html,
+                base_url=base_url,
+                syntaxes=["opengraph"],
+                uniform=False,
+                errors="ignore",
+            )
+        except Exception as exc:
+            logger.debug("OpenGraph extraction failed for %s: %s", base_url, exc)
+            return {}
+        return _open_graph_properties(extracted.get("opengraph", []))
+    return dict(_extract_doc_open_graph(get_parsed_html(html), base_url))
 
 
 def _enrich_with_open_graph(
@@ -2420,34 +2562,20 @@ def _enrich_with_open_graph(
 def extract_course_candidates(html: str, base_url: str) -> list[dict[str, Any]]:
     """Extract Schema.org Course records, preferring JSON-LD to Microdata."""
     doc = get_parsed_html(html)
-    syntaxes: list[str]
     if extruct.extract is not _DEFAULT_EXTRUCT_EXTRACT:
-        syntaxes = ["microdata", "opengraph"]
-    else:
-        lower = doc.html_lower
-        syntaxes = []
-        if "itemscope" in lower:
-            syntaxes.append("microdata")
-        if "og:" in lower or "opengraph" in lower:
-            syntaxes.append("opengraph")
-
-    extracted: dict[str, Any] = {}
-    if syntaxes:
         try:
-            extracted = extruct.extract(
+            extracted_mock = extruct.extract(
                 html,
                 base_url=base_url,
-                syntaxes=syntaxes,
+                syntaxes=["microdata", "opengraph"],
                 uniform=False,
                 errors="ignore",
             )
         except Exception as exc:
             logger.debug("extruct failed for %s: %s", base_url, exc)
             return []
-
-    og_properties = _open_graph_properties(extracted.get("opengraph", []))
-    result: list[dict[str, Any]] = []
-    if extruct.extract is not _DEFAULT_EXTRUCT_EXTRACT or "ld+json" in doc.html_lower:
+        og_mock = _open_graph_properties(extracted_mock.get("opengraph", []))
+        result_mock: list[dict[str, Any]] = []
         for script in doc.soup.find_all("script"):
             script_type = str(script.get("type", "")).split(";", 1)[0].strip().casefold()
             if script_type != "application/ld+json":
@@ -2464,11 +2592,42 @@ def extract_course_candidates(html: str, base_url: str) -> list[dict[str, Any]]:
                 logger.debug("JSON-LD extraction failed for %s: %s", base_url, exc)
                 continue
             for candidate in _iter_course_objects(jsonld.get("json-ld", [])):
-                enriched = _enrich_with_open_graph(candidate, og_properties)
+                enriched = _enrich_with_open_graph(candidate, og_mock)
                 course_data = _candidate_to_course_data(enriched, base_url)
-                result.append(enrich_course_candidate_from_html(course_data, html, base_url))
+                result_mock.append(enrich_course_candidate_from_html(course_data, html, base_url))
+        for candidate in _iter_course_objects(extracted_mock.get("microdata", [])):
+            enriched = _enrich_with_open_graph(candidate, og_mock)
+            course_data = _candidate_to_course_data(enriched, base_url)
+            result_mock.append(enrich_course_candidate_from_html(course_data, html, base_url))
+        return result_mock
 
-    for candidate in _iter_course_objects(extracted.get("microdata", [])):
+    microdata_items: list[Any] = []
+    if "itemscope" in doc.html_lower:
+        try:
+            extracted_md = extruct.extract(
+                html,
+                base_url=base_url,
+                syntaxes=["microdata"],
+                uniform=False,
+                errors="ignore",
+            )
+        except Exception as exc:
+            logger.debug("extruct failed for %s: %s", base_url, exc)
+            return []
+        microdata_items = extracted_md.get("microdata", [])
+
+    og_properties: dict[str, Any] | None = None
+    result: list[dict[str, Any]] = []
+    for candidate in _iter_course_objects(_extract_doc_jsonld_items(doc, base_url)):
+        if og_properties is None:
+            og_properties = _extract_doc_open_graph(doc, base_url)
+        enriched = _enrich_with_open_graph(candidate, og_properties)
+        course_data = _candidate_to_course_data(enriched, base_url)
+        result.append(enrich_course_candidate_from_html(course_data, html, base_url))
+
+    for candidate in _iter_course_objects(microdata_items):
+        if og_properties is None:
+            og_properties = _extract_doc_open_graph(doc, base_url)
         enriched = _enrich_with_open_graph(candidate, og_properties)
         course_data = _candidate_to_course_data(enriched, base_url)
         result.append(enrich_course_candidate_from_html(course_data, html, base_url))
